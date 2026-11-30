@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/dlm.md, section "Auditor/mod.rs"
+// ============================================================================
 
 //! Auditor — compilation audit trail modules.
 
@@ -30,3 +34,5 @@ pub use auditor_utilities::AuditorPathUtils;
 pub use diy_auditor::DiyAuditor;
 #[cfg(feature = "dlm-auditor")]
 pub use enhanced_auditor::EnhancedAuditor;
+#[cfg(feature = "dlm-auditor")]
+pub(crate) use enhanced_auditor::AuditedTree;

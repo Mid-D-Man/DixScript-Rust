@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/dlm.md, section "Auditor/enhanced_auditor.rs"
+// ============================================================================
 //! Enhanced auditor — DixScript-formatted audit trail with smart AST diff.
 //! Uses AuditFileManager for permission-safe I/O (unlock → write → re-lock).
 
@@ -7,8 +11,9 @@ use super::auditor_trait::{
     AuditChange, AuditEntry, AuditResult, AuditStep, AuditorResult, DecryptionAttempt, IAuditor,
 };
 use super::auditor_utilities::AuditorPathUtils;
-use crate::Compiler::AST::DixScript;
-use crate::Compiler::Core::BinarySerialization::{BinaryPacker, BinaryUnpacker};
+use crate::Compiler::AST::{ConfigSection, DLMSection, DixScript, EnumsSection};
+use crate::Compiler::AST::arena::Document;
+use crate::Compiler::Core::BinarySerialization::{BinaryPacker, BinarySerializationResult, BinaryUnpacker};
 use crate::Compiler::DLM::dlm_module_base::DLMModuleBase;
 use crate::Utilities::Base64::{general_purpose, Engine as _};
 use crate::Utilities::LazyStatic::lazy_static;
@@ -37,12 +42,68 @@ pub struct EnhancedAuditor {
     base:             DLMModuleBase,
     source_file_path: String,
     output_directory: String,
-    current_ast:      DixScript,
+    current:          AuditedTree,
     current_entry:    AuditEntry,
-    previous_ast:     Option<DixScript>,
+    previous:         Option<AuditedTree>,
     max_entries:      usize,
     /// Populated in `start_audit` once the resolved path is known.
     manager:          Option<AuditFileManager>,
+}
+
+/// The tree the auditor snapshots and compares: an owned tree or an arena document.
+///
+/// The snapshot of the previous compilation is read back in the same form as the current tree:
+/// `unpack` for an owned tree, `unpack_document` for a document, so a document never becomes an
+/// owned tree on its way through the auditor.
+pub(crate) enum AuditedTree {
+    Owned(DixScript),
+    Document(Document),
+}
+
+impl AuditedTree {
+    fn config(&self) -> Option<&ConfigSection> {
+        match self {
+            AuditedTree::Owned(ast)      => ast.config.as_ref(),
+            AuditedTree::Document(doc)   => doc.config.as_ref(),
+        }
+    }
+
+    fn dlm(&self) -> Option<&DLMSection> {
+        match self {
+            AuditedTree::Owned(ast)      => ast.dlm.as_ref(),
+            AuditedTree::Document(doc)   => doc.dlm.as_ref(),
+        }
+    }
+
+    fn enums(&self) -> Option<&EnumsSection> {
+        match self {
+            AuditedTree::Owned(ast)      => ast.enums.as_ref(),
+            AuditedTree::Document(doc)   => doc.enums.as_ref(),
+        }
+    }
+
+    /// The number of `@DATA` entries, or `None` without a `@DATA` section.
+    fn data_entries(&self) -> Option<usize> {
+        match self {
+            AuditedTree::Owned(ast)      => ast.data.as_ref().map(|d| d.entries.len()),
+            AuditedTree::Document(doc)   => doc.data.as_ref().map(|d| d.entries.len()),
+        }
+    }
+
+    /// The number of `@SECURITY` blocks, or `None` without a `@SECURITY` section.
+    fn security_blocks(&self) -> Option<usize> {
+        match self {
+            AuditedTree::Owned(ast)      => ast.security.as_ref().map(|s| s.entries.len()),
+            AuditedTree::Document(doc)   => doc.security.as_ref().map(|s| s.entries.len()),
+        }
+    }
+
+    fn pack(&self) -> BinarySerializationResult {
+        match self {
+            AuditedTree::Owned(ast)      => BinaryPacker::new().pack(ast),
+            AuditedTree::Document(doc)   => BinaryPacker::new().pack_document(doc),
+        }
+    }
 }
 
 impl EnhancedAuditor {
@@ -51,16 +112,93 @@ impl EnhancedAuditor {
         output_directory: String,
         current_ast:      DixScript,
     ) -> Self {
+        Self::from_tree(source_file_path, output_directory, AuditedTree::Owned(current_ast))
+    }
+
+    /// An auditor for a tree that is an arena [`Document`]: it snapshots the document with
+    /// `pack_document` and reads the previous snapshot with `unpack_document`.
+    pub fn new_document(
+        source_file_path: String,
+        output_directory: String,
+        current:         Document,
+    ) -> Self {
+        Self::from_tree(source_file_path, output_directory, AuditedTree::Document(current))
+    }
+
+    pub(crate) fn from_tree(
+        source_file_path: String,
+        output_directory: String,
+        current:          AuditedTree,
+    ) -> Self {
         EnhancedAuditor {
             base:             DLMModuleBase::new("DAuditor.enhanced", 1),
             source_file_path,
             output_directory,
-            current_ast,
+            current,
             current_entry:    AuditEntry::new(),
-            previous_ast:     None,
+            previous:         None,
             max_entries:      100,
             manager:          None,
         }
+    }
+
+    /// What both `start_audit` entry points do: the audit reads the bytes it is handed, not
+    /// the tree, which the auditor already holds.
+    fn start(&mut self, binary_data: &[u8]) -> AuditorResult<AuditResult> {
+        self.base.log_info("Starting Enhanced audit with smart diff");
+
+        self.current_entry.source_checksum = self.calculate_checksum(binary_data);
+        self.current_entry.timestamp       = chrono::Utc::now();
+
+        let base_name = AuditorPathUtils::base_name(&self.source_file_path)
+            .map_err(|e| format!("Failed to resolve audit path: {}", e))?;
+
+        let (path, moved) = AuditorPathUtils::resolve_audit_file_path(
+            &self.source_file_path,
+            &self.output_directory,
+            &base_name,
+        ).map_err(|e| format!("Failed to resolve audit path: {}", e))?;
+
+        if moved {
+            self.base.log_warning(
+                "Audit file relocated from output directory to source directory",
+            );
+        }
+
+        let audit_file_path = path.to_string_lossy().to_string();
+
+        // Initialise the manager before loading the previous audit so
+        // `load_previous_audit` can use `manager.file_exists()`.
+        self.manager = Some(AuditFileManager::new(
+            audit_file_path.clone(),
+            self.max_entries,
+        ));
+
+        // Load previous audit for diffing: reads the existing (read-only) file.
+        self.load_previous_audit();
+
+        if self.previous.is_some() {
+            self.detect_changes();
+        } else {
+            self.current_entry.changes_summary =
+                Some("Initial compilation".to_string());
+            self.base.log_info(
+                "Initial compilation — no previous audit to compare",
+            );
+        }
+
+        if self.base.is_debug_enabled() {
+            self.base.log_debug(&format!("Audit file: {}", audit_file_path));
+        }
+
+        self.base.log_info(&format!(
+            "Enhanced audit started: {}", self.current_entry.compilation_id,
+        ));
+
+        Ok(AuditResult::success(
+            audit_file_path,
+            self.current_entry.compilation_id.clone(),
+        ))
     }
 
     // ── Checksum ──────────────────────────────────────────────────────────────
@@ -130,10 +268,19 @@ impl EnhancedAuditor {
             match general_purpose::STANDARD.decode(&snapshot_b64) {
                 Ok(binary_ast) => {
                     let mut unpacker = BinaryUnpacker::new();
-                    let result       = unpacker.unpack(&binary_ast);
-                    if result.is_success {
-                        if let Some(ast) = result.ast {
-                            self.previous_ast = Some(ast);
+                    let (is_success, previous) = match self.current {
+                        AuditedTree::Owned(_) => {
+                            let result = unpacker.unpack(&binary_ast);
+                            (result.is_success, result.ast.map(AuditedTree::Owned))
+                        }
+                        AuditedTree::Document(_) => {
+                            let result = unpacker.unpack_document(&binary_ast);
+                            (result.is_success, result.document.map(AuditedTree::Document))
+                        }
+                    };
+                    if is_success {
+                        if let Some(tree) = previous {
+                            self.previous = Some(tree);
                             if self.base.is_debug_enabled() {
                                 self.base.log_debug("Loaded previous AST snapshot");
                             }
@@ -189,8 +336,8 @@ impl EnhancedAuditor {
     }
 
     fn compare_config_section(&self, changes: &mut Vec<AuditChange>) {
-        let current  = self.current_ast.config.as_ref();
-        let previous = self.previous_ast.as_ref().and_then(|a| a.config.as_ref());
+        let current  = self.current.config();
+        let previous = self.previous.as_ref().and_then(|t| t.config());
         match (current, previous) {
             (None, None)       => {}
             (None, Some(_))    => changes.push(AuditChange::new(
@@ -212,8 +359,8 @@ impl EnhancedAuditor {
     }
 
     fn compare_dlm_section(&self, changes: &mut Vec<AuditChange>) {
-        let current  = self.current_ast.dlm.as_ref();
-        let previous = self.previous_ast.as_ref().and_then(|a| a.dlm.as_ref());
+        let current  = self.current.dlm();
+        let previous = self.previous.as_ref().and_then(|t| t.dlm());
         match (current, previous) {
             (None, None)    => {}
             (None, Some(_)) => changes.push(AuditChange::new(
@@ -247,8 +394,8 @@ impl EnhancedAuditor {
     }
 
     fn compare_enums_section(&self, changes: &mut Vec<AuditChange>) {
-        let current  = self.current_ast.enums.as_ref();
-        let previous = self.previous_ast.as_ref().and_then(|a| a.enums.as_ref());
+        let current  = self.current.enums();
+        let previous = self.previous.as_ref().and_then(|t| t.enums());
         match (current, previous) {
             (None, None)    => {}
             (None, Some(_)) => changes.push(AuditChange::new(
@@ -270,8 +417,8 @@ impl EnhancedAuditor {
     }
 
     fn compare_data_section(&self, changes: &mut Vec<AuditChange>) {
-        let current  = self.current_ast.data.as_ref();
-        let previous = self.previous_ast.as_ref().and_then(|a| a.data.as_ref());
+        let current  = self.current.data_entries();
+        let previous = self.previous.as_ref().and_then(|t| t.data_entries());
         match (current, previous) {
             (None, None)    => {}
             (None, Some(_)) => changes.push(AuditChange::new(
@@ -281,11 +428,11 @@ impl EnhancedAuditor {
                 "DATA".into(), "section".into(), "ADDED".into(), None, None,
             )),
             (Some(cur), Some(prev)) => {
-                if cur.entries.len() != prev.entries.len() {
+                if cur != prev {
                     changes.push(AuditChange::new(
                         "DATA".into(), "entries".into(), "MODIFIED".into(),
-                        Some(format!("{} entries", prev.entries.len())),
-                        Some(format!("{} entries", cur.entries.len())),
+                        Some(format!("{} entries", prev)),
+                        Some(format!("{} entries", cur)),
                     ));
                 }
             }
@@ -293,8 +440,8 @@ impl EnhancedAuditor {
     }
 
     fn compare_security_section(&self, changes: &mut Vec<AuditChange>) {
-        let current  = self.current_ast.security.as_ref();
-        let previous = self.previous_ast.as_ref().and_then(|a| a.security.as_ref());
+        let current  = self.current.security_blocks();
+        let previous = self.previous.as_ref().and_then(|t| t.security_blocks());
         match (current, previous) {
             (None, None)    => {}
             (None, Some(_)) => changes.push(AuditChange::new(
@@ -304,11 +451,11 @@ impl EnhancedAuditor {
                 "SECURITY".into(), "section".into(), "ADDED".into(), None, None,
             )),
             (Some(cur), Some(prev)) => {
-                if cur.entries.len() != prev.entries.len() {
+                if cur != prev {
                     changes.push(AuditChange::new(
                         "SECURITY".into(), "entries".into(), "MODIFIED".into(),
-                        Some(format!("{} blocks", prev.entries.len())),
-                        Some(format!("{} blocks", cur.entries.len())),
+                        Some(format!("{} blocks", prev)),
+                        Some(format!("{} blocks", cur)),
                     ));
                 }
             }
@@ -329,8 +476,7 @@ impl EnhancedAuditor {
     fn build_record(&self) -> AuditEntryRecord {
         // Serialize the current AST to base64 for embedding in the summary.
         let snapshot_b64 = {
-            let mut packer = BinaryPacker::new();
-            let result     = packer.pack(&self.current_ast);
+            let result = self.current.pack();
             if result.is_success {
                 Some(general_purpose::STANDARD.encode(&result.binary_data))
             } else {
@@ -398,60 +544,15 @@ impl IAuditor for EnhancedAuditor {
         _ast:        &DixScript,
         binary_data: &[u8],
     ) -> AuditorResult<AuditResult> {
-        self.base.log_info("Starting Enhanced audit with smart diff");
+        self.start(binary_data)
+    }
 
-        self.current_entry.source_checksum = self.calculate_checksum(binary_data);
-        self.current_entry.timestamp       = chrono::Utc::now();
-
-        let base_name = AuditorPathUtils::base_name(&self.source_file_path)
-            .map_err(|e| format!("Failed to resolve audit path: {}", e))?;
-
-        let (path, moved) = AuditorPathUtils::resolve_audit_file_path(
-            &self.source_file_path,
-            &self.output_directory,
-            &base_name,
-        ).map_err(|e| format!("Failed to resolve audit path: {}", e))?;
-
-        if moved {
-            self.base.log_warning(
-                "Audit file relocated from output directory to source directory",
-            );
-        }
-
-        let audit_file_path = path.to_string_lossy().to_string();
-
-        // Initialise the manager before loading the previous audit so
-        // `load_previous_audit` can use `manager.file_exists()`.
-        self.manager = Some(AuditFileManager::new(
-            audit_file_path.clone(),
-            self.max_entries,
-        ));
-
-        // Load previous audit for diffing — reads the existing (read-only) file.
-        self.load_previous_audit();
-
-        if self.previous_ast.is_some() {
-            self.detect_changes();
-        } else {
-            self.current_entry.changes_summary =
-                Some("Initial compilation".to_string());
-            self.base.log_info(
-                "Initial compilation — no previous audit to compare",
-            );
-        }
-
-        if self.base.is_debug_enabled() {
-            self.base.log_debug(&format!("Audit file: {}", audit_file_path));
-        }
-
-        self.base.log_info(&format!(
-            "Enhanced audit started: {}", self.current_entry.compilation_id,
-        ));
-
-        Ok(AuditResult::success(
-            audit_file_path,
-            self.current_entry.compilation_id.clone(),
-        ))
+    fn start_audit_document(
+        &mut self,
+        _document:   &Document,
+        binary_data: &[u8],
+    ) -> AuditorResult<AuditResult> {
+        self.start(binary_data)
     }
 
     fn log_step(

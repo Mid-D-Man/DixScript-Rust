@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/dlm.md, section "Auditor/diy_auditor.rs"
+// ============================================================================
 
 //! Simple DIY auditor — records compilation events using AuditFileManager
 //! for permission-safe, structured `.mdix.au` I/O.
@@ -10,6 +14,7 @@ use super::auditor_trait::{
 use super::auditor_utilities::AuditorPathUtils;
 use crate::Compiler::DLM::dlm_module_base::DLMModuleBase;
 use crate::Compiler::AST::DixScript;
+use crate::Compiler::AST::arena::Document;
 use sha2::{Sha256, Digest};
 use std::collections::HashMap;
 use std::path::Path;
@@ -29,39 +34,8 @@ pub struct DiyAuditor {
 }
 
 impl DiyAuditor {
-    pub fn new(source_file_path: impl AsRef<Path>, output_directory: impl AsRef<Path>) -> Self {
-        DiyAuditor {
-            base:             DLMModuleBase::new("DAuditor.diy", 1),
-            source_file_path: source_file_path.as_ref().to_string_lossy().to_string(),
-            output_directory: output_directory.as_ref().to_string_lossy().to_string(),
-            current_entry:    AuditEntry::new(),
-            manager:          None,
-        }
-    }
-
-    fn calculate_checksum(&self, data: &[u8]) -> String {
-        let mut hasher = Sha256::new();
-        hasher.update(data);
-        format!("sha256:{}", crate::Utilities::Hex::encode(hasher.finalize()))
-    }
-}
-
-impl IAuditor for DiyAuditor {
-    fn module_name(&self) -> &str {
-        self.base.module_name()
-    }
-
-    fn initialize(&mut self, _config: HashMap<String, String>) {
-        if self.base.is_debug_enabled() {
-            self.base.log_debug("Initialized DIY auditor (structured format via AuditFileManager)");
-        }
-    }
-
-    fn start_audit(
-        &mut self,
-        _ast:         &DixScript,
-        binary_data:  &[u8],
-    ) -> AuditorResult<AuditResult> {
+    /// What both `start_audit` entry points do: the audit never reads the tree, only the bytes.
+    fn start(&mut self, binary_data: &[u8]) -> AuditorResult<AuditResult> {
         self.base.log_info("Starting DIY audit");
 
         self.current_entry.source_checksum = self.calculate_checksum(binary_data);
@@ -99,6 +73,50 @@ impl IAuditor for DiyAuditor {
             audit_file_path,
             self.current_entry.compilation_id.clone(),
         ))
+    }
+
+    pub fn new(source_file_path: impl AsRef<Path>, output_directory: impl AsRef<Path>) -> Self {
+        DiyAuditor {
+            base:             DLMModuleBase::new("DAuditor.diy", 1),
+            source_file_path: source_file_path.as_ref().to_string_lossy().to_string(),
+            output_directory: output_directory.as_ref().to_string_lossy().to_string(),
+            current_entry:    AuditEntry::new(),
+            manager:          None,
+        }
+    }
+
+    fn calculate_checksum(&self, data: &[u8]) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(data);
+        format!("sha256:{}", crate::Utilities::Hex::encode(hasher.finalize()))
+    }
+}
+
+impl IAuditor for DiyAuditor {
+    fn module_name(&self) -> &str {
+        self.base.module_name()
+    }
+
+    fn initialize(&mut self, _config: HashMap<String, String>) {
+        if self.base.is_debug_enabled() {
+            self.base.log_debug("Initialized DIY auditor (structured format via AuditFileManager)");
+        }
+    }
+
+    fn start_audit(
+        &mut self,
+        _ast:         &DixScript,
+        binary_data:  &[u8],
+    ) -> AuditorResult<AuditResult> {
+        self.start(binary_data)
+    }
+
+    fn start_audit_document(
+        &mut self,
+        _document:    &Document,
+        binary_data:  &[u8],
+    ) -> AuditorResult<AuditResult> {
+        self.start(binary_data)
     }
 
     fn log_step(

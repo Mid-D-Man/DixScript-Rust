@@ -1,6 +1,11 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/dlm.md, section "Auditor/auditor_trait.rs"
+// ============================================================================
 //! Auditor trait and supporting types
 
 use crate::Compiler::AST::{DixScript};
+use crate::Compiler::AST::arena::Document;
 use std::collections::HashMap;
 
 /// Result type for audit operations
@@ -172,6 +177,19 @@ pub trait IAuditor {
 
     /// Start audit tracking at beginning of compilation
     fn start_audit(&mut self, ast: &DixScript, binary_data: &[u8]) -> AuditorResult<AuditResult>;
+
+    /// Starts an audit for a tree that is an arena [`Document`].
+    ///
+    /// The default exports the document and calls [`start_audit`](Self::start_audit), so an auditor
+    /// that reads the tree keeps working unchanged. An auditor that does not read it overrides this
+    /// to skip the export, as both built-in auditors do.
+    fn start_audit_document(
+        &mut self,
+        document:    &Document,
+        binary_data: &[u8],
+    ) -> AuditorResult<AuditResult> {
+        self.start_audit(&document.export(), binary_data)
+    }
 
     /// Log a pipeline step (called by DLMPipelineExecutor)
     fn log_step(

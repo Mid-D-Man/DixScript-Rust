@@ -404,10 +404,16 @@ validation in sequence, and returns the arena `Document` (`compile_to_document`)
 - **`compile_with_dlm_from_str` packs the `Document`.** It compiles to the document, gives the
   document its security section (the small section is exported, passed to
   `ensure_valid_security_section` and imported back; nothing else is copied) and calls
-  `pack_document`. Only a source with a compressor or an encryptor exports the document, because
-  the DLM executor still reads an owned tree. Before this it exported, cloned the whole tree to
-  set the security section on the clone, and packed the clone. The file-based path
-  (`determine_dlm_behavior`) still packs an owned tree.
+  `pack_document`, and a source with a compressor or an encryptor then goes to
+  `DLMPipelineExecutor::execute_document`, so the document is never exported. Before this it
+  exported, cloned the whole tree to set the security section on the clone, and packed the clone.
+- **`load_text` keeps the `Document` next to the tree exported from it.** `DixData::from_ast`
+  still reads the tree, so the export stays, but `determine_dlm_behavior` now takes the document
+  too: a file with a compressor or an encryptor gets the default security section on the document,
+  packs it with `pack_document` and executes it with `execute_document`, and a file with only an
+  auditor audits it with `EnhancedAuditor::new_document`. None of these clone the exported tree
+  any more. The document is a parameter, so a file with no DLM modules drops it when
+  `determine_dlm_behavior` returns, before `DixData::from_ast` runs.
 
 ### `Compiler/Core/general_parser.rs`
 
@@ -2243,6 +2249,50 @@ crate. 18 tests.
   with no DLM modules. A file is compared only if the old flow agrees with itself across two
   compiles, because a quickfunction that returns an object lists its properties in hash order.
 
+### `tests/dlm_document.rs`
+
+**What it does:** Pins the document paths of the DLM pipeline and the Enhanced auditor against the
+owned code that is still in the crate. 6 tests.
+
+**Decisions:**
+- **The owned entry points are the oracle.** `execute`, `EnhancedAuditor::new` and `start_audit`
+  still run the original code, so a test runs the same compiled tree through both and compares
+  what an outside reader sees: whether the run succeeded, its errors, warnings, executed modules
+  and sizes, every file it wrote, and the security section it left on the tree. The files are
+  compared after masking what changes from run to run (times, uuids, the compilation id, the key
+  and the iv); the encrypted file's bytes are random, so only its length is compared. Both runs
+  use the same directory path, because the key file records it.
+- **Executor.** Eight corpus sources that need no password (a gzip file, two auditor-only files,
+  three enum-only files, two with their own security section) run with the default security section
+  put on the tree first, as the loader does, and again with the section removed so that the
+  executor has to create one. The test requires that at least five runs write a key file, two an
+  audit file, and four have the executor create a security section.
+- **Auditor.** `security_01_keyfile_aes256` has every section the comparisons read. It is audited
+  and then audited again after seven edits (nothing, one `@DATA` entry, one `@CONFIG` entry, one
+  `@SECURITY` block, `@ENUMS`, `@SECURITY` and `@DLM` removed), and the audit file of the second
+  compilation has to be identical for the owned and the document auditor and has to record the
+  summary the unchanged code records for that edit. Those summaries were checked for six of the
+  seven edits (all but the removed `@SECURITY` block) by running them through the unchanged tree
+  built from a worktree of origin: they matched. The summary for the seventh, `2 added, 1
+  modified`, follows from the same entry-count comparison as the `@DATA` edit but was not run
+  through the unchanged tree. The
+  auditor's own pattern never finds the snapshot it wrote, so the test appends the snapshot of the
+  first compilation as a comment line in the form the pattern reads; without that the comparisons
+  are not reached.
+- **The trait's default method** is tested with an auditor that records the tree it is given: it
+  has to receive the exported document.
+- **The loader.** `compile_with_dlm_from_str` for six sources with modules is compared with the
+  flow it replaced, rebuilt from the owned entry points (export, default security section, pack,
+  `execute`): same modules and errors, and the outputs of both are decrypted with their own keys
+  and must give the same data. The sizes are not compared, because two separate compiles stamp
+  different times and draw different random values into the data, and gzip sizes them differently.
+  `load_text` on four files with modules writes files that decode back to the data `load_text`
+  returned; on the two auditor-only files its audit file equals the one the owned auditor writes,
+  with the snapshot of the Enhanced auditor decoded, unpacked and compared for its data, enums
+  and security (`@CONFIG` is left out because two compiles list its entries in a different order).
+- **Values are compared in a canonical form.** A `DixValue::Object` is a hash map, so its `Debug`
+  text lists the keys in an order that differs from one instance to the next.
+
 ### `tests/value_resolution_scaling.rs`
 
 **What it does:** Compiles a generated source of 400 resolved calls and one of 1,600 and
@@ -3411,5 +3461,80 @@ requires the larger to take less than 7 times as long.
   unpack reads an owned tree through `DixData::from_ast`, and the auditors diff two owned trees, so
   the document unpacker pays when those read a document. `determine_dlm_behavior` packs an owned
   tree on its compressor and encryptor branch, and `DLMPipelineExecutor::execute` reads an owned
-  tree, so a source with modules still exports once. The hostile-count allocations above are a
-  robustness fix across three readers and were not part of this slice.
+  tree, so a source with modules still exports once (both changed in the next drop, see the entry
+  on the DLM pipeline below). The hostile-count allocations above are a robustness fix across three
+  readers and were not part of this slice.
+
+### Fixes and Problems: the DLM pipeline and the Enhanced auditor read the Document
+
+- **What it was.** `DLMPipelineExecutor::execute` and the auditors read an owned `DixScript`, so
+  `compile_with_dlm_from_str` exported the compiled document before it ran a source with a
+  compressor or an encryptor, and `load_text` cloned the exported tree to put the default security
+  section on the clone and pack it. The Enhanced auditor cloned the tree again to hold it.
+- **What changed.** `DLMPipelineExecutor::execute_document(&mut Document, Vec<u8>)`,
+  `IAuditor::start_audit_document` (a default method that exports the document, so existing
+  implementors keep working) and `EnhancedAuditor::new_document` are new public items. The
+  executor runs both entry points over a private `Tree`, the Enhanced auditor holds an
+  `AuditedTree` (owned or document), and both built-in auditors share one private `start`. The
+  loader's two paths use them: `compile_with_dlm_from_str` calls `execute_document`, and
+  `determine_dlm_behavior` takes the document as a parameter. `execute`, `EnhancedAuditor::new`
+  and `start_audit` keep their signatures and their code. The names were agreed before they were
+  written. This was not the recommendation: the measured share of tree work in a DLM run was small
+  (the next but one entry down), and it was done on request.
+- **How it was checked.** `tests/dlm_document.rs` (6 tests) compares the document paths with the
+  owned ones, as described in its section. The unchanged tree was built from a worktree and run
+  through six of the seven auditor edits (not the removed `@SECURITY` block); its summaries equal
+  the ones the tests assert. The crate compiles
+  with no features, `dlm`, `dlm-auditor`, `dlm-encryptor` and `dlm-compressor` with `dlm-auditor`.
+  Bug injection: 22 single changes (the executor's document arms for the `@DLM` section, the copy
+  for the auditor, reading and storing the security section, the owned store, the binary it is
+  handed; the auditor's document arms for config, DLM, enums, data count, security count, pack,
+  reading the previous snapshot and the document constructor; the owned data count; the
+  comparison; the trait's default method; the loader's binary on both paths, the audit-only
+  document and the security step of `determine_dlm_behavior`), one build, each run alone with a
+  control that passes. 20 were caught. Two survive: the executor calling `start_audit` with an
+  empty tree instead of `start_audit_document` (both built-in auditors ignore the tree, so it is
+  not observable), and skipping the default security section in `determine_dlm_behavior`, which
+  does nothing on every corpus file because the compile already attaches that section to a source
+  with an encryptor. Three first attempts at the count mutants added one to both the current and the
+  previous count, which cancels, and a fourth was written with the wrong default; all four were
+  rewritten before being counted.
+- **Measured.** Callgrind, debug build, instructions, `elements_database.mdix` with `DCompressor.gzip`
+  and `DEncryptor.aes256` (and with `DAuditor.enhanced` where stated), against the unchanged tree,
+  with the audit, key and encrypted files deleted before every run.
+
+  | Scenario | Before | After | Change |
+  |---|---|---|---|
+  | `compile_with_dlm_from_str`, gzip and aes256 | 2,724,230,459 | 2,699,619,820 | -24.6M (-0.90 percent) |
+  | the same with the Enhanced auditor, first run | 3,217,206,272 | 3,180,266,504 | -36.9M (-1.15 percent) |
+  | the same, second run (a previous snapshot exists) | 3,521,326,683 | 3,471,639,333 | -49.7M (-1.41 percent) |
+  | `load_text`, gzip and aes256 | 3,396,075,731 | 3,374,234,650 | -21.8M (-0.64 percent) |
+  | `load_text` with the Enhanced auditor | 3,876,476,601 | 3,834,996,313 | -41.5M (-1.07 percent) |
+
+  In the auditor run of the in-memory path the export (24.9M) and the owned clone (18.5M) are
+  replaced by a document clone (8.6M), the drops of the owned trees (20.4M) are gone and the
+  document drops rise by 4.1M, and the arena encode of the snapshot costs about 5M more than the
+  owned one in a debug build. Those pieces add up to about 46M against the 36.9M measured, so about
+  9M of cost was not traced. Release builds and wall-clock time were not measured.
+- **A mistake in the measurement, corrected.** The auditor writes its audit file next to the source
+  file, not into the output directory, so a first set of baselines that deleted only the output
+  directory read an audit file that grew by a 650 KB snapshot with every run, and the first
+  `after` run came out 1.1G instructions (27 percent) worse than `before` for that reason alone. The
+  numbers above were taken with every generated file deleted before each run. The costs of
+  `AuditFileManager::count_entries` quoted before this were taken from the grown file and were too
+  high: on a clean run it is 89.9M (2.8 percent) with one entry in the file and 359.5M (10.2 percent)
+  with two, which is more than linear in the size of the file on those two points. It scans the
+  whole audit file with a regex on every append, and the file holds a base64 snapshot of the whole
+  binary per entry. Not changed.
+- **A problem found and not changed.** The Enhanced auditor never reads a snapshot back. It writes
+  `ast_snapshot="..."` inside the quoted `changes_summary` and looks for `ast_snapshot -> "..."`, so
+  every compilation records `Initial compilation` and the comparisons of the previous and the
+  current tree (and with them `unpack_document`'s only caller) are not reached from a real audit
+  file. The tests supply the snapshot in the form the pattern reads. Fixing the pattern would turn
+  the comparisons on for everyone, and an unchanged tree already reads as `2 added` because the
+  snapshot has no `@DLM` section, so it is a behaviour decision and was left to the owner.
+- **What is left.** `DixData::from_ast` still reads the exported tree, so `load_text` still exports
+  once, and the DLM reverse path never held a tree. The compressor, the encryptors and the audit
+  file I/O (gzip is about 1,140M instructions, about 42 percent of the in-memory gzip and aes256
+  run in a debug build, mostly an artefact of the unoptimised build) do not read a tree and were not
+  touched.

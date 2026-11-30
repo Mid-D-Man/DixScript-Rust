@@ -9,6 +9,12 @@
 //! read-only immediately after writing.
 
 use crate::Compiler::AST::{DixScript, DLMModuleType, DLMModuleSubtype};
+use crate::Compiler::AST::DLMSection;
+use crate::Compiler::AST::arena::Document;
+#[cfg(feature = "dlm-encryptor")]
+use crate::Compiler::AST::SecuritySection;
+#[cfg(feature = "dlm-encryptor")]
+use crate::Compiler::AST::arena::DocSecurity;
 use crate::Compiler::DLM::{
     Auditor::IAuditor,
     Compressor::ICompressor,
@@ -25,7 +31,7 @@ use web_time::Instant;
 use std::fs;
 
 #[cfg(feature = "dlm-auditor")]
-use crate::Compiler::DLM::Auditor::{DiyAuditor, EnhancedAuditor};
+use crate::Compiler::DLM::Auditor::{AuditedTree, DiyAuditor, EnhancedAuditor};
 #[cfg(feature = "dlm-compressor")]
 use crate::Compiler::DLM::Compressor::GzipCompressor;
 #[cfg(feature = "dlm-encryptor")]
@@ -36,6 +42,59 @@ use crate::Compiler::DLM::Encryptor::Aes128Encryptor;
 use crate::Compiler::DLM::Encryptor::Aes256Encryptor;
 #[cfg(feature = "chacha20-support")]
 use crate::Compiler::DLM::Encryptor::Chacha20Encryptor;
+
+/// The tree a run reads and updates: an owned tree or an arena document.
+///
+/// The pipeline reads the `@DLM` section, gives the tree its security section when an encryptor
+/// asks for one, and hands the Enhanced auditor a copy to snapshot. None of that needs the other
+/// sections, so a document is never exported.
+enum Tree<'a> {
+    Owned(&'a mut DixScript),
+    Document(&'a mut Document),
+}
+
+impl Tree<'_> {
+    fn dlm(&self) -> Option<&DLMSection> {
+        match self {
+            Tree::Owned(ast)    => ast.dlm.as_ref(),
+            Tree::Document(doc) => doc.dlm.as_ref(),
+        }
+    }
+
+    /// A copy of the tree for the Enhanced auditor to hold.
+    #[cfg(feature = "dlm-auditor")]
+    fn auditor_tree(&self) -> AuditedTree {
+        match self {
+            Tree::Owned(ast)    => AuditedTree::Owned((**ast).clone()),
+            Tree::Document(doc) => AuditedTree::Document((**doc).clone()),
+        }
+    }
+
+    /// Gives the tree a valid security section and returns a copy of it. The section is small, so
+    /// a document exports it, lets `ensure_valid_security_section` work on the owned form, and
+    /// imports the result back; nothing else of the document is copied.
+    #[cfg(feature = "dlm-encryptor")]
+    fn ensure_security(&mut self) -> SecuritySection {
+        match self {
+            Tree::Owned(ast) => {
+                let ensured = SecurityUtilities::ensure_valid_security_section(
+                    ast.security.take(),
+                    ast.dlm.as_ref(),
+                );
+                ast.security = Some(ensured.clone());
+                ensured
+            }
+            Tree::Document(doc) => {
+                let ensured = SecurityUtilities::ensure_valid_security_section(
+                    doc.security.as_ref().map(|section| section.export(&doc.arena)),
+                    doc.dlm.as_ref(),
+                );
+                doc.security = Some(DocSecurity::from_owned(&mut doc.arena, &ensured));
+                ensured
+            }
+        }
+    }
+}
 
 pub struct DLMPipelineExecutor {
     error_manager:    ErrorManager,
@@ -78,13 +137,25 @@ impl DLMPipelineExecutor {
     // ── Main entry point ──────────────────────────────────────────────────────
 
     pub fn execute(&self, ast: &mut DixScript, binary_data: Vec<u8>) -> DLMPipelineResult {
+        self.execute_tree(Tree::Owned(ast), binary_data)
+    }
+
+    /// Runs the pipeline for a tree that is an arena [`Document`], without exporting it.
+    ///
+    /// Does what [`execute`](Self::execute) does for the exported document. The document's
+    /// security section is replaced when an encryptor needs a valid one, as the owned tree's is.
+    pub fn execute_document(&self, document: &mut Document, binary_data: Vec<u8>) -> DLMPipelineResult {
+        self.execute_tree(Tree::Document(document), binary_data)
+    }
+
+    fn execute_tree(&self, mut tree: Tree<'_>, binary_data: Vec<u8>) -> DLMPipelineResult {
         let original_size = binary_data.len();
         let mut result    = DLMPipelineResult::new(original_size);
         let start_time    = Instant::now();
 
         self.error_manager.log_info("DLM pipeline execution started");
 
-        let dlm_is_empty = ast.dlm.as_ref()
+        let dlm_is_empty = tree.dlm()
             .map(|d| d.modules.is_empty())
             .unwrap_or(true);
 
@@ -97,7 +168,7 @@ impl DLMPipelineExecutor {
             return result;
         }
 
-        let (auditor, compressor, encryptor) = match self.parse_dlm_section(ast) {
+        let (auditor, compressor, encryptor) = match self.parse_dlm_section(&mut tree) {
             Ok(modules) => modules,
             Err(e) => {
                 self.error_manager.add_dlm_error(
@@ -115,7 +186,11 @@ impl DLMPipelineExecutor {
 
         // Phase 1: start auditor
         if let Some(mut aud) = auditor {
-            match aud.start_audit(ast, &processed_data) {
+            let started = match &tree {
+                Tree::Owned(ast)    => aud.start_audit(ast, &processed_data),
+                Tree::Document(doc) => aud.start_audit_document(doc, &processed_data),
+            };
+            match started {
                 Ok(_)  => { active_auditor = Some(aud); }
                 Err(e) => {
                     self.error_manager.add_dlm_error(
@@ -264,13 +339,13 @@ impl DLMPipelineExecutor {
 
     fn parse_dlm_section(
         &self,
-        ast: &mut DixScript,
+        tree: &mut Tree<'_>,
     ) -> Result<(
         Option<Box<dyn IAuditor>>,
         Option<Box<dyn ICompressor>>,
         Option<Box<dyn IEncryptor>>,
     ), String> {
-        let dlm = ast.dlm.as_ref().unwrap();
+        let dlm = tree.dlm().unwrap();
 
         if self.debug_config.is_enabled {
             self.error_manager.log_debug(&format!(
@@ -288,13 +363,13 @@ impl DLMPipelineExecutor {
         for module in &modules {
             match module.module_type {
                 DLMModuleType::DAuditor => {
-                    auditor = Some(self.create_auditor(module.subtype, ast)?);
+                    auditor = Some(self.create_auditor(module.subtype, tree)?);
                 }
                 DLMModuleType::DCompressor => {
                     compressor = Some(self.create_compressor(module.subtype)?);
                 }
                 DLMModuleType::DEncryptor => {
-                    encryptor = Some(self.create_encryptor(module.subtype, ast)?);
+                    encryptor = Some(self.create_encryptor(module.subtype, tree)?);
                 }
                 DLMModuleType::ParseError => {
                     return Err(
@@ -311,17 +386,17 @@ impl DLMPipelineExecutor {
     fn create_auditor(
         &self,
         subtype: Option<DLMModuleSubtype>,
-        ast:     &DixScript,
+        tree:    &Tree<'_>,
     ) -> Result<Box<dyn IAuditor>, String> {
         let aud: Box<dyn IAuditor> = match subtype {
             Some(DLMModuleSubtype::Diy) | None => {
                 Box::new(DiyAuditor::new(&self.source_file_path, &self.output_directory))
             }
             Some(DLMModuleSubtype::Enhanced) => {
-                Box::new(EnhancedAuditor::new(
+                Box::new(EnhancedAuditor::from_tree(
                     self.source_file_path.to_string_lossy().to_string(),
                     self.output_directory.to_string_lossy().to_string(),
-                    ast.clone(),
+                    tree.auditor_tree(),
                 ))
             }
             Some(other) => return Err(format!("Unknown auditor subtype: {:?}", other)),
@@ -334,7 +409,7 @@ impl DLMPipelineExecutor {
     fn create_auditor(
         &self,
         _subtype: Option<DLMModuleSubtype>,
-        _ast:     &DixScript,
+        _tree:    &Tree<'_>,
     ) -> Result<Box<dyn IAuditor>, String> {
         Err(
             "This file uses a DAuditor module, but this build of dixscript was compiled \
@@ -383,20 +458,13 @@ impl DLMPipelineExecutor {
     fn create_encryptor(
         &self,
         subtype: Option<DLMModuleSubtype>,
-        ast:     &mut DixScript,
+        tree:    &mut Tree<'_>,
     ) -> Result<Box<dyn IEncryptor>, String> {
-        ast.security = Some(SecurityUtilities::ensure_valid_security_section(
-            ast.security.take(),
-            ast.dlm.as_ref(),
-        ));
+        let security = tree.ensure_security();
 
-        if let Err(errors) = SecurityUtilities::is_valid_for_encryption(
-            ast.security.as_ref().unwrap(),
-        ) {
+        if let Err(errors) = SecurityUtilities::is_valid_for_encryption(&security) {
             return Err(format!("SECURITY section validation failed: {:?}", errors));
         }
-
-        let security = ast.security.as_ref().unwrap();
 
         let mut enc: Box<dyn IEncryptor> = match subtype {
             Some(DLMModuleSubtype::Xor)                => Box::new(XorEncryptor::new(Some(security.clone()))),
@@ -435,7 +503,7 @@ impl DLMPipelineExecutor {
 
         // In password mode, the encryptor derives the key from a password via Argon2.
         // Supply the password so the encryptor can do that derivation before encrypt() is called.
-        let mode = SecurityUtilities::get_encryption_mode(security);
+        let mode = SecurityUtilities::get_encryption_mode(&security);
         if mode.eq_ignore_ascii_case("password") {
             let password = self.password.as_deref().ok_or_else(|| {
                 "Encryption mode is 'password' but no password was provided. \
@@ -475,7 +543,7 @@ impl DLMPipelineExecutor {
     fn create_encryptor(
         &self,
         _subtype: Option<DLMModuleSubtype>,
-        _ast:     &mut DixScript,
+        _tree:    &mut Tree<'_>,
     ) -> Result<Box<dyn IEncryptor>, String> {
         Err(
             "This file uses a DEncryptor module, but this build of dixscript was compiled \

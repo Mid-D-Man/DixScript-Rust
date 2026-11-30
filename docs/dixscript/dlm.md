@@ -26,6 +26,65 @@ codec for a `DCompressor` subtype.
 - The bzip2 and lzma arms of `create_compressor` return a "no longer supported"
   error in every build. The analyzer rejects these files earlier, so the arms are a
   backstop for callers that skip analysis.
+- **`execute` and `execute_document` run one pipeline over a private `Tree`.** `execute` takes an
+  owned `DixScript`, `execute_document` an arena `Document`, and both call `execute_tree`. The
+  pipeline reads three things from the tree: the `@DLM` section, the security section, and a copy
+  for the Enhanced auditor to hold. `Tree` answers those three for either form, so a document is
+  never exported.
+- **The security section is the one thing that is written back.** An encryptor needs a valid
+  security section, and the tree is given the default one when it has none. For a document the
+  small section is exported, passed to `ensure_valid_security_section` and imported back into the
+  arena; the rest of the document is not touched. For an owned tree the code is what it was.
+- **The auditor gets a copy made at the moment it is created,** as before: a module list that puts
+  the encryptor before the auditor hands the auditor a tree that already has the default security
+  section. A document copy is a clone of the arena's vectors, which cost 8.6M instructions on
+  `elements_database.mdix` against 18.5M for the owned tree's clone.
+
+### `Auditor/auditor_trait.rs`
+
+**What it does:** The `IAuditor` trait every auditor implements.
+
+**Decisions:**
+- **`start_audit_document` is a default method.** It exports the document and calls
+  `start_audit`, so an auditor written against the owned tree keeps working and nothing has to
+  implement the new method. An auditor that does not read the tree overrides it, as both built-in
+  auditors do.
+
+### `Auditor/diy_auditor.rs`
+
+**What it does:** The simple auditor: records the compilation in the audit file.
+
+**Decisions:**
+- **`start_audit` and `start_audit_document` call one private `start`.** The audit never reads the
+  tree, only the bytes it is handed, so the two entry points are the same code.
+
+### `Auditor/enhanced_auditor.rs`
+
+**What it does:** The auditor that snapshots the compiled tree into the audit file and compares it
+with the snapshot of the compilation before.
+
+**Decisions:**
+- **`AuditedTree` is the tree the auditor holds, owned or a document.** It answers what the
+  comparisons read (the config, DLM and enums sections and the entry counts of `@DATA` and
+  `@SECURITY`) and packs itself for the snapshot (`pack` or `pack_document`). `EnhancedAuditor::new`
+  takes an owned tree and `new_document` a document; both go through the crate-private
+  `from_tree`, which the executor uses.
+- **The previous snapshot is read back in the form of the current tree:** `unpack` for an owned
+  tree, `unpack_document` for a document. This is the first production caller of
+  `unpack_document`.
+- **The comparisons compare counts, not trees,** as they did: `@DATA` and `@SECURITY` differ when
+  their entry counts do. The three summaries the owned code writes for the edits the tests make
+  (a changed count reads as `1 modified`, a dropped section as `1 deleted`, an unchanged tree as
+  `2 added` because the snapshot has no `@DLM` section) were recorded from the unchanged code and
+  are what the tests assert.
+
+### `Auditor/mod.rs`
+
+**What it does:** Declares the auditors and re-exports them.
+
+**Decisions:**
+- **`AuditedTree` is re-exported to the crate only** (`pub(crate)`), for the executor. It is not
+  public API.
 
 ### `dlm_reverse_executor.rs`
 
@@ -109,6 +168,16 @@ binary_serialization_benchmark`.
 ### `dlm_pipeline_executor.rs`
 - The old "compiled without the feature" error told users to rebuild with a feature
   that no longer exists. Replaced by the "no longer supported" message.
+- The executor, the auditors and the loader's two DLM paths read the `Document` instead of an owned
+  copy of it. Measurements, checks and what was found are in `compiler.md`, entry "Fixes and
+  Problems: the DLM pipeline and the Enhanced auditor read the Document".
+
+### `Auditor/enhanced_auditor.rs`
+- **Found, not changed: the snapshot is never read back.** The auditor writes the snapshot as
+  `ast_snapshot="..."` inside the quoted `changes_summary`, and `RE_AST_SNAPSHOT` looks for
+  `ast_snapshot -> "..."`, so no audit file the auditor writes gives the next compilation a previous
+  tree. Every compilation records `Initial compilation`, and the comparisons never run from a real
+  audit file. The tests reach them by adding the snapshot in the form the pattern reads.
 
 ### `dlm_reverse_executor.rs`
 - Same as above for the decompressor.

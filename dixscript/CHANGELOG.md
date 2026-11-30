@@ -119,6 +119,11 @@ Breaking release.
   Under them are `ValueEncoder::encode_node`, `ValueDecoder::decode_node`,
   `DataSectionWriter::write_document_section`, `SecuritySectionWriter::write_document_section`,
   `DataSectionReader::read_document_section` and `SecuritySectionReader::read_document_section`.
+- **`DLMPipelineExecutor::execute_document`, `IAuditor::start_audit_document` and
+  `EnhancedAuditor::new_document`** run the DLM pipeline and the Enhanced auditor on an arena
+  `Document`. `start_audit_document` is a default method that exports the document and calls
+  `start_audit`, so existing `IAuditor` implementations keep working. `execute`, `start_audit` and
+  `EnhancedAuditor::new` keep their signatures and their code.
 
 ### Removed
 - `VersionConstraints::with_forward_compat`, `is_valid_value_type`, `is_valid_default_value`,
@@ -223,8 +228,13 @@ Breaking release.
   not measured.
 - **`DixLoader::compile_with_dlm_from_str` packs the compiled `Document`** instead of exporting it,
   cloning the exported tree and packing the clone. On `elements_database.mdix` (debug build, callgrind
-  instructions) it is 1,542,687,433 to 1,483,678,615, which is 3.83 percent fewer. A source with a
-  compressor or an encryptor still exports once, because the DLM executor reads an owned tree.
+  instructions) it is 1,542,687,433 to 1,483,678,615, which is 3.83 percent fewer.
+- **A source with a compressor, an encryptor or an auditor no longer exports or clones the tree,**
+  on `compile_with_dlm_from_str` and on `load_text`: the executor and the Enhanced auditor read the
+  `Document`. On `elements_database.mdix` with gzip and aes256 (debug build, callgrind instructions)
+  the in-memory path is 2,724,230,459 to 2,699,619,820 (0.90 percent fewer), and 1.15 percent fewer
+  with the Enhanced auditor; `load_text` is 0.64 and 1.07 percent fewer. The compressor, the
+  encryptors and the audit file I/O are not tree work and did not change.
 
 ### Changed
 

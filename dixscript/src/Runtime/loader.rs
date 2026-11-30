@@ -185,9 +185,13 @@ impl DixLoader {
             msg
         })?;
 
-        let compiled_ast = self.compile_source_from_bytes(
+        // The document is kept next to the tree exported from it: `DixData::from_ast` still reads
+        // the tree, and a file with a compressor, an encryptor or an auditor packs and audits the
+        // document instead of a copy of that tree.
+        let document = self.compile_document_from_bytes(
             &source_bytes, mdix_path, to_ast_compatibility_mode(options.compatibility_mode),
         )?;
+        let compiled_ast = document.export();
 
         // throw_on_missing_sections: "expected section" has no crate-wide
         // definition (every DixScript section is independently optional by
@@ -209,7 +213,7 @@ impl DixLoader {
             return Err(msg);
         }
 
-        let file_gen = self.determine_dlm_behavior(compiled_ast, mdix_path, options)?;
+        let file_gen = self.determine_dlm_behavior(compiled_ast, document, mdix_path, options)?;
 
         self.log_generated_files(&file_gen);
         self.error_manager.log_info("Text file loaded successfully");
@@ -351,10 +355,8 @@ impl DixLoader {
             return Ok(result);
         }
 
-        // The executor still reads an owned tree, so this is the one path that exports.
-        let mut ast_with_security = document.export();
         let dlm_executor = DLMPipelineExecutor::new(source_label, "in-memory", DebugMode::Off);
-        Ok(dlm_executor.execute(&mut ast_with_security, ser_result.binary_data))
+        Ok(dlm_executor.execute_document(&mut document, ser_result.binary_data))
     }
 
     #[cfg(feature = "dlm")]
@@ -1022,11 +1024,14 @@ impl DixLoader {
     fn determine_dlm_behavior(
         &self,
         ast: DixScript,
+        mut document: Document,
         source_file_path: &str,
         options: &DixLoadOptions,
     ) -> Result<DLMFileGeneration, String> {
-        // The tree is moved into the result, which is what a file without DLM modules returns, so
-        // it is copied only on the path that has to change a copy of it.
+        // `ast` is the tree exported from `document`. It is moved into the result, which is what a
+        // file without DLM modules returns; the paths that pack or audit use the document, and the
+        // one that has to change a copy (the security section) changes the document, so the tree
+        // is never copied.
         let mut result = DLMFileGeneration {
             resolved_ast:         ast,
             is_encrypted:         false,
@@ -1051,7 +1056,7 @@ impl DixLoader {
 
         if has_auditor && !has_compressor && !has_encryptor {
             self.error_manager.log_info("DAuditor only - generating .mdix.au file");
-            let audit_file = self.generate_audit_only(&result.resolved_ast, source_file_path, options)?;
+            let audit_file = self.generate_audit_only(&document, source_file_path, options)?;
             result.applied_modules.push("DAuditor".to_string());
             result.generated_audit_file = Some(audit_file);
             return Ok(result);
@@ -1070,16 +1075,14 @@ impl DixLoader {
             fs::create_dir_all(output_dir)
                 .map_err(|e| format!("Failed to create output directory {}: {}", output_dir, e))?;
 
-            let mut ast_with_security = result.resolved_ast.clone();
-            ast_with_security.security = Some(
-                SecurityUtilities::ensure_valid_security_section(
-                    ast_with_security.security,
-                    ast_with_security.dlm.as_ref(),
-                ),
+            let ensured_security = SecurityUtilities::ensure_valid_security_section(
+                document.security.as_ref().map(|section| section.export(&document.arena)),
+                document.dlm.as_ref(),
             );
+            document.security = Some(DocSecurity::from_owned(&mut document.arena, &ensured_security));
 
             let mut packer     = BinaryPacker::new();
-            let ser_result     = packer.pack(&ast_with_security);
+            let ser_result     = packer.pack_document(&document);
 
             if !ser_result.is_success {
                 return Err(format!("Binary serialization failed: {:?}", ser_result.errors));
@@ -1090,7 +1093,7 @@ impl DixLoader {
             ));
 
             let dlm_executor = DLMPipelineExecutor::new(source_file_path, output_dir, DebugMode::Off);
-            let dlm_result   = dlm_executor.execute(&mut ast_with_security, ser_result.binary_data);
+            let dlm_result   = dlm_executor.execute_document(&mut document, ser_result.binary_data);
 
             if !dlm_result.is_success {
                 return Err(format!("DLM pipeline failed: {:?}", dlm_result.errors));
@@ -1120,6 +1123,7 @@ impl DixLoader {
     fn determine_dlm_behavior(
         &self,
         ast: DixScript,
+        _document: Document,
         _source_file_path: &str,
         _options: &DixLoadOptions,
     ) -> Result<DLMFileGeneration, String> {
@@ -1157,7 +1161,7 @@ impl DixLoader {
     #[cfg(all(feature = "dlm", feature = "dlm-auditor"))]
     fn generate_audit_only(
         &self,
-        ast: &DixScript,
+        document: &Document,
         source_file_path: &str,
         options: &DixLoadOptions,
     ) -> Result<String, String> {
@@ -1171,7 +1175,7 @@ impl DixLoader {
         fs::create_dir_all(output_dir)
             .map_err(|e| format!("Failed to create output directory {}: {}", output_dir, e))?;
 
-        let dlm_section    = ast.dlm.as_ref().unwrap();
+        let dlm_section    = document.dlm.as_ref().unwrap();
         let auditor_module = dlm_section.modules.iter()
             .find(|m| m.module_type == DLMModuleType::DAuditor)
             .ok_or_else(|| "DAuditor module not found in DLM section".to_string())?;
@@ -1180,16 +1184,16 @@ impl DixLoader {
             Some(DLMModuleSubtype::Diy) | None => {
                 Box::new(DiyAuditor::new(source_file_path, output_dir))
             }
-            Some(DLMModuleSubtype::Enhanced) => Box::new(EnhancedAuditor::new(
+            Some(DLMModuleSubtype::Enhanced) => Box::new(EnhancedAuditor::new_document(
                 source_file_path.to_string(),
                 output_dir.to_string(),
-                ast.clone(),
+                document.clone(),
             )),
             Some(other) => return Err(format!("Unknown auditor subtype: {:?}", other)),
         };
 
         let audit_result = auditor
-            .start_audit(ast, &[])
+            .start_audit_document(document, &[])
             .map_err(|e| format!("Failed to start audit: {}", e))?;
 
         auditor.finalize_audit()
@@ -1203,7 +1207,7 @@ impl DixLoader {
     #[cfg(all(feature = "dlm", not(feature = "dlm-auditor")))]
     fn generate_audit_only(
         &self,
-        _ast: &DixScript,
+        _document: &Document,
         _source_file_path: &str,
         _options: &DixLoadOptions,
     ) -> Result<String, String> {

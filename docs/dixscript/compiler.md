@@ -353,19 +353,17 @@ validation in sequence, and returns the arena `Document` (`compile_to_document`)
 (`compile_to_resolved_ast`).
 
 **Decisions:**
-- `compile_source` split into a `&str` wrapper (unchanged behavior for
-  `load_from_str`/`compile_with_dlm_from_str`/
-  `compile_to_resolved_ast_from_str`, which already have text in hand) and
-  `compile_source_from_bytes`, the real pipeline. The two actual
-  file-reading paths (`load_text`, `compile_to_resolved_ast`) call
-  `fs::read` instead of `fs::read_to_string` and hand bytes to the new
-  core directly — needed so a file with a genuinely binary `@RAW` payload
-  can still load at all.
+- **The pipeline takes bytes.** `compile_document_from_bytes` takes `&[u8]`. The two file-reading
+  paths (`load_text`, `compile_to_resolved_ast`) call `fs::read` instead of `fs::read_to_string` and
+  hand the bytes over directly, which a file with a genuinely binary `@RAW` payload needs in order to
+  load at all; a caller with text in memory passes `str::as_bytes()`. A `compile_source` wrapper
+  that took `&str`, and `compile_source_from_bytes`, which was the pipeline followed by an export,
+  existed until `load_text` and `load_from_str` stopped exporting; both were removed (see the entry
+  on `DixData` at the end).
 - **The pipeline's product is the arena `Document`.** `compile_document_from_bytes` runs the nine
   stages and returns the `Document`; `compile_to_document` and `compile_to_document_from_str` are
-  its public entry points. `compile_source_from_bytes` is that function followed by one `export`,
-  and `compile_to_resolved_ast` and `compile_to_resolved_ast_from_str` are the document entry points
-  followed by one `export`, so each owned entry point has one implementation and cannot disagree
+  its public entry points. `compile_to_resolved_ast` and `compile_to_resolved_ast_from_str` are the
+  document entry points followed by one `export`, so each owned entry point has one implementation and cannot disagree
   with the document one. The two path entry points share `document_from_path` and the two string
   entry points share `document_from_str`; each is told the public method's name, so the first log
   line of an owned entry point is the one it always was.
@@ -407,13 +405,15 @@ validation in sequence, and returns the arena `Document` (`compile_to_document`)
   `pack_document`, and a source with a compressor or an encryptor then goes to
   `DLMPipelineExecutor::execute_document`, so the document is never exported. Before this it
   exported, cloned the whole tree to set the security section on the clone, and packed the clone.
-- **`load_text` keeps the `Document` next to the tree exported from it.** `DixData::from_ast`
-  still reads the tree, so the export stays, but `determine_dlm_behavior` now takes the document
-  too: a file with a compressor or an encryptor gets the default security section on the document,
-  packs it with `pack_document` and executes it with `execute_document`, and a file with only an
-  auditor audits it with `EnhancedAuditor::new_document`. None of these clone the exported tree
-  any more. The document is a parameter, so a file with no DLM modules drops it when
-  `determine_dlm_behavior` returns, before `DixData::from_ast` runs.
+- **`load_text` and `load_from_str` build their `DixData` from the document.** `DixData::from_document`
+  reads it, so neither exports an owned tree. `determine_dlm_behavior` takes the document and returns
+  it in `DLMFileGeneration.resolved`. A file with no DLM modules returns it as it is; a file with only
+  an auditor audits it with `EnhancedAuditor::new_document`; a file with a compressor or an encryptor
+  works on a clone of the document (the default security section, `pack_document`,
+  `execute_document`), so the document that is returned keeps the security section the compile gave
+  it, as the exported tree used to. The two decompile paths still unpack to an owned tree and call
+  `from_ast`: `unpack_document` and `from_document` were measured there and the count did not drop
+  beyond run-to-run noise.
 
 ### `Compiler/Core/general_parser.rs`
 
@@ -2293,6 +2293,74 @@ owned code that is still in the crate. 6 tests.
 - **Values are compared in a canonical form.** A `DixValue::Object` is a hash map, so its `Debug`
   text lists the keys in an order that differs from one instance to the next.
 
+### `Runtime/dix_data.rs`
+
+**What it does:** `DixData`, the runtime view of a compiled file: every value flattened to a dotted
+path (and to `path[i]` for array items), a prefix index over those paths, and the config, enums,
+security and DLM sections.
+
+**Decisions:**
+- **Two constructors over one assembly.** `from_ast` takes an owned `DixScript`; `from_document`
+  takes a `&Document` and does not consume it. Each reads its own tree into the same pieces (the
+  flattened values, the enums table, the config, security and DLM sections) and hands them to
+  `assemble`, which builds the prefix index and the struct. `@CONFIG`, `@ENUMS` and `@DLM` are the
+  same owned types in both forms, so they go through the same extractors; `@DATA` and `@SECURITY`
+  are read from the arena for a document.
+- **What happens to an entry once its values are converted exists once.** `flatten_converted`,
+  `flatten_table`, `flatten_group_array` and `flatten_object_property` take converted values, so the
+  merging of two tables with the same path, the aggregate that is inserted for a table, the
+  `path[i]` keys of a group array and the dropping of values that do not convert are the same for
+  both forms. `flatten_entry` (owned) and `flatten_document_entry` (arena) only differ in how they
+  read an entry and convert its values.
+- **The runtime view is not built from the export.** Before, `load_text` exported the compiled
+  document to an owned tree only to hand it to `from_ast`. `from_document` removes that export and
+  the drop of the tree: 24.7M and 9.8M instructions on `elements_database.mdix`.
+
+### `Runtime/dix_value.rs`
+
+**What it does:** `DixValue`, the runtime value enum, and the conversion from the compiler's values.
+
+**Decisions:**
+- **`node_to_dix_value` is `ast_value_to_dix_value` for a node in an `Arena`.** It converts the same
+  variants the same way: scientific notation and doubles to `Double`, an interpolated string to its
+  template, an array and a nested array to `Array`, an enum value through the enums table (0 when
+  the enum or the field is unknown), a tuple from the arguments that convert, and a blob or a regex
+  only when its first argument is a string. Identifiers, calls, expressions, ranges, lambdas and
+  errors give `None`, as before. The owned function and its callers (`DixData::from_ast`,
+  `DixConverter`) are unchanged.
+
+### `tests/dix_data_document.rs`
+
+**What it does:** Pins `DixData::from_document` against `DixData::from_ast`, which still runs the
+original code. 8 tests.
+
+**Decisions:**
+- **`from_ast` of the export is the oracle.** Both constructors are given the same document and the
+  same arguments, and what an outside reader sees is compared as text: every flattened key and
+  value (objects with their keys in order, because an object is a hash map), the structural map, the
+  entry count, `get_keys` for every prefix of every key (which reads the prefix index), and the
+  config, enums, security, DLM, version and flags.
+- **Corpus.** Every corpus file that compiles (`*_cloud_*` left out). The test requires at least 60
+  files, 55 with data and config, 8 with a security section, 10 with a DLM section and 5 with enums.
+- **Hand-built trees.** One tree has every value type, including the ones that do not convert (an
+  identifier, a blob or a regex without a string, an unknown prefix), enum values known and unknown,
+  and keys written with a dot, so the aggregates are built afterwards. One has every entry kind:
+  two tables with the same path (merged, the first value of a key wins), a table whose properties
+  all fail to convert (no aggregate), group arrays with items that fail, object properties that are
+  not objects (ignored), and a key that is also a prefix of another. One has a security section with
+  fields that do not convert and enum values, and the cases of a tree with no data, no enums, or
+  nothing at all. A separate test requires that the view shows the data, so the comparisons cannot
+  pass on two empty views.
+- **The loader.** `load_text` and `load_from_str` are compared with the flow they replaced (compile,
+  export, `from_ast`) over the corpus files with no DLM section and under 100,000 bytes. A file is
+  compared only if the old flow agrees with itself across two compiles, because a few files compile to
+  different values every time. `@CONFIG` is left out here, because a compile stamps it with its own
+  time. At least 40 files are compared through `load_text` and 25 through `load_from_str`. Eight
+  corpus files with DLM modules are copied to a scratch directory and loaded: the security section
+  `load_text` returns has to have the blocks and fields of the compile's, not the one the pipeline
+  completes for its own use, and the DLM section has to be the same. A source without `@DATA` is
+  refused by both entry points when `throw_on_missing_sections` is set, and accepted without it.
+
 ### `tests/value_resolution_scaling.rs`
 
 **What it does:** Compiles a generated source of 400 resolved calls and one of 1,600 and
@@ -3180,8 +3248,8 @@ requires the larger to take less than 7 times as long.
   `@QUICKFUNCS` section was exported and then forgotten. The only product was an owned `DixScript`.
 - **What changed.** `loader.rs` builds the `Document` through to stage 9 (`compile_document_from_bytes`)
   and has the public entry points `compile_to_document` and `compile_to_document_from_str`;
-  `compile_to_resolved_ast`, its string sibling and the internal `compile_source_from_bytes` are the
-  document pipeline plus one `export`. `general_ast_enhancer.rs` stores the enhanced section back into
+  `compile_to_resolved_ast`, its string sibling and the internal `compile_source_from_bytes` (removed
+  since) are the document pipeline plus one `export`. `general_ast_enhancer.rs` stores the enhanced section back into
   the document. `value_resolver.rs` has `with_document_product`, which merges the imported enums into
   the document's `@ENUMS`, skips the owned data export and returns no owned tree.
   `array_homogenizer.rs` holds the stage 8 walk over the arena (`homogenize_document_data`,
@@ -3533,8 +3601,59 @@ requires the larger to take less than 7 times as long.
   file. The tests supply the snapshot in the form the pattern reads. Fixing the pattern would turn
   the comparisons on for everyone, and an unchanged tree already reads as `2 added` because the
   snapshot has no `@DLM` section, so it is a behaviour decision and was left to the owner.
-- **What is left.** `DixData::from_ast` still reads the exported tree, so `load_text` still exports
-  once, and the DLM reverse path never held a tree. The compressor, the encryptors and the audit
+- **What is left.** `DixData::from_ast` still reads the exported tree, so `load_text` still exported
+  once (it stopped in the next drop, see the entry on `DixData` at the end), and the DLM reverse path
+  never held a tree. The compressor, the encryptors and the audit
   file I/O (gzip is about 1,140M instructions, about 42 percent of the in-memory gzip and aes256
   run in a debug build, mostly an artefact of the unoptimised build) do not read a tree and were not
   touched.
+
+### Fixes and Problems: DixData reads the Document
+
+- **What it was.** `load_text` and `load_from_str` compiled to a `Document`, exported it to an owned
+  `DixScript`, and handed the tree to `DixData::from_ast`, which read it once and dropped it.
+- **What changed.** `DixData::from_document(&Document, ..)` is new, with `node_to_dix_value` under it.
+  `load_text` and `load_from_str` call it, so neither exports. `determine_dlm_behavior` takes the
+  document instead of an exported tree; the one path that has to change a security section works
+  on a clone of the document, so the `DixData` that is returned has the section the compile gave it.
+  `from_ast` keeps its code and its signature, and the parts that do not depend on the form of the
+  tree (the assembly, and what happens to an entry once its values are converted) were pulled into
+  helpers that both constructors call. The name was agreed before it was written. Removed, because
+  nothing calls them any more: the private `DixLoader::compile_source` and
+  `compile_source_from_bytes`. Comments in `benches/config_throughput.rs`,
+  `benches/general_parser_benchmark.rs`, `src/Builtins/Static/enum_object.rs`,
+  `tests/enum_resolution_regression.rs`, `mdix-wasm/tests/dlm_compression.rs`,
+  `others/arena_scope_probes/README.md` and `arena-ast.md` still use `compile_source` as the name of
+  the pipeline; they were not changed.
+- **Measured, and a conversion that was reverted.** Callgrind, debug build, instructions. `load_text`
+  on `elements_database.mdix`: 1,964,587,111 to 1,936,773,110 (-27.8M, -1.42 percent). The export
+  (24.7M) and the drop of the owned tree (9.8M) are gone; reading the arena in `flatten` costs 6.8M
+  more than reading the owned tree (261.5M against 254.7M), because the arena accessors are not
+  inlined in a debug build. `load_from_str` on a 68 KB source: 339,140,792 to 333,717,953 (-1.60
+  percent), on a small one 9,156,412 to 9,046,345 (-1.2 percent). The two decompile paths
+  (`decompile_with_dlm_from_bytes` and the file one) were first switched to `unpack_document` and
+  `from_document` as well. On compile then decompile of `elements_database.mdix` with gzip and
+  aes256 they came out at 3,686,419,559, 3,676,044,990 and 3,673,106,304 against 3,673,168,183,
+  3,677,962,448 and 3,675,170,901 before, which is noise (the gzip of data that holds a fresh
+  timestamp varies by up to 13M from run to run), and the pieces added up to about -1.2M. Under the
+  rule that a conversion stays only where the count drops, both sites were put back to `unpack` and
+  `from_ast`. `compile_to_resolved_ast` is unchanged: 1,327,474,058 to 1,327,581,144 (+0.01 percent).
+  Release builds and wall-clock time were not measured.
+- **How it was checked.** `tests/dix_data_document.rs` (8 tests) compares the two constructors as
+  described in its section, over the corpus, hand-built trees and the loader paths, and the existing
+  suite runs `load_text` and `load_from_str` throughout. Bug injection: 24 single changes (the
+  conversion's booleans, scientific notation, interpolated strings, array items, enum default and
+  lookup, tuples, blobs, regexes and object keys; the security fields and block keys; table
+  property names, group items, object properties and their keys, and the aggregates; the enums, DLM
+  and config the document constructor reads; the loader's missing-data check, the flags of
+  `load_from_str` and the security section of the document that `load_text` returns), one build,
+  each run alone with a control that passes. One survived the first round, the missing-data check of
+  `load_text`, because nothing exercised `throw_on_missing_sections`; a test was added and all 24
+  were then caught. No mutant was injected into the shared flatten helpers, which both constructors
+  use alike, so a comparison between them cannot see a change there; the existing library tests of
+  `DixData` cover them.
+- **What is left.** `from_ast` and `from_document` are about 600M instructions of the 1,937M of
+  `load_text` on this file, and almost none of that is reading the tree: the prefix index is 335M
+  (mostly `index_key` splitting strings and inserting into hash maps), the flattening 261M (mostly
+  building `DixValue`s and inserting them), the aggregates 71M. The decompile paths and
+  `DataBuilder` still go through an owned tree.

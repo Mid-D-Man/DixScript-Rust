@@ -1,5 +1,10 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Runtime/dix_value.rs"
+// ============================================================================
 use std::collections::HashMap;
 use serde::Serialize;
+use crate::Compiler::AST::arena::{Arena, ValueId, ValueNode};
 
 /// Runtime value type for loaded DixScript data.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -320,3 +325,83 @@ pub(crate) fn ast_value_to_dix_value(
         _ => None,
     }
             }
+
+/// The arena counterpart of [`ast_value_to_dix_value`]: the same conversion for the value `id`
+/// of an [`Arena`], without exporting it to an owned `Value` first.
+///
+/// Every case is the owned one: the same variants convert, the same ones (identifiers, calls,
+/// expressions, ranges, lambdas and errors) give `None`, an unknown enum value resolves to 0, and
+/// a prefixed constructor other than a tuple, a blob with a string argument or a regex with a
+/// string argument gives `None`.
+pub(crate) fn node_to_dix_value(
+    arena: &Arena,
+    id: ValueId,
+    enums: Option<&HashMap<String, HashMap<String, i32>>>,
+) -> Option<DixValue> {
+    match arena.value(id) {
+        ValueNode::Null { .. }                           => Some(DixValue::Null),
+        ValueNode::Boolean { value, .. }                 => Some(DixValue::Bool(*value)),
+        ValueNode::Integer { value, .. }                 => Some(DixValue::Int(*value)),
+        ValueNode::Long { value, .. }                    => Some(DixValue::Long(*value)),
+        ValueNode::Float { value, .. }                   => Some(DixValue::Float(*value)),
+        ValueNode::Double { value, .. }                  => Some(DixValue::Double(*value)),
+        ValueNode::ScientificNotation { value, .. }      => Some(DixValue::Double(*value)),
+        ValueNode::String { value, .. }                  => Some(DixValue::String(arena.text(*value).to_string())),
+        ValueNode::Date { value, .. }                    => Some(DixValue::Date(arena.text(*value).to_string())),
+        ValueNode::Timestamp { value, .. }               => Some(DixValue::Timestamp(arena.text(*value).to_string())),
+        ValueNode::HexColor { value, .. }                => Some(DixValue::HexColor(arena.text(*value).to_string())),
+        ValueNode::InterpolatedString { template, .. }   => Some(DixValue::String(arena.text(*template).to_string())),
+
+        ValueNode::Array { values, .. } | ValueNode::NestedArray { values, .. } => {
+            let items: Vec<DixValue> = arena.value_list(*values).iter()
+                .filter_map(|&v| node_to_dix_value(arena, v, enums))
+                .collect();
+            Some(DixValue::Array(items))
+        }
+
+        ValueNode::Object { properties, .. } => {
+            let mut obj = HashMap::new();
+            for prop in arena.prop_list(*properties) {
+                if let Some(dix_value) = node_to_dix_value(arena, prop.value, enums) {
+                    obj.insert(arena.text(prop.key).to_string(), dix_value);
+                }
+            }
+            Some(DixValue::Object(obj))
+        }
+
+        ValueNode::EnumValue { enum_name, value: field_name, .. } => {
+            let (enum_name, field_name) = (arena.text(*enum_name), arena.text(*field_name));
+            let resolved = enums
+                .and_then(|e| e.get(enum_name))
+                .and_then(|fields| fields.get(field_name))
+                .copied()
+                .unwrap_or(0);
+            Some(DixValue::Enum {
+                enum_name:  enum_name.to_string(),
+                field_name: field_name.to_string(),
+                value:      resolved,
+            })
+        }
+
+        ValueNode::PrefixedConstructor { prefix, arguments, .. } => {
+            let arguments = arena.value_list(*arguments);
+            let first_string = || match arguments.first().map(|&a| arena.value(a)) {
+                Some(ValueNode::String { value, .. }) => Some(arena.text(*value).to_string()),
+                _ => None,
+            };
+            match arena.text(*prefix) {
+                "t" => {
+                    let items: Vec<DixValue> = arguments.iter()
+                        .filter_map(|&v| node_to_dix_value(arena, v, enums))
+                        .collect();
+                    Some(DixValue::Tuple(items))
+                }
+                "b" => first_string().map(DixValue::Blob),
+                "r" => first_string().map(DixValue::Regex),
+                _   => None,
+            }
+        }
+
+        _ => None,
+    }
+}

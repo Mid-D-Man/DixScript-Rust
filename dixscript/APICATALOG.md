@@ -61,7 +61,7 @@ real `pub use` re-export from `Runtime::mod.rs`.
 |---|---|---|
 | `loader.rs` | `DixLoader` | Compile/load `.mdix` from disk, string, or encrypted bytes — full pipeline (tokenize → parse → semantic → enhance → value-resolve → array-homogenize) |
 | `load_options.rs` | `DixLoadOptions` | Password / key-file / key-content / key-URL / search-path loading config |
-| `dix_data.rs` | `DixData` | O(1) flattened dotted-path data store; `to_hashmap`, `to_structural_hashmap`, `get`/`get_value`/`exists`/`get_keys`/`select_many` |
+| `dix_data.rs` | `DixData` | O(1) flattened dotted-path data store; `from_ast` / `from_document(&document, ..)` to build one from a compiled tree or an arena `Document`; `to_hashmap`, `to_structural_hashmap`, `get`/`get_value`/`exists`/`get_keys`/`select_many` |
 | `dix_value.rs` | `DixValue` | Runtime value enum (15 variants) covering every DixScript type, plus the shared internal `Value -> DixValue` conversion used by both `DixData` and `DixConverter` |
 | `converter.rs` | `DixConverter` | DixScript ⇄ JSON/TOML/`HashMap<String, DixValue>`. Key methods: `from_dix_data`, `from_hashmap`, `from_json`, `from_toml`, `to_mdix`, `to_json`, `to_toml`, `to_hashmap` |
 | `format_options.rs` | `DixFormatOptions` | Indent size/tabs, minify, sort-keys, section-inclusion options consumed by `to_mdix` |

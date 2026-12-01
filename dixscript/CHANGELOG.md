@@ -124,6 +124,9 @@ Breaking release.
   `Document`. `start_audit_document` is a default method that exports the document and calls
   `start_audit`, so existing `IAuditor` implementations keep working. `execute`, `start_audit` and
   `EnhancedAuditor::new` keep their signatures and their code.
+- **`DixData::from_document`** builds the runtime view of an arena `Document` without exporting it.
+  It gives what `from_ast` gives for the exported document and does not consume the document;
+  `from_ast` keeps its signature and its code.
 
 ### Removed
 - `VersionConstraints::with_forward_compat`, `is_valid_value_type`, `is_valid_default_value`,
@@ -161,7 +164,8 @@ Breaking release.
   longer turns results into literal nodes to pass them to the interpreter). The copy of a function's
   whole tree that the interpreter took for every call, and the one `unsafe` pointer cast in the
   interpreter, are gone with them.
-
+- The private `DixLoader::compile_source` and `compile_source_from_bytes`. `load_text` and
+  `load_from_str` no longer export a compiled document, which left them without a caller.
 
 ### Performance
 
@@ -235,6 +239,12 @@ Breaking release.
   the in-memory path is 2,724,230,459 to 2,699,619,820 (0.90 percent fewer), and 1.15 percent fewer
   with the Enhanced auditor; `load_text` is 0.64 and 1.07 percent fewer. The compressor, the
   encryptors and the audit file I/O are not tree work and did not change.
+- **`DixLoader::load_text` and `load_from_str` no longer export the compiled document** to an owned
+  tree for `DixData`: they call `DixData::from_document`. On `elements_database.mdix` (debug build,
+  callgrind instructions) `load_text` is 1,964,587,111 to 1,936,773,110, which is 1.42 percent fewer;
+  `load_from_str` is 1.2 to 1.6 percent fewer on the sources measured. The decompile paths were
+  measured with `unpack_document` and `from_document` too and did not drop beyond noise, so they
+  still use `unpack` and `from_ast`.
 
 ### Changed
 

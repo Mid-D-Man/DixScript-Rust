@@ -185,13 +185,12 @@ impl DixLoader {
             msg
         })?;
 
-        // The document is kept next to the tree exported from it: `DixData::from_ast` still reads
-        // the tree, and a file with a compressor, an encryptor or an auditor packs and audits the
-        // document instead of a copy of that tree.
+        // The compiled document is all `load_text` needs: `DixData::from_document` reads it, and a
+        // file with a compressor, an encryptor or an auditor packs and audits it. No owned tree
+        // is exported.
         let document = self.compile_document_from_bytes(
             &source_bytes, mdix_path, to_ast_compatibility_mode(options.compatibility_mode),
         )?;
-        let compiled_ast = document.export();
 
         // throw_on_missing_sections: "expected section" has no crate-wide
         // definition (every DixScript section is independently optional by
@@ -200,7 +199,7 @@ impl DixLoader {
         // absence is far more likely to mean "wrong/corrupt/truncated
         // file" than "intentionally data-free file". If that's not the
         // section you meant, this is the one place to adjust.
-        if options.throw_on_missing_sections && compiled_ast.data.is_none() {
+        if options.throw_on_missing_sections && document.data.is_none() {
             let msg = format!("Expected @DATA section not found in '{}'", mdix_path);
             self.error_manager.add_runtime_error(
                 RuntimeErrorType::ResourceNotFound,
@@ -213,13 +212,13 @@ impl DixLoader {
             return Err(msg);
         }
 
-        let file_gen = self.determine_dlm_behavior(compiled_ast, document, mdix_path, options)?;
+        let file_gen = self.determine_dlm_behavior(document, mdix_path, options)?;
 
         self.log_generated_files(&file_gen);
         self.error_manager.log_info("Text file loaded successfully");
 
-        let data = DixData::from_ast(
-            file_gen.resolved_ast,
+        let data = DixData::from_document(
+            &file_gen.resolved,
             "1.0.0".to_string(),
             Utc::now(),
             file_gen.is_encrypted,
@@ -259,11 +258,11 @@ impl DixLoader {
             return Err(msg);
         }
 
-        let compiled_ast = self.compile_source(
-            source, "<string_input>", to_ast_compatibility_mode(options.compatibility_mode),
+        let document = self.compile_document_from_bytes(
+            source.as_bytes(), "<string_input>", to_ast_compatibility_mode(options.compatibility_mode),
         )?;
 
-        if options.throw_on_missing_sections && compiled_ast.data.is_none() {
+        if options.throw_on_missing_sections && document.data.is_none() {
             let msg = "Expected @DATA section not found in source string".to_string();
             self.error_manager.add_runtime_error(
                 RuntimeErrorType::ResourceNotFound,
@@ -278,8 +277,8 @@ impl DixLoader {
 
         self.error_manager.log_info("String source loaded successfully");
 
-        Ok(DixData::from_ast(
-            compiled_ast,
+        Ok(DixData::from_document(
+            &document,
             "1.0.0".to_string(),
             Utc::now(),
             false,
@@ -705,48 +704,19 @@ impl DixLoader {
 
     // ── Compilation pipeline (Approach B: tokenizer-first) ────────────────────
 
-    /// Convenience wrapper for callers that already have text in memory
-    /// (`load_from_str`, `compile_with_dlm_from_str`, and anywhere else that
-    /// never touches the filesystem itself). `str::as_bytes()` is a free,
-    /// zero-cost view — this changes nothing about how those callers work.
-    fn compile_source(
-        &self,
-        source_text: &str,
-        source_file_path: &str,
-        compatibility_mode: crate::Compiler::AST::data_types::CompatibilityMode,
-    ) -> Result<DixScript, String> {
-        self.compile_source_from_bytes(source_text.as_bytes(), source_file_path, compatibility_mode)
-    }
-
-    /// Real compile pipeline. Takes `&[u8]` rather than `&str` specifically
-    /// so a source file containing an `@RAW` `content -> {}` block with a
-    /// genuinely non-UTF-8 payload can still be tokenized — only the spans
-    /// that become identifier/string/etc. tokens get validated as UTF-8
-    /// (inside the tokenizer), and `@RAW` payload bytes never do at all.
-    /// The two actual file-reading call sites (`load_text`,
-    /// `compile_to_resolved_ast`) call this directly via `fs::read`, not
-    /// `fs::read_to_string`, for exactly this reason.
-    ///
-    /// Returns the owned tree: the document [`compile_document_from_bytes`] builds, exported.
-    /// The callers that need a `DixScript` (the `DixData` and DLM paths) use this one.
-    ///
-    /// [`compile_document_from_bytes`]: Self::compile_document_from_bytes
-    fn compile_source_from_bytes(
-        &self,
-        source_bytes: &[u8],
-        source_file_path: &str,
-        compatibility_mode: crate::Compiler::AST::data_types::CompatibilityMode,
-    ) -> Result<DixScript, String> {
-        self.compile_document_from_bytes(source_bytes, source_file_path, compatibility_mode)
-            .map(|document| document.export())
-    }
-
     /// The compile pipeline itself, ending in the arena [`Document`].
     ///
     /// Stages 1 to 6 build the document and enhance its `@QUICKFUNCS` section; stage 7 resolves
     /// its `@DATA` in place and merges the imported enums it referenced into its `enums`;
     /// stage 8 homogenizes the numeric arrays and stage 9 validates the `@SCHEMA`, both over
     /// the document's own arena. The enum registry lock is held until the document is returned.
+    ///
+    /// Takes `&[u8]` rather than `&str` so a source file containing an `@RAW` `content -> {}`
+    /// block with a genuinely non-UTF-8 payload can still be tokenized: only the spans that become
+    /// identifier, string and similar tokens are validated as UTF-8 (inside the tokenizer), and
+    /// `@RAW` payload bytes never are. The file-reading call sites (`load_text`,
+    /// `compile_to_resolved_ast`) read with `fs::read` for exactly this reason; a caller that
+    /// already has text in memory passes `str::as_bytes()`, which is a free view.
     fn compile_document_from_bytes(
         &self,
         source_bytes: &[u8],
@@ -781,7 +751,7 @@ impl DixLoader {
         // a process-wide `OnceLock` singleton created once and reused for the
         // life of the process, completely bypassing this loader's own scoped
         // `self.error_manager` (including whether it was constructed via
-        // `new_silent()`). Every `compile_source` call — i.e. every single
+        // `new_silent()`). Every `compile_document_from_bytes` call, i.e. every single
         // fuzz iteration, every hot-loop `load_from_str` call — was writing
         // into that same never-cleared singleton's internal error/log
         // collections, which only ever grow, never reset, for as long as the
@@ -843,7 +813,7 @@ impl DixLoader {
         // there's nothing to gain by releasing early, only more code paths
         // that could accidentally miss re-acquiring it later. See
         // `ENUM_REGISTRY_LOCK`'s own doc comment in `enum_object.rs` for why
-        // this exists at all: without it, two `compile_source` calls running
+        // this exists at all: without it, two `compile_document_from_bytes` calls running
         // concurrently on different threads can interleave their
         // register-then-consult windows and see "Enum 'X' not found" for an
         // enum that's declared just fine, just not there anymore by the time
@@ -1023,17 +993,17 @@ impl DixLoader {
     #[cfg(feature = "dlm")]
     fn determine_dlm_behavior(
         &self,
-        ast: DixScript,
-        mut document: Document,
+        document: Document,
         source_file_path: &str,
         options: &DixLoadOptions,
     ) -> Result<DLMFileGeneration, String> {
-        // `ast` is the tree exported from `document`. It is moved into the result, which is what a
-        // file without DLM modules returns; the paths that pack or audit use the document, and the
-        // one that has to change a copy (the security section) changes the document, so the tree
-        // is never copied.
+        // The document is moved into the result, which is what a file without DLM modules
+        // returns. A file with only an auditor audits it as it is. A file with a compressor or an
+        // encryptor has to give a copy the default security section and hand that copy to the
+        // executor, so the document that is returned keeps the security section the compile gave
+        // it, as the exported tree used to.
         let mut result = DLMFileGeneration {
-            resolved_ast:         ast,
+            resolved:             document,
             is_encrypted:         false,
             is_compressed:        false,
             applied_modules:      Vec::new(),
@@ -1042,7 +1012,7 @@ impl DixLoader {
             generated_audit_file: None,
         };
 
-        let dlm_section = match result.resolved_ast.dlm.as_ref() {
+        let dlm_section = match result.resolved.dlm.as_ref() {
             Some(d) if !d.modules.is_empty() => d,
             _ => {
                 self.error_manager.log_info("No DLM modules - returning resolved AST only");
@@ -1056,7 +1026,7 @@ impl DixLoader {
 
         if has_auditor && !has_compressor && !has_encryptor {
             self.error_manager.log_info("DAuditor only - generating .mdix.au file");
-            let audit_file = self.generate_audit_only(&document, source_file_path, options)?;
+            let audit_file = self.generate_audit_only(&result.resolved, source_file_path, options)?;
             result.applied_modules.push("DAuditor".to_string());
             result.generated_audit_file = Some(audit_file);
             return Ok(result);
@@ -1075,14 +1045,15 @@ impl DixLoader {
             fs::create_dir_all(output_dir)
                 .map_err(|e| format!("Failed to create output directory {}: {}", output_dir, e))?;
 
+            let mut working = result.resolved.clone();
             let ensured_security = SecurityUtilities::ensure_valid_security_section(
-                document.security.as_ref().map(|section| section.export(&document.arena)),
-                document.dlm.as_ref(),
+                working.security.as_ref().map(|section| section.export(&working.arena)),
+                working.dlm.as_ref(),
             );
-            document.security = Some(DocSecurity::from_owned(&mut document.arena, &ensured_security));
+            working.security = Some(DocSecurity::from_owned(&mut working.arena, &ensured_security));
 
             let mut packer     = BinaryPacker::new();
-            let ser_result     = packer.pack_document(&document);
+            let ser_result     = packer.pack_document(&working);
 
             if !ser_result.is_success {
                 return Err(format!("Binary serialization failed: {:?}", ser_result.errors));
@@ -1093,7 +1064,7 @@ impl DixLoader {
             ));
 
             let dlm_executor = DLMPipelineExecutor::new(source_file_path, output_dir, DebugMode::Off);
-            let dlm_result   = dlm_executor.execute_document(&mut document, ser_result.binary_data);
+            let dlm_result   = dlm_executor.execute_document(&mut working, ser_result.binary_data);
 
             if !dlm_result.is_success {
                 return Err(format!("DLM pipeline failed: {:?}", dlm_result.errors));
@@ -1122,12 +1093,11 @@ impl DixLoader {
     #[cfg(not(feature = "dlm"))]
     fn determine_dlm_behavior(
         &self,
-        ast: DixScript,
-        _document: Document,
+        document: Document,
         _source_file_path: &str,
         _options: &DixLoadOptions,
     ) -> Result<DLMFileGeneration, String> {
-        match ast.dlm.as_ref() {
+        match document.dlm.as_ref() {
             Some(d) if !d.modules.is_empty() => {
                 let msg = "This file declares @DLM modules (DCompressor / DEncryptor / DAuditor), \
                            but this build of dixscript was compiled without the 'dlm' feature, so \
@@ -1146,7 +1116,7 @@ impl DixLoader {
             _ => {
                 self.error_manager.log_info("No DLM modules - returning resolved AST only");
                 Ok(DLMFileGeneration {
-                    resolved_ast:         ast,
+                    resolved:             document,
                     is_encrypted:         false,
                     is_compressed:        false,
                     applied_modules:      Vec::new(),
@@ -1353,7 +1323,7 @@ impl Default for DixLoader {
 // ── Internal result types ─────────────────────────────────────────────────────
 
 struct DLMFileGeneration {
-    resolved_ast:         DixScript,
+    resolved:             Document,
     is_encrypted:         bool,
     is_compressed:        bool,
     applied_modules:      Vec<String>,

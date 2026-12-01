@@ -1,6 +1,11 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Runtime/dix_data.rs"
+// ============================================================================
 use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Utc};
 use crate::Compiler::AST::DixScript;
+use crate::Compiler::AST::arena::{Arena, DocData, DocDataEntry, DocSecurity, Document, ValueNode};
 use super::dix_value::{DixValue, DIX_NULL};
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -71,10 +76,64 @@ impl DixData {
             Self::flatten_data_section(data, &mut flattened_data, enums.as_ref());
         }
 
-        let prefix_index = Self::build_prefix_index(&flattened_data);
         let config   = Self::extract_config_section(ast.config.as_ref());
         let security = Self::extract_security_section(ast.security.as_ref());
         let dlm      = Self::extract_dlm_section(ast.dlm.as_ref());
+
+        Self::assemble(
+            flattened_data, enums, config, security, dlm,
+            version, compile_time, is_encrypted, is_compressed, applied_modules,
+        )
+    }
+
+    /// Builds the runtime view of a compiled arena [`Document`], without exporting it to an owned
+    /// tree first.
+    ///
+    /// Gives what [`from_ast`](Self::from_ast) gives for `document.export()`: the same flattened
+    /// values, aggregates, prefix index, config, enums, security and DLM sections. Only the
+    /// sections the runtime view holds are read: `@CONFIG`, `@ENUMS`, `@DATA`, `@SECURITY` and
+    /// `@DLM`.
+    pub fn from_document(
+        document: &Document,
+        version: String,
+        compile_time: DateTime<Utc>,
+        is_encrypted: bool,
+        is_compressed: bool,
+        applied_modules: Vec<String>,
+    ) -> Self {
+        let enums = Self::extract_enums_section(document.enums.as_ref());
+
+        let mut flattened_data = HashMap::new();
+        if let Some(ref data) = document.data {
+            Self::flatten_document_section(&document.arena, data, &mut flattened_data, enums.as_ref());
+        }
+
+        let config   = Self::extract_config_section(document.config.as_ref());
+        let security = Self::extract_document_security(&document.arena, document.security.as_ref());
+        let dlm      = Self::extract_dlm_section(document.dlm.as_ref());
+
+        Self::assemble(
+            flattened_data, enums, config, security, dlm,
+            version, compile_time, is_encrypted, is_compressed, applied_modules,
+        )
+    }
+
+    /// The part of the constructors that does not depend on the form of the tree: the prefix
+    /// index over the flattened data, and the struct.
+    #[allow(clippy::too_many_arguments)]
+    fn assemble(
+        flattened_data: HashMap<String, DixValue>,
+        enums:          Option<HashMap<String, HashMap<String, i32>>>,
+        config:         Option<HashMap<String, String>>,
+        security:       Option<HashMap<String, DixValue>>,
+        dlm:            Option<Vec<String>>,
+        version:        String,
+        compile_time:   DateTime<Utc>,
+        is_encrypted:   bool,
+        is_compressed:  bool,
+        applied_modules: Vec<String>,
+    ) -> Self {
+        let prefix_index = Self::build_prefix_index(&flattened_data);
 
         DixData {
             flattened_data,
@@ -268,6 +327,23 @@ impl DixData {
         })
     }
 
+    fn extract_document_security(
+        arena: &Arena,
+        security: Option<&DocSecurity>,
+    ) -> Option<HashMap<String, DixValue>> {
+        security.map(|section| {
+            section.entries.iter().map(|entry| {
+                let mut block_data = HashMap::new();
+                for field in &entry.fields {
+                    if let Some(dix_val) = super::dix_value::node_to_dix_value(arena, field.value, None) {
+                        block_data.insert(field.key.clone(), dix_val);
+                    }
+                }
+                (entry.block_key.clone(), DixValue::Object(block_data))
+            }).collect()
+        })
+    }
+
     fn extract_dlm_section(
         dlm: Option<&crate::Compiler::AST::DLMSection>,
     ) -> Option<Vec<String>> {
@@ -303,76 +379,177 @@ impl DixData {
         enums: Option<&HashMap<String, HashMap<String, i32>>>,
     ) {
         use crate::Compiler::AST::DataEntry;
+        use super::dix_value::ast_value_to_dix_value;
 
         match entry {
             DataEntry::SimpleProperty { name, value, .. } => {
                 let key = Self::build_path(prefix, name);
-                if let Some(dix_value) = super::dix_value::ast_value_to_dix_value(value, enums) {
-                    Self::flatten_dix_value(&key, &dix_value, result);
-                }
+                Self::flatten_converted(&key, ast_value_to_dix_value(value, enums), result);
             }
 
-            // TableProperty now also inserts an aggregate DixValue::Object
-            // so that data.exists("server") and schema require_object("server")
-            // work correctly — not just the individual leaf paths.
             DataEntry::TableProperty { path, properties, .. } => {
                 let table_path = Self::build_path(prefix, &path.to_string());
-                let mut obj_map = HashMap::new();
-
-                for prop in properties {
-                    let key = Self::build_path(&table_path, &prop.name);
-                    if let Some(dix_value) = super::dix_value::ast_value_to_dix_value(&prop.value, enums) {
-                        obj_map.insert(prop.name.clone(), dix_value.clone());
-                        Self::flatten_dix_value(&key, &dix_value, result);
-                    }
-                }
-
-                // Insert or merge the aggregate Object.
-                if !obj_map.is_empty() {
-                    match result.entry(table_path) {
-                        std::collections::hash_map::Entry::Vacant(e) => {
-                            e.insert(DixValue::Object(obj_map));
-                        }
-                        std::collections::hash_map::Entry::Occupied(mut e) => {
-                            // Two TableProperty entries share the same path — merge.
-                            if let DixValue::Object(ref mut existing) = e.get_mut() {
-                                for (k, v) in obj_map {
-                                    existing.entry(k).or_insert(v);
-                                }
-                            }
-                        }
-                    }
-                }
+                Self::flatten_table(
+                    table_path,
+                    properties.iter().map(|p| (p.name.as_str(), ast_value_to_dix_value(&p.value, enums))),
+                    result,
+                );
             }
 
             DataEntry::GroupArray { path, items, .. } => {
                 let array_path = Self::build_path(prefix, &path.to_string());
                 let array_values: Vec<DixValue> = items.iter()
-                    .filter_map(|v| super::dix_value::ast_value_to_dix_value(v, enums))
+                    .filter_map(|v| ast_value_to_dix_value(v, enums))
                     .collect();
-                result.insert(array_path.clone(), DixValue::Array(array_values.clone()));
-                for (i, value) in array_values.iter().enumerate() {
-                    let item_path = format!("{}[{}]", array_path, i);
-                    Self::flatten_dix_value(&item_path, value, result);
-                }
+                Self::flatten_group_array(array_path, array_values, result);
             }
 
             DataEntry::ObjectProperty { name, object, .. } => {
                 let key = Self::build_path(prefix, name);
                 if let crate::Compiler::AST::Value::Object { ref properties, .. } = **object {
-                    let mut obj_map = HashMap::new();
-                    for prop in properties {
-                        if let Some(dix_value) = super::dix_value::ast_value_to_dix_value(&prop.value, enums) {
-                            obj_map.insert(prop.key.clone(), dix_value.clone());
-                            Self::flatten_dix_value(
-                                &Self::build_path(&key, &prop.key), &dix_value, result,
-                            );
-                        }
-                    }
-                    result.insert(key, DixValue::Object(obj_map));
+                    Self::flatten_object_property(
+                        key,
+                        properties.iter().map(|p| (p.key.as_str(), ast_value_to_dix_value(&p.value, enums))),
+                        result,
+                    );
                 }
             }
         }
+    }
+
+    /// The arena counterpart of [`flatten_data_section`](Self::flatten_data_section).
+    fn flatten_document_section(
+        arena: &Arena,
+        data: &DocData,
+        result: &mut HashMap<String, DixValue>,
+        enums: Option<&HashMap<String, HashMap<String, i32>>>,
+    ) {
+        for entry in &data.entries {
+            Self::flatten_document_entry(arena, entry, "", result, enums);
+        }
+        Self::build_missing_prefix_aggregates(result);
+    }
+
+    fn flatten_document_entry(
+        arena: &Arena,
+        entry: &DocDataEntry,
+        prefix: &str,
+        result: &mut HashMap<String, DixValue>,
+        enums: Option<&HashMap<String, HashMap<String, i32>>>,
+    ) {
+        use super::dix_value::node_to_dix_value;
+
+        match entry {
+            DocDataEntry::SimpleProperty { name, value, .. } => {
+                let key = Self::build_path(prefix, name);
+                Self::flatten_converted(&key, node_to_dix_value(arena, *value, enums), result);
+            }
+
+            DocDataEntry::TableProperty { path, properties, .. } => {
+                let table_path = Self::build_path(prefix, &path.to_string());
+                Self::flatten_table(
+                    table_path,
+                    properties.iter().map(|p| (p.name.as_str(), node_to_dix_value(arena, p.value, enums))),
+                    result,
+                );
+            }
+
+            DocDataEntry::GroupArray { path, items, .. } => {
+                let array_path = Self::build_path(prefix, &path.to_string());
+                let array_values: Vec<DixValue> = arena.value_list(*items).iter()
+                    .filter_map(|&v| node_to_dix_value(arena, v, enums))
+                    .collect();
+                Self::flatten_group_array(array_path, array_values, result);
+            }
+
+            DocDataEntry::ObjectProperty { name, object, .. } => {
+                let key = Self::build_path(prefix, name);
+                if let ValueNode::Object { properties, .. } = arena.value(*object) {
+                    Self::flatten_object_property(
+                        key,
+                        arena.prop_list(*properties).iter()
+                            .map(|p| (arena.text(p.key), node_to_dix_value(arena, p.value, enums))),
+                        result,
+                    );
+                }
+            }
+        }
+    }
+
+    // The flattening of one entry once its values are converted: the same for an owned tree and
+    // for a document, so it exists once.
+
+    /// A simple property: its leaf keys, or nothing if the value does not convert.
+    fn flatten_converted(
+        key: &str,
+        value: Option<DixValue>,
+        result: &mut HashMap<String, DixValue>,
+    ) {
+        if let Some(dix_value) = value {
+            Self::flatten_dix_value(key, &dix_value, result);
+        }
+    }
+
+    // TableProperty also inserts an aggregate DixValue::Object so that data.exists("server") and
+    // schema require_object("server") work correctly, not just the individual leaf paths.
+    fn flatten_table<'a>(
+        table_path: String,
+        properties: impl Iterator<Item = (&'a str, Option<DixValue>)>,
+        result: &mut HashMap<String, DixValue>,
+    ) {
+        let mut obj_map = HashMap::new();
+
+        for (name, converted) in properties {
+            let key = Self::build_path(&table_path, name);
+            if let Some(dix_value) = converted {
+                obj_map.insert(name.to_string(), dix_value.clone());
+                Self::flatten_dix_value(&key, &dix_value, result);
+            }
+        }
+
+        // Insert or merge the aggregate Object.
+        if !obj_map.is_empty() {
+            match result.entry(table_path) {
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(DixValue::Object(obj_map));
+                }
+                std::collections::hash_map::Entry::Occupied(mut e) => {
+                    // Two TableProperty entries share the same path: merge.
+                    if let DixValue::Object(ref mut existing) = e.get_mut() {
+                        for (k, v) in obj_map {
+                            existing.entry(k).or_insert(v);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn flatten_group_array(
+        array_path: String,
+        array_values: Vec<DixValue>,
+        result: &mut HashMap<String, DixValue>,
+    ) {
+        result.insert(array_path.clone(), DixValue::Array(array_values.clone()));
+        for (i, value) in array_values.iter().enumerate() {
+            let item_path = format!("{}[{}]", array_path, i);
+            Self::flatten_dix_value(&item_path, value, result);
+        }
+    }
+
+    fn flatten_object_property<'a>(
+        key: String,
+        properties: impl Iterator<Item = (&'a str, Option<DixValue>)>,
+        result: &mut HashMap<String, DixValue>,
+    ) {
+        let mut obj_map = HashMap::new();
+        for (name, converted) in properties {
+            if let Some(dix_value) = converted {
+                obj_map.insert(name.to_string(), dix_value.clone());
+                Self::flatten_dix_value(&Self::build_path(&key, name), &dix_value, result);
+            }
+        }
+        result.insert(key, DixValue::Object(obj_map));
     }
 
     /// After all entries have been flattened, scan for leaf keys of the form

@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Runtime/converter.rs"
+// ============================================================================
 use std::collections::HashMap;
 use crate::Compiler::AST::{
     DixScript, ConfigSection, ConfigEntry, ConfigValue,
@@ -5,8 +9,9 @@ use crate::Compiler::AST::{
     TablePath, ObjectProperty, EnumDeclaration, EnumField,
     EnumsSection, Position,
 };
+use crate::Compiler::AST::arena::{Arena, DocDataEntry, Document, ValueId, ValueNode};
 use super::dix_data::DixData;
-use super::dix_value::DixValue;
+use super::dix_value::{node_to_dix_value, DixValue};
 use super::format_options::DixFormatOptions;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -358,67 +363,7 @@ impl DixConverter {
         let sp     = opts.get_space();
         let indent = opts.get_indentation(1);
 
-        if opts.include_config_section {
-            if let Some(ref config) = ast.config {
-                output.push_str("@CONFIG(");
-                output.push_str(nl);
-                for (i, entry) in config.entries.iter().enumerate() {
-                    if i > 0 { output.push(','); output.push_str(nl); }
-                    output.push_str(&indent);
-                    output.push_str(&entry.key);
-                    output.push_str(sp);
-                    output.push_str("->");
-                    output.push_str(sp);
-                    output.push_str(&self.format_config_value(&entry.value));
-                }
-                output.push_str(nl);
-                output.push(')');
-                output.push_str(nl);
-                output.push_str(nl);
-            }
-        }
-
-        let enum_rename_map: HashMap<String, String> = ast
-            .enums
-            .as_ref()
-            .map(build_enum_rename_map_for_mdix)
-            .unwrap_or_default();
-
-        // When inlining, @DATA no longer references any enum declaration at
-        // all (every Value::EnumValue became a literal Value::Integer below),
-        // so writing @ENUMS here would just be dead, unreferenced output.
-        if let Some(ref enums) = ast.enums {
-            if !opts.inline_enum_values {
-            output.push_str("@ENUMS(");
-            output.push_str(nl);
-            for decl in &enums.enums {
-                output.push_str(&indent);
-                let written_name = enum_rename_map.get(&decl.name).unwrap_or(&decl.name);
-                output.push_str(written_name);
-                output.push_str(sp);
-                output.push('{');
-                output.push_str(nl);
-                for (i, field) in decl.fields.iter().enumerate() {
-                    if i > 0 { output.push(','); output.push_str(nl); }
-                    output.push_str(&opts.get_indentation(2));
-                    output.push_str(&field.name);
-                    if let Some(value) = field.value {
-                        output.push_str(sp);
-                        output.push('=');
-                        output.push_str(sp);
-                        output.push_str(&value.to_string());
-                    }
-                }
-                output.push_str(nl);
-                output.push_str(&indent);
-                output.push('}');
-                output.push_str(nl);
-            }
-            output.push(')');
-            output.push_str(nl);
-            output.push_str(nl);
-            }
-        }
+        let enum_rename_map = self.write_mdix_head(ast.config.as_ref(), ast.enums.as_ref(), opts, &mut output);
 
         // Only actually clones/rewrites the data when inline_enum_values is
         // set; otherwise this is the same data the rest of this function
@@ -508,13 +453,96 @@ impl DixConverter {
             output.push(')');
         }
 
-        if opts.minify {
-            output = super::compactor::DixCompactor::minify(&output);
-        } else if !opts.indented {
-            output = super::compactor::DixCompactor::compact(&output);
-        }
+        let output = Self::finish_mdix(output, opts);
 
         Ok(output)
+    }
+
+    /// The part of `to_mdix` that does not depend on the form of the `@DATA` tree: the `@CONFIG`
+    /// block and the `@ENUMS` block. Returns the rename map that the data values need.
+    fn write_mdix_head(
+        &self,
+        config: Option<&ConfigSection>,
+        enums: Option<&EnumsSection>,
+        opts: &DixFormatOptions,
+        output: &mut String,
+    ) -> HashMap<String, String> {
+        let nl     = opts.get_newline();
+        let sp     = opts.get_space();
+        let indent = opts.get_indentation(1);
+
+        if opts.include_config_section {
+            if let Some(config) = config {
+                output.push_str("@CONFIG(");
+                output.push_str(nl);
+                for (i, entry) in config.entries.iter().enumerate() {
+                    if i > 0 { output.push(','); output.push_str(nl); }
+                    output.push_str(&indent);
+                    output.push_str(&entry.key);
+                    output.push_str(sp);
+                    output.push_str("->");
+                    output.push_str(sp);
+                    output.push_str(&self.format_config_value(&entry.value));
+                }
+                output.push_str(nl);
+                output.push(')');
+                output.push_str(nl);
+                output.push_str(nl);
+            }
+        }
+
+        let enum_rename_map: HashMap<String, String> = enums
+            .map(build_enum_rename_map_for_mdix)
+            .unwrap_or_default();
+
+        // When inlining, @DATA no longer references any enum declaration at
+        // all (every Value::EnumValue became a literal Value::Integer below),
+        // so writing @ENUMS here would just be dead, unreferenced output.
+        if let Some(enums) = enums {
+            if !opts.inline_enum_values {
+            output.push_str("@ENUMS(");
+            output.push_str(nl);
+            for decl in &enums.enums {
+                output.push_str(&indent);
+                let written_name = enum_rename_map.get(&decl.name).unwrap_or(&decl.name);
+                output.push_str(written_name);
+                output.push_str(sp);
+                output.push('{');
+                output.push_str(nl);
+                for (i, field) in decl.fields.iter().enumerate() {
+                    if i > 0 { output.push(','); output.push_str(nl); }
+                    output.push_str(&opts.get_indentation(2));
+                    output.push_str(&field.name);
+                    if let Some(value) = field.value {
+                        output.push_str(sp);
+                        output.push('=');
+                        output.push_str(sp);
+                        output.push_str(&value.to_string());
+                    }
+                }
+                output.push_str(nl);
+                output.push_str(&indent);
+                output.push('}');
+                output.push_str(nl);
+            }
+            output.push(')');
+            output.push_str(nl);
+            output.push_str(nl);
+            }
+        }
+
+        enum_rename_map
+    }
+
+    /// The end of `to_mdix`, shared by both entry points: minify or compact the text.
+    fn finish_mdix(output: String, opts: &DixFormatOptions) -> String {
+        if opts.minify {
+            super::compactor::DixCompactor::minify(&output)
+        } else if !opts.indented {
+            super::compactor::DixCompactor::compact(&output)
+        } else {
+            output
+        }
     }
 
     // ── JSON export ───────────────────────────────────────────────────────────
@@ -984,7 +1012,13 @@ impl DixConverter {
     // ── Internal helpers ──────────────────────────────────────────────────────
 
     fn extract_enums(&self, ast: &DixScript) -> Option<HashMap<String, HashMap<String, i32>>> {
-        ast.enums.as_ref().map(|enums_section| {
+        Self::enum_table(ast.enums.as_ref())
+    }
+
+    /// The enum lookup table (`enum name -> field name -> value`) of an `@ENUMS` section, shared
+    /// by the owned and the document entry points.
+    fn enum_table(enums: Option<&EnumsSection>) -> Option<HashMap<String, HashMap<String, i32>>> {
+        enums.map(|enums_section| {
             enums_section.enums.iter().map(|decl| {
                 let fields: HashMap<String, i32> = decl.fields.iter()
                     .filter_map(|f| f.value.map(|v| (f.name.clone(), v)))
@@ -1329,6 +1363,470 @@ impl DixConverter {
         }).collect();
 
         Some(ConfigSection { entries, position: Position::UNKNOWN })
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Document entry points
+// ─────────────────────────────────────────────────────────────────────────────
+// Each method below produces what the method of the same name without the suffix produces for
+// `document.export()`, reading the arena `@DATA` section in place instead of exporting it to an
+// owned tree first. `@CONFIG` and `@ENUMS` are owned types in a `Document`, so the code that
+// reads them is shared with the owned entry points.
+
+impl DixConverter {
+    /// [`to_hashmap`](Self::to_hashmap) over a [`Document`], without exporting it.
+    ///
+    /// Returns what `to_hashmap(&document.export())` returns.
+    pub fn to_hashmap_document(&self, document: &Document) -> HashMap<String, DixValue> {
+        let mut result = HashMap::new();
+        let enums      = Self::enum_table(document.enums.as_ref());
+
+        if let Some(ref data) = document.data {
+            for entry in &data.entries {
+                self.flatten_doc_entry(&document.arena, entry, "", &mut result, enums.as_ref());
+            }
+        }
+        result
+    }
+
+    /// [`to_mdix`](Self::to_mdix) over a [`Document`], without exporting it.
+    ///
+    /// Returns what `to_mdix(&document.export(), options)` returns. With
+    /// `inline_enum_values` set the data is rewritten by [`inline_enum_values`](Self::inline_enum_values),
+    /// which works on the owned tree, so that one option exports the document first.
+    ///
+    /// # Errors
+    ///
+    /// Never fails today; the `Result` matches `to_mdix`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dixscript::Runtime::{DixConverter, DixLoader};
+    ///
+    /// let document = DixLoader::new_silent()
+    ///     .compile_to_document_from_str("@DATA(\n  name = \"demo\"\n  port = 8080\n)\n", "example")
+    ///     .expect("the source compiles");
+    /// let converter = DixConverter::new();
+    ///
+    /// let text = converter.to_mdix_document(&document, None).unwrap();
+    /// assert_eq!(text, converter.to_mdix(&document.export(), None).unwrap());
+    /// assert!(text.contains("@DATA("));
+    /// ```
+    pub fn to_mdix_document(
+        &self,
+        document: &Document,
+        options: Option<&DixFormatOptions>,
+    ) -> Result<String, String> {
+        let opts = options.unwrap_or(&self.default_options);
+        if opts.inline_enum_values {
+            return self.to_mdix(&document.export(), options);
+        }
+
+        let mut output = String::new();
+        let nl     = opts.get_newline();
+        let sp     = opts.get_space();
+        let indent = opts.get_indentation(1);
+
+        let enum_rename_map =
+            self.write_mdix_head(document.config.as_ref(), document.enums.as_ref(), opts, &mut output);
+        let arena = &document.arena;
+
+        if let Some(ref data) = document.data {
+            output.push_str("@DATA(");
+            output.push_str(nl);
+
+            let (flat_props, table_props, group_arrays) = Self::categorize_doc_entries(&data.entries);
+
+            for (i, entry) in flat_props.iter().enumerate() {
+                if i > 0 { output.push(','); output.push_str(nl); }
+                output.push_str(&indent);
+                if let DocDataEntry::SimpleProperty { name, value, .. } = entry {
+                    output.push_str(name);
+                    output.push_str(sp);
+                    output.push('=');
+                    output.push_str(sp);
+                    output.push_str(&self.format_node_for_mdix(arena, *value, opts, &enum_rename_map));
+                }
+            }
+
+            let grouped_count = table_props.len() + group_arrays.len();
+
+            if !flat_props.is_empty() && grouped_count > 0 {
+                output.push(',');
+                output.push_str(nl);
+                output.push_str(nl);
+            }
+
+            let mut grouped_index = 0usize;
+
+            for entry in &table_props {
+                if grouped_index > 0 {
+                    output.push(',');
+                    output.push_str(nl);
+                }
+                if let DocDataEntry::TableProperty { path, properties, .. } = entry {
+                    output.push_str(&indent);
+                    output.push_str(&path.to_string());
+                    output.push(':');
+                    output.push_str(sp);
+                    for (i, prop) in properties.iter().enumerate() {
+                        if i > 0 { output.push(','); output.push_str(sp); }
+                        output.push_str(&prop.name);
+                        output.push_str(sp);
+                        output.push('=');
+                        output.push_str(sp);
+                        output.push_str(&self.format_node_for_mdix(arena, prop.value, opts, &enum_rename_map));
+                    }
+                }
+                grouped_index += 1;
+            }
+
+            for entry in &group_arrays {
+                if grouped_index > 0 {
+                    output.push(',');
+                    output.push_str(nl);
+                }
+                if let DocDataEntry::GroupArray { path, items, .. } = entry {
+                    output.push_str(&indent);
+                    output.push_str(&path.to_string());
+                    output.push_str("::");
+                    output.push_str(sp);
+                    for (i, item) in arena.value_list(*items).iter().enumerate() {
+                        if i > 0 { output.push(','); output.push_str(sp); }
+                        output.push_str(&self.format_node_for_mdix(arena, *item, opts, &enum_rename_map));
+                    }
+                }
+                grouped_index += 1;
+            }
+
+            if grouped_count > 0 {
+                output.push_str(nl);
+            }
+
+            output.push(')');
+        }
+
+        Ok(Self::finish_mdix(output, opts))
+    }
+
+    /// [`to_json`](Self::to_json) over a [`Document`], without exporting it.
+    ///
+    /// Returns what `to_json(&document.export(), pretty)` returns.
+    ///
+    /// # Errors
+    ///
+    /// Returns the serializer's message if the JSON cannot be written.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dixscript::Runtime::{DixConverter, DixLoader};
+    ///
+    /// let document = DixLoader::new_silent()
+    ///     .compile_to_document_from_str("@DATA(\n  name = \"demo\"\n  port = 8080\n)\n", "example")
+    ///     .expect("the source compiles");
+    /// let converter = DixConverter::new();
+    ///
+    /// let json = converter.to_json_document(&document, false).unwrap();
+    /// assert_eq!(json, converter.to_json(&document.export(), false).unwrap());
+    /// assert!(json.contains("\"port\":8080"));
+    /// ```
+    pub fn to_json_document(&self, document: &Document, pretty: bool) -> Result<String, String> {
+        let json_value = self.document_to_json_value(document)?;
+        if pretty {
+            serde_json::to_string_pretty(&json_value)
+                .map_err(|e| format!("JSON serialization failed: {}", e))
+        } else {
+            serde_json::to_string(&json_value)
+                .map_err(|e| format!("JSON serialization failed: {}", e))
+        }
+    }
+
+    /// [`to_json_flat`](Self::to_json_flat) over a [`Document`], without exporting it.
+    ///
+    /// Returns what `to_json_flat(&document.export(), pretty)` returns.
+    ///
+    /// # Errors
+    ///
+    /// Returns the serializer's message if the JSON cannot be written.
+    pub fn to_json_flat_document(&self, document: &Document, pretty: bool) -> Result<String, String> {
+        let flat = self.to_hashmap_document(document);
+        let mut map = serde_json::Map::with_capacity(flat.len());
+        for (key, value) in flat {
+            map.insert(key, self.dix_value_to_json_value(&value));
+        }
+        let json_value = serde_json::Value::Object(map);
+        if pretty {
+            serde_json::to_string_pretty(&json_value)
+                .map_err(|e| format!("JSON serialization failed: {}", e))
+        } else {
+            serde_json::to_string(&json_value)
+                .map_err(|e| format!("JSON serialization failed: {}", e))
+        }
+    }
+
+    fn document_to_json_value(&self, document: &Document) -> Result<serde_json::Value, String> {
+        let enums = Self::enum_table(document.enums.as_ref());
+        let mut root = serde_json::Map::new();
+
+        if let Some(ref data) = document.data {
+            for entry in &data.entries {
+                self.insert_doc_entry_into_json(&mut root, &document.arena, entry, enums.as_ref())?;
+            }
+        }
+
+        Ok(serde_json::Value::Object(root))
+    }
+
+    fn insert_doc_entry_into_json(
+        &self,
+        root: &mut serde_json::Map<String, serde_json::Value>,
+        arena: &Arena,
+        entry: &DocDataEntry,
+        enums: Option<&HashMap<String, HashMap<String, i32>>>,
+    ) -> Result<(), String> {
+        match entry {
+            DocDataEntry::SimpleProperty { name, value, .. } => {
+                let dv = node_to_dix_value(arena, *value, enums).unwrap_or(DixValue::Null);
+                root.insert(name.clone(), self.dix_value_to_json_value(&dv));
+            }
+
+            DocDataEntry::TableProperty { path, properties, .. } => {
+                let mut props = serde_json::Map::new();
+                for prop in properties {
+                    let dv = node_to_dix_value(arena, prop.value, enums).unwrap_or(DixValue::Null);
+                    props.insert(prop.name.clone(), self.dix_value_to_json_value(&dv));
+                }
+                Self::insert_nested_json(root, &path.segments, serde_json::Value::Object(props));
+            }
+
+            DocDataEntry::GroupArray { path, items, .. } => {
+                let arr: Vec<serde_json::Value> = arena.value_list(*items).iter()
+                    .map(|&v| {
+                        let dv = node_to_dix_value(arena, v, enums).unwrap_or(DixValue::Null);
+                        self.dix_value_to_json_value(&dv)
+                    })
+                    .collect();
+                Self::insert_nested_json(root, &path.segments, serde_json::Value::Array(arr));
+            }
+
+            DocDataEntry::ObjectProperty { name, object, .. } => {
+                let dv = node_to_dix_value(arena, *object, enums).unwrap_or(DixValue::Null);
+                root.insert(name.clone(), self.dix_value_to_json_value(&dv));
+            }
+        }
+        Ok(())
+    }
+
+    fn flatten_doc_entry(
+        &self,
+        arena: &Arena,
+        entry: &DocDataEntry,
+        prefix: &str,
+        result: &mut HashMap<String, DixValue>,
+        enums: Option<&HashMap<String, HashMap<String, i32>>>,
+    ) {
+        match entry {
+            DocDataEntry::SimpleProperty { name, value, .. } => {
+                let key = Self::build_path(prefix, name);
+                if let Some(dix_value) = node_to_dix_value(arena, *value, enums) {
+                    result.insert(key, dix_value);
+                }
+            }
+            DocDataEntry::TableProperty { path, properties, .. } => {
+                let table_path = Self::build_path(prefix, &path.to_string());
+                let mut obj_map = HashMap::new();
+
+                for prop in properties {
+                    let key = Self::build_path(&table_path, &prop.name);
+                    if let Some(dix_value) = node_to_dix_value(arena, prop.value, enums) {
+                        obj_map.insert(prop.name.clone(), dix_value.clone());
+                        result.insert(key, dix_value);
+                    }
+                }
+
+                if !obj_map.is_empty() {
+                    match result.entry(table_path) {
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            e.insert(DixValue::Object(obj_map));
+                        }
+                        std::collections::hash_map::Entry::Occupied(mut e) => {
+                            if let DixValue::Object(ref mut existing) = e.get_mut() {
+                                for (k, v) in obj_map { existing.entry(k).or_insert(v); }
+                            }
+                        }
+                    }
+                }
+            }
+            DocDataEntry::GroupArray { path, items, .. } => {
+                let array_path = Self::build_path(prefix, &path.to_string());
+                let array_values: Vec<DixValue> = arena.value_list(*items).iter()
+                    .filter_map(|&v| node_to_dix_value(arena, v, enums))
+                    .collect();
+                result.insert(array_path.clone(), DixValue::Array(array_values.clone()));
+                for (i, value) in array_values.iter().enumerate() {
+                    result.insert(format!("{}[{}]", array_path, i), value.clone());
+                }
+            }
+            DocDataEntry::ObjectProperty { name, object, .. } => {
+                let key = Self::build_path(prefix, name);
+                if let ValueNode::Object { properties, .. } = arena.value(*object) {
+                    let mut obj_map = HashMap::new();
+                    for prop in arena.prop_list(*properties) {
+                        if let Some(dix_value) = node_to_dix_value(arena, prop.value, enums) {
+                            let prop_key = arena.text(prop.key).to_string();
+                            obj_map.insert(prop_key.clone(), dix_value.clone());
+                            result.insert(Self::build_path(&key, &prop_key), dix_value);
+                        }
+                    }
+                    result.insert(key, DixValue::Object(obj_map));
+                }
+            }
+        }
+    }
+
+    fn categorize_doc_entries(
+        entries: &[DocDataEntry],
+    ) -> (Vec<&DocDataEntry>, Vec<&DocDataEntry>, Vec<&DocDataEntry>) {
+        let mut flat   = Vec::new();
+        let mut tables = Vec::new();
+        let mut arrays = Vec::new();
+
+        for entry in entries {
+            match entry {
+                DocDataEntry::SimpleProperty { .. } | DocDataEntry::ObjectProperty { .. } => flat.push(entry),
+                DocDataEntry::TableProperty { .. } => tables.push(entry),
+                DocDataEntry::GroupArray { .. }    => arrays.push(entry),
+            }
+        }
+
+        (flat, tables, arrays)
+    }
+
+    fn format_node_for_mdix(
+        &self,
+        arena: &Arena,
+        id: ValueId,
+        opts: &DixFormatOptions,
+        enum_rename_map: &HashMap<String, String>,
+    ) -> String {
+        let sp = opts.get_space();
+        match arena.value(id) {
+            ValueNode::Null { .. }              => "null".to_string(),
+            ValueNode::Boolean { value: b, .. } => b.to_string(),
+            ValueNode::Integer { value: i, .. } => i.to_string(),
+            ValueNode::Long { value: l, .. }    => format!("{}L", l),
+            ValueNode::Float { value: f, .. }   => format!("{}f", f),
+            ValueNode::Double { value: d, .. } => {
+                if d.is_finite() && d.fract() == 0.0 { format!("{:.1}", d) } else { d.to_string() }
+            }
+            ValueNode::ScientificNotation { value: d, .. } => format!("{:e}", d),
+            ValueNode::String { value: s, .. }  => format!("\"{}\"", arena.text(*s)),
+            ValueNode::InterpolatedString { template, .. } => format!("$\"{}\"", arena.text(*template)),
+            ValueNode::Date { value: d, .. }      => arena.text(*d).to_string(),
+            ValueNode::Timestamp { value: t, .. } => arena.text(*t).to_string(),
+            ValueNode::HexColor { value: c, .. }  => arena.text(*c).to_string(),
+            ValueNode::Array { values, .. } | ValueNode::NestedArray { values, .. } => {
+                let items: Vec<String> = arena.value_list(*values).iter()
+                    .map(|&v| self.format_node_for_mdix(arena, v, opts, enum_rename_map))
+                    .collect();
+                format!("[{}]", items.join(&format!(",{}", sp)))
+            }
+            ValueNode::Object { properties, .. } => {
+                let pairs: Vec<String> = arena.prop_list(*properties).iter()
+                    .map(|p| format!(
+                        "{}{}={}{}",
+                        arena.text(p.key), sp, sp,
+                        self.format_node_for_mdix(arena, p.value, opts, enum_rename_map)
+                    ))
+                    .collect();
+                format!("{{{}}}", pairs.join(&format!(",{}", sp)))
+            }
+            ValueNode::PrefixedConstructor { prefix, arguments, .. } => {
+                let args: Vec<String> = arena.value_list(*arguments).iter()
+                    .map(|&v| self.format_node_for_mdix(arena, v, opts, enum_rename_map))
+                    .collect();
+                format!("{}:({})", arena.text(*prefix), args.join(&format!(",{}", sp)))
+            }
+            ValueNode::EnumValue { enum_name, value: field_value, .. } => {
+                let enum_name = arena.text(*enum_name);
+                let written_name = enum_rename_map
+                    .get(enum_name)
+                    .map(String::as_str)
+                    .unwrap_or(enum_name);
+                format!("{}.{}", written_name, arena.text(*field_value))
+            }
+            _ => String::new(),
+        }
+    }
+}
+
+#[cfg(feature = "toml-support")]
+impl DixConverter {
+    /// [`to_toml`](Self::to_toml) over a [`Document`], without exporting it.
+    ///
+    /// Returns what `to_toml(&document.export())` returns.
+    ///
+    /// # Errors
+    ///
+    /// Returns the serializer's message if the TOML cannot be written.
+    pub fn to_toml_document(&self, document: &Document) -> Result<String, String> {
+        let enums = Self::enum_table(document.enums.as_ref());
+        let mut root = toml::map::Map::new();
+
+        if let Some(ref data) = document.data {
+            for entry in &data.entries {
+                self.insert_doc_entry_into_toml(&mut root, &document.arena, entry, enums.as_ref())?;
+            }
+        }
+
+        toml::to_string_pretty(&toml::Value::Table(root))
+            .map_err(|e| format!("TOML serialization failed: {}", e))
+    }
+
+    fn insert_doc_entry_into_toml(
+        &self,
+        root: &mut toml::map::Map<String, toml::Value>,
+        arena: &Arena,
+        entry: &DocDataEntry,
+        enums: Option<&HashMap<String, HashMap<String, i32>>>,
+    ) -> Result<(), String> {
+        match entry {
+            DocDataEntry::SimpleProperty { name, value, .. } => {
+                let dv = node_to_dix_value(arena, *value, enums).unwrap_or(DixValue::Null);
+                if let Some(tv) = self.dix_value_to_toml_value(&dv) {
+                    root.insert(name.clone(), tv);
+                }
+            }
+            DocDataEntry::TableProperty { path, properties, .. } => {
+                let mut props = toml::map::Map::new();
+                for prop in properties {
+                    let dv = node_to_dix_value(arena, prop.value, enums).unwrap_or(DixValue::Null);
+                    if let Some(tv) = self.dix_value_to_toml_value(&dv) {
+                        props.insert(prop.name.clone(), tv);
+                    }
+                }
+                Self::insert_nested_toml(root, &path.segments, toml::Value::Table(props));
+            }
+            DocDataEntry::GroupArray { path, items, .. } => {
+                let arr: Vec<toml::Value> = arena.value_list(*items).iter()
+                    .filter_map(|&v| {
+                        let dv = node_to_dix_value(arena, v, enums).unwrap_or(DixValue::Null);
+                        self.dix_value_to_toml_value(&dv)
+                    })
+                    .collect();
+                Self::insert_nested_toml(root, &path.segments, toml::Value::Array(arr));
+            }
+            DocDataEntry::ObjectProperty { name, object, .. } => {
+                let dv = node_to_dix_value(arena, *object, enums).unwrap_or(DixValue::Null);
+                if let Some(tv) = self.dix_value_to_toml_value(&dv) {
+                    root.insert(name.clone(), tv);
+                }
+            }
+        }
+        Ok(())
     }
 }
 

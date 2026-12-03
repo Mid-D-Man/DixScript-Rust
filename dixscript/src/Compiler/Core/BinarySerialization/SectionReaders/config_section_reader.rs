@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/Core/BinarySerialization/SectionReaders/config_section_reader.rs"
+// ============================================================================
 //! Reads @CONFIG section from binary format.
 
 use std::io::Read;
@@ -68,7 +72,11 @@ impl<'a> ConfigSectionReader<'a> {
                 .log_info(&format!("  reading {} config entries", entry_count));
         }
 
-        let mut entries = Vec::with_capacity(entry_count as usize);
+        let capacity = self
+            .context
+            .checked_capacity(entry_count, "config entry")
+            .map_err(|message| self.read_err(message, "ConfigSection"))?;
+        let mut entries = Vec::with_capacity(capacity);
         for _ in 0..entry_count {
             let entry = self.read_config_entry(reader)?;
             entries.push(entry);

@@ -121,7 +121,11 @@ impl<'a> DataSectionReader<'a> {
                 .log_info(&format!("  reading {} data entries", entry_count));
         }
 
-        let mut entries = Vec::with_capacity(entry_count as usize);
+        let capacity = self
+            .context
+            .checked_capacity(entry_count, "data entry")
+            .map_err(|message| self.read_err(message, "DataSection"))?;
+        let mut entries = Vec::with_capacity(capacity);
         for _ in 0..entry_count {
             let entry = read_entry(self, reader)?;
             entries.push(entry);
@@ -200,7 +204,11 @@ impl<'a> DataSectionReader<'a> {
             ));
         }
 
-        let mut properties = Vec::with_capacity(property_count as usize);
+        let capacity = self
+            .context
+            .checked_capacity(property_count, "table property")
+            .map_err(|message| self.read_err(message, "TableProperty"))?;
+        let mut properties = Vec::with_capacity(capacity);
         for _ in 0..property_count {
             properties.push(self.read_property_assignment(reader)?);
         }
@@ -255,7 +263,11 @@ impl<'a> DataSectionReader<'a> {
             ));
         }
 
-        let mut items = Vec::with_capacity(item_count as usize);
+        let capacity = self
+            .context
+            .checked_capacity(item_count, "group array item")
+            .map_err(|message| self.read_err(message, "GroupArray"))?;
+        let mut items = Vec::with_capacity(capacity);
         for _ in 0..item_count {
             items.push(
                 self.value_decoder
@@ -408,7 +420,11 @@ impl<'a> DataSectionReader<'a> {
             ));
         }
 
-        let mut properties = Vec::with_capacity(property_count as usize);
+        let capacity = self
+            .context
+            .checked_capacity(property_count, "table property")
+            .map_err(|message| self.read_err(message, "TableProperty"))?;
+        let mut properties = Vec::with_capacity(capacity);
         for _ in 0..property_count {
             let name = self.read_string(reader, "PropertyAssignment")?;
             let value = self
@@ -462,7 +478,11 @@ impl<'a> DataSectionReader<'a> {
             ));
         }
 
-        let mut ids = Vec::with_capacity(item_count as usize);
+        let capacity = self
+            .context
+            .checked_capacity(item_count, "group array item")
+            .map_err(|message| self.read_err(message, "GroupArray"))?;
+        let mut ids = Vec::with_capacity(capacity);
         for _ in 0..item_count {
             ids.push(
                 self.value_decoder

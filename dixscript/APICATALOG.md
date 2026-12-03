@@ -63,7 +63,7 @@ real `pub use` re-export from `Runtime::mod.rs`.
 | `load_options.rs` | `DixLoadOptions` | Password / key-file / key-content / key-URL / search-path loading config |
 | `dix_data.rs` | `DixData` | O(1) flattened dotted-path data store; `from_ast` / `from_document(&document, ..)` to build one from a compiled tree or an arena `Document`; `to_hashmap`, `to_structural_hashmap`, `get`/`get_value`/`exists`/`get_keys`/`select_many` |
 | `dix_value.rs` | `DixValue` | Runtime value enum (15 variants) covering every DixScript type, plus the shared internal `Value -> DixValue` conversion used by both `DixData` and `DixConverter` |
-| `converter.rs` | `DixConverter` | DixScript ⇄ JSON/TOML/`HashMap<String, DixValue>`. Key methods: `from_dix_data`, `from_hashmap`, `from_json`, `from_toml`, `to_mdix`, `to_json`, `to_toml`, `to_hashmap` |
+| `converter.rs` | `DixConverter` | DixScript ⇄ JSON/TOML/`HashMap<String, DixValue>`. Key methods: `from_dix_data`, `from_hashmap`, `from_json`, `from_toml`, `to_mdix`, `to_json`, `to_toml`, `to_hashmap`; `to_mdix_document`, `to_json_document`, `to_json_flat_document`, `to_toml_document` and `to_hashmap_document` do the same from an arena `Document` without exporting it |
 | `format_options.rs` | `DixFormatOptions` | Indent size/tabs, minify, sort-keys, section-inclusion options consumed by `to_mdix` |
 | `compactor.rs` | `DixCompactor` | `minify` / `compact` / `remove_comments` source-text transforms (token-based, not regex) |
 | `data_builder.rs` | `DixDataBuilder`, `ConfigBuilder`, `EnumsBuilder`, `DataBuilder`, `TablePropertiesBuilder`, `GroupArrayBuilder` | Fluent builder for constructing `DixData` (or writing `.mdix` directly via `build_and_save`) without a template file |

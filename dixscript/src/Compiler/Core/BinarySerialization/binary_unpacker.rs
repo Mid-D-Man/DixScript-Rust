@@ -223,7 +223,15 @@ impl BinaryUnpacker {
         cursor: &mut Cursor<&[u8]>,
         section_count: i32,
     ) -> Result<Vec<SectionOffset>, BinarySerializationError> {
-        let mut offsets = Vec::with_capacity(section_count as usize);
+        let capacity = self
+            .context
+            .checked_capacity(section_count, "section")
+            .map_err(|message| {
+                let err = BinarySerializationError::corrupted_header(message);
+                self.context.add_error(err.error_type, err.message.clone());
+                err
+            })?;
+        let mut offsets = Vec::with_capacity(capacity);
         for i in 0..section_count {
             let offset = SectionOffset::read_from(cursor).map_err(|e| {
                 let err = BinarySerializationError::read_error(

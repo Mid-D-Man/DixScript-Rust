@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/Core/BinarySerialization/SectionReaders/enums_section_reader.rs"
+// ============================================================================
 //! Reads @ENUMS section from binary format.
 
 use std::io::Read;
@@ -63,7 +67,11 @@ impl<'a> EnumsSectionReader<'a> {
                 .log_info(&format!("  reading {} enums", enum_count));
         }
 
-        let mut enums = Vec::with_capacity(enum_count as usize);
+        let capacity = self
+            .context
+            .checked_capacity(enum_count, "enum")
+            .map_err(|message| self.read_err(message, "EnumsSection"))?;
+        let mut enums = Vec::with_capacity(capacity);
         for _ in 0..enum_count {
             let decl = self.read_enum_declaration(reader)?;
             enums.push(decl);
@@ -101,7 +109,11 @@ impl<'a> EnumsSectionReader<'a> {
             ));
         }
 
-        let mut fields = Vec::with_capacity(field_count as usize);
+        let capacity = self
+            .context
+            .checked_capacity(field_count, "enum field")
+            .map_err(|message| self.read_err(message, "EnumDeclaration"))?;
+        let mut fields = Vec::with_capacity(capacity);
         for _ in 0..field_count {
             fields.push(self.read_enum_field(reader)?);
         }

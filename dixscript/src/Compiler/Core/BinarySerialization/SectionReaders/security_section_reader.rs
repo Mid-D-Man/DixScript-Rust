@@ -100,7 +100,11 @@ impl<'a> SecuritySectionReader<'a> {
                 .log_info(&format!("  reading {} security entries", entry_count));
         }
 
-        let mut entries = Vec::with_capacity(entry_count as usize);
+        let capacity = self
+            .context
+            .checked_capacity(entry_count, "security entry")
+            .map_err(|message| self.read_err(message, "SecuritySection"))?;
+        let mut entries = Vec::with_capacity(capacity);
         for _ in 0..entry_count {
             let entry = read_entry(self, reader)?;
             entries.push(entry);
@@ -140,7 +144,11 @@ impl<'a> SecuritySectionReader<'a> {
             ));
         }
 
-        let mut fields = Vec::with_capacity(field_count as usize);
+        let capacity = self
+            .context
+            .checked_capacity(field_count, "security field")
+            .map_err(|message| self.read_err(message, "SecurityEntry"))?;
+        let mut fields = Vec::with_capacity(capacity);
         for _ in 0..field_count {
             let key = self.read_string(reader, "SecurityField")?;
             let value = self
@@ -178,7 +186,11 @@ impl<'a> SecuritySectionReader<'a> {
             ));
         }
 
-        let mut fields = Vec::with_capacity(field_count as usize);
+        let capacity = self
+            .context
+            .checked_capacity(field_count, "security field")
+            .map_err(|message| self.read_err(message, "SecurityEntry"))?;
+        let mut fields = Vec::with_capacity(capacity);
         for _ in 0..field_count {
             fields.push(self.read_security_field(reader)?);
         }

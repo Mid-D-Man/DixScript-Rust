@@ -2115,6 +2115,10 @@ verbose, on a target with rayon), and the assembly of the sections into a tree.
   reproduces it.
 - **The result is `BinaryDocumentResult`,** with the fields of `BinaryDeserializationResult` and a
   `document` in place of the `ast`.
+- **The offset table checks its count before it reserves anything.** `read_offset_table` takes the
+  section count from the header as an `i32`; a negative count is a corrupted header error, and any
+  other count reserves at most 1,024 offsets (`checked_capacity`). The header's own `validate` is
+  still not called here.
 
 ### `Compiler/Core/BinarySerialization/value_encoder.rs`
 
@@ -2160,6 +2164,21 @@ limits checked as on the way in.
   it. Adding a `document` field to the existing struct would have changed a public struct; the new
   type leaves it alone.
 
+### `Compiler/Core/BinarySerialization/binary_serialization_context.rs`
+
+**What it does:** The state the packer, the unpacker, the section readers and writers and the value
+encoder and decoder share while they work: the error manager, the debug flags, the scope stack, the
+nesting depth and the statistics, and the checks that keep a value inside the format's limits.
+
+**Decisions:**
+- **A count read from a file never sizes an allocation.** `checked_capacity(count, what)`, crate
+  private, turns a count read as an `i32` into the number of elements to reserve room for. A negative
+  count is an error (`Invalid enum field count: -1 at Root`); any other count reserves at most
+  `MAX_PREALLOCATED_ELEMENTS` (1,024) elements, and the vector grows by pushes as elements are read.
+  A count the data cannot back ends in a read error at the first missing element, as it did before.
+  The limits the value decoder checks (`validate_array_length` and the others) are unchanged, and
+  the new check adds no upper limit of its own, so a file that read before reads the same.
+
 ### `Compiler/Core/BinarySerialization/mod.rs`
 
 **What it does:** The module's declarations and re-exports.
@@ -2191,6 +2210,23 @@ data section.
 - **The frame is shared the same way** (`write_framed`, `fail_if_terminating`), and
   `write_document_section` writes `DocSecurityEntry` fields through `encode_node`.
 
+### `Compiler/Core/BinarySerialization/SectionReaders/config_section_reader.rs`
+
+**What it does:** Reads the `@CONFIG` section back into config entries.
+
+**Decisions:**
+- **The entry count is checked before it reserves anything:** a negative count is an error and a
+  larger one reserves at most 1,024 entries (`checked_capacity` in the context).
+
+### `Compiler/Core/BinarySerialization/SectionReaders/enums_section_reader.rs`
+
+**What it does:** Reads the `@ENUMS` section back into declarations and fields.
+
+**Decisions:**
+- **Both counts are checked before they reserve anything:** the enum count and the field count of
+  each enum go through `checked_capacity`. A name length of zero in a real file makes the next four
+  bytes of the name the field count, which is how this reader used to abort the process.
+
 ### `Compiler/Core/BinarySerialization/SectionReaders/data_section_reader.rs`
 
 **What it does:** Reads the `@DATA` section back into entries.
@@ -2202,7 +2238,9 @@ data section.
 - **`read_document_section` returns a `DocData` and appends the nodes to the arena it is given.**
   The table path is split and its empty segments are dropped exactly as in the owned reader, and the
   object-property check reads the decoded node's kind.
-- **The entry count is still used to size a `Vec` before anything is read,** as in the original.
+- **The entry count is checked before it reserves anything.** A negative count is an error, and a
+  larger one reserves at most 1,024 entries (`checked_capacity`); the table property and group array
+  counts below it are checked the same way, in both readers.
 
 ### `Compiler/Core/BinarySerialization/SectionReaders/security_section_reader.rs`
 
@@ -2329,6 +2367,28 @@ security and DLM sections.
   errors give `None`, as before. The owned function and its callers (`DixData::from_ast`,
   `DixConverter`) are unchanged.
 
+### `Runtime/converter.rs`
+
+**What it does:** `DixConverter`, the conversion between a compiled file and JSON, TOML, `.mdix` text
+and the flattened map, in both directions.
+
+**Decisions:**
+- **Five methods read the arena `Document`:** `to_hashmap_document`, `to_mdix_document`,
+  `to_json_document`, `to_json_flat_document` and `to_toml_document` (with `toml-support`). Each
+  returns what the method of the same name without the suffix returns for `document.export()`. The
+  `@DATA` walkers (`flatten_doc_entry`, `insert_doc_entry_into_json`, `insert_doc_entry_into_toml`,
+  `categorize_doc_entries`, `format_node_for_mdix`) mirror the owned ones and read values through
+  `node_to_dix_value`.
+- **What both paths share.** `@CONFIG` and `@ENUMS` are owned types in a `Document`, so the code
+  that reads them is common: `enum_table` builds the enum lookup, `write_mdix_head` writes the
+  `@CONFIG` and `@ENUMS` blocks of `to_mdix` (moved out of `to_mdix` unchanged) and `finish_mdix`
+  minifies or compacts the text. The owned entry points keep their signatures and behaviour.
+- **`to_mdix_document` exports once when `inline_enum_values` is set,** because
+  `inline_enum_values` rewrites an owned tree and that code is not duplicated. Every other option
+  reads the arena.
+- **Not converted:** `from_json`, `from_toml`, `from_hashmap`, `from_dix_data` and
+  `inline_enum_values` build or rewrite owned trees.
+
 ### `tests/dix_data_document.rs`
 
 **What it does:** Pins `DixData::from_document` against `DixData::from_ast`, which still runs the
@@ -2360,6 +2420,48 @@ original code. 8 tests.
   `load_text` returns has to have the blocks and fields of the compile's, not the one the pipeline
   completes for its own use, and the DLM section has to be the same. A source without `@DATA` is
   refused by both entry points when `throw_on_missing_sections` is set, and accepted without it.
+
+### `tests/binary_hostile_counts.rs`
+
+**What it does:** Pins the handling of counts read from a binary file. 8 tests.
+
+**Decisions:**
+- **Hand-made sections and a patched real file.** Each section reader is given a section whose
+  entry count, or the count one level down (the fields of an enum or a security block, the
+  properties of a table, the items of a group array, for the owned and the document readers where
+  both exist), is `i32::MAX`, 1,869,377,347 (the letters `Colo` read as a count), `-1` or
+  `i32::MIN`, and has to return an error. The header's section count is patched in a real packed
+  file, and so is the name length of its first enum (set to zero, which is how the real abort
+  happened); the checksum is recomputed so the change reaches the readers, and both unpack paths
+  have to return an error.
+- **The other direction.** The unmodified file unpacks on both paths, empty sections are still
+  accepted, a negative count is named in the error, and a file with 3,000 data entries and an enum
+  with 2,500 fields (both above the reservation cap) reads in full on both paths.
+- **A panic is a failure and an abort is a crash.** Each case catches a panic and reports it, but an
+  allocation failure cannot be caught: on the unchanged tree four of the five hostile tests end the
+  test binary with `memory allocation of N bytes failed`, so they are run one at a time to see them.
+
+### `tests/converter_document.rs`
+
+**What it does:** Pins the `*_document` methods of `DixConverter` against the owned methods, which
+still run the original code. 6 tests.
+
+**Decisions:**
+- **The owned converter over `document.export()` is the oracle.** For one tree the test compares the
+  flattened map (objects with their keys in order, because an object is a hash map), `to_json` and
+  `to_json_flat` (compact and pretty), `to_toml`, and `to_mdix` under nine option sets (default,
+  explicit default, minify, compact, no config, tabs, indent 4, inline enums, inline enums with
+  minify). Results are compared whole, so an error text counts too.
+- **Corpus.** Every corpus file that compiles (`*_cloud_*` left out), at least 60 files, 55 with data
+  and config and 5 with enums, and at least ten comparisons per file.
+- **Hand-built trees.** One has every value type, including the ones that do not convert or that
+  `to_mdix` writes as nothing (an identifier, a blob without a string, an unknown prefix) and enum
+  values known and unknown. One has every entry kind: tables with the same path, a table whose
+  properties all fail, group arrays at a path and at a deeper one, object properties that are not
+  objects, and keys that are prefixes of other keys. One has imported enums, with names that
+  flatten to a taken name, and requires the renamed text in the output. One has no data, no enums
+  or no config, and one has nothing at all. A last test requires that the converters leave the
+  document unchanged.
 
 ### `tests/value_resolution_scaling.rs`
 
@@ -3518,20 +3620,24 @@ requires the larger to take less than 7 times as long.
 - **A problem found and not changed.** Editing a length field of a packed file so that the bytes
   after it are read as a count can make the section readers allocate for that count before they read
   anything. Setting the name length of the first `@ENUMS` entry of a 651 byte file to zero makes the
-  characters of the name `Colo` the field count, 1,869,376,323, and both unpackers end with `memory
+  characters of the name `Colo` the field count (1,869,377,347; this entry first gave
+  1,869,376,323, which does not produce the message), and both unpackers end with `memory
   allocation of 89730112656 bytes failed` and abort the process. It is in the `@ENUMS` reader, which
   this slice did not touch, and the data and security readers size a `Vec` from a count the same
   way. A file only reaches that code with a valid checksum, so it needs a crafted file, but the
   result is an abort and not an error. Because both entry points do it, the byte-edit tests run only
-  on the value decoder, whose counts and lengths are checked against a limit before anything is
-  allocated, and truncations, which change no count, run on whole files.
+  on the value decoder, whose counts and string lengths are checked against a limit before anything
+  is allocated (its object key lengths are not, see the entry on counts in a binary file below), and
+  truncations, which change no count, run on whole files. The counts were fixed afterwards, see the
+  entry on counts in a binary file below.
 - **What is left.** `unpack_document` has no production caller yet: `load_text` after a binary
   unpack reads an owned tree through `DixData::from_ast`, and the auditors diff two owned trees, so
   the document unpacker pays when those read a document. `determine_dlm_behavior` packs an owned
   tree on its compressor and encryptor branch, and `DLMPipelineExecutor::execute` reads an owned
   tree, so a source with modules still exports once (both changed in the next drop, see the entry
   on the DLM pipeline below). The hostile-count allocations above are a robustness fix across three
-  readers and were not part of this slice.
+  readers and were not part of this slice (they were fixed later, see the entry on counts in a
+  binary file below).
 
 ### Fixes and Problems: the DLM pipeline and the Enhanced auditor read the Document
 
@@ -3657,3 +3763,95 @@ requires the larger to take less than 7 times as long.
   (mostly `index_key` splitting strings and inserting into hash maps), the flattening 261M (mostly
   building `DixValue`s and inserting them), the aggregates 71M. The decompile paths and
   `DataBuilder` still go through an owned tree.
+
+### Fixes and Problems: counts in a binary file no longer size allocations
+
+- **What it was.** The readers of `@CONFIG`, `@ENUMS`, `@DATA` and `@SECURITY` and the offset table
+  of `BinaryUnpacker` reserved `Vec` capacity from a count they had just read as an `i32`: 11 places
+  in the readers (config entries; enums and the fields of an enum; data entries, table properties
+  and group array items, in the owned and the document reader where both exist; security entries
+  and the fields of a block, in both) and the section count of the header. A file with a valid
+  checksum could claim 2,147,483,647 of anything, and `unpack` and `unpack_document` ended with an
+  allocation failure that aborts the process (25,769,803,764 bytes for the section count,
+  103,079,215,056 for the fields of an enum, 154,618,822,584 for the first case of the entry-count
+  test, and 89,730,112,656 for a file whose first enum name length was set to zero, so that the
+  letters `Colo` became the count). A negative count panicked with a capacity overflow.
+- **What changed.** `BinarySerializationContext::checked_capacity(count, what)` (crate private)
+  returns an error for a negative count (`Invalid enum field count: -1 at Root`) and otherwise
+  `min(count, 1,024)`, and each of the 12 places reserves that. Loops still run `count` times, so a
+  count the data cannot back fails at the first missing element with the read error it gave before,
+  and files that read before read the same. The error goes through the reader's `read_err`, or, for
+  the section count, through `corrupted_header` and the context's error list. No public item changed.
+  `binary_serialization_context.rs`, `config_section_reader.rs` and `enums_section_reader.rs` had no
+  NOTICE and no section in this document; both were added.
+- **Measured.** Callgrind, debug build, instructions, `elements_database.mdix` compiled, packed and
+  unpacked with `unpack` and `unpack_document`: 1,941,158,159 and 1,940,283,761 before, 1,941,647,934
+  and 1,942,140,295 after (the means differ by +1.2M, +0.06 percent; the same binary varies by
+  0.5M to 0.9M between runs). `DataSectionReader::read_entries` over both paths goes from 206.2M to
+  207.6M (+0.67 percent) and `checked_capacity` itself is 0.31M in all. A vector that held more than
+  1,024 elements now grows by pushes; 3,000 data entries and 2,500 enum fields read in full on both
+  paths. Release builds and wall-clock time were not measured.
+- **How it was checked.** `tests/binary_hostile_counts.rs` (8 tests). On the unchanged tree four of
+  the five hostile tests abort the test binary and the fifth (a negative count) fails; the three
+  controls pass. After the change all 8 pass. Bug injection: 31 single changes (for each of the 12
+  places, the reservation cap bypassed and the error turned into zero; in the helper, the negative
+  check removed, zero rejected, the count left out of the message, no cap and the larger of count
+  and cap), one build, each run alone with a control that passes. 29 were caught. Two survived, both
+  equivalent: reserving 0 or 1 element up front changes only when the vector grows.
+- **What is left (found, not changed).** (1) The length prefixes are not checked: `vec![0u8; length]`
+  from an `i32 as usize` in the string reads of the config, enums, data and security readers and in
+  the two object key reads of the value decoder (its array, object and tuple counts and its string
+  lengths are checked). By reading, a negative length is a capacity overflow panic; none of these
+  was run. (2) `BinaryHeader::validate` has no caller, so `unpack` checks neither the magic number,
+  nor the version, nor a section count above 10, nor the table position. Calling it would reject
+  files that unpack today. (3) `SectionReaders/imports_section_reader.rs` is not declared in
+  `SectionReaders/mod.rs` and is not compiled; it has the same unchecked count and three unchecked
+  lengths.
+
+### Fixes and Problems: the converters read the Document
+
+- **What it was.** `DixConverter::to_hashmap`, `to_json`, `to_json_flat`, `to_toml` and `to_mdix`
+  read an owned `DixScript`, so a caller that had compiled to a `Document` exported it first, and
+  `to_mdix` cloned the data section as well.
+- **What changed.** Five public methods are new: `to_hashmap_document`, `to_mdix_document`,
+  `to_json_document`, `to_json_flat_document` and `to_toml_document`. Each reads the arena `@DATA`
+  in place and returns what the owned method returns for `document.export()`. The code that reads
+  `@CONFIG` and `@ENUMS` (owned types in a `Document`) is shared: `enum_table`, `write_mdix_head`
+  and `finish_mdix` were pulled out of the owned methods, which keep their signatures and behaviour.
+  `to_mdix_document` with `inline_enum_values` exports once, because that option rewrites an owned
+  tree. No code in the workspace calls the new methods yet: `mdix-cli` and the bindings depend on the
+  published 1.0.0, and the benches use the owned ones.
+- **Measured.** Callgrind, debug build, instructions, `elements_database.mdix` compiled and converted,
+  the same output bytes from both paths:
+
+  | Output | Owned | Document | Change |
+  |---|---|---|---|
+  | `to_json` (372,769 bytes) | 1,505,990,895 | 1,477,829,936 | -28.2M (-1.87 percent) |
+  | `to_json_flat` (868,551) | 1,716,615,995 | 1,688,715,137 | -27.9M (-1.63 percent) |
+  | `to_toml` (465,258) | 1,846,352,544 | 1,817,957,471 | -28.4M (-1.54 percent) |
+  | `to_mdix` (427,433) | 1,430,195,087 | 1,371,587,148 | -58.6M (-4.10 percent) |
+
+  The export (24.7M) and the drop of the owned tree (10.1M) account for 34.8M; the three JSON and
+  TOML outputs get 80 to 82 percent of that. `to_mdix` gets 23.8M more, by subtraction and not
+  traced, which is the clone and drop of the data section that the owned `to_mdix` makes. The
+  owned runs did not move (`to_json` 1,506,107,792 to 1,505,990,895, `to_toml` 1,846,573,405 to
+  1,846,352,544, `to_mdix` 1,430,193,262 to 1,430,195,087), so splitting out the shared helpers
+  cost nothing measurable. Release builds and wall-clock time were not measured.
+- **How it was checked.** `tests/converter_document.rs` (6 tests) as described in its section, and a
+  doctest on `to_json_document` and one on `to_mdix_document` that compare them with the owned method.
+  Bug injection: 37 single changes in the document code (the separators, colons, blank line and
+  grouped index of `to_mdix_document`, the config argument, every value format of
+  `format_node_for_mdix` that could be changed alone, the enum rename lookup, the enum tables of
+  the flat and JSON paths, the aggregate and merge rules of the flattening, the pretty flag, the
+  fallback for a value that does not convert, the nested inserts of JSON and TOML, and the
+  categorizing of object properties), one build, each run alone with a control that passes. All 37
+  were caught. No change was injected into the shared helpers (`enum_table`, `write_mdix_head`,
+  `finish_mdix`, `dix_value_to_json_value`), which both paths use alike, so a comparison between
+  them cannot see one; the converter's library tests cover them.
+- **What is left.** `merge.rs` and `DataBuilder` were measured and not changed. In a `merge_files`
+  run the export is 25.2M of 3,161,594,890 and 50.1M of 5,754,429,979 (two sources); the merge
+  itself is 76.3M and 184.4M. The larger costs are not the tree: `merge_files_weighted` builds
+  its loader with `DixLoader::new()`, so `log_info` is 1,001,336,805 (31.7 percent) and 1,998,178,532
+  (34.7 percent) of those runs against about 20.6M in a silent compile, and `DixData::from_ast`
+  is 601.9M and 663.8M. Silencing the loader changes what a merge prints, so it was left. `DataBuilder`
+  builds an owned tree from nothing, so there is no compiled tree to avoid exporting.

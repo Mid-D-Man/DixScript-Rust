@@ -128,6 +128,12 @@ Breaking release.
   It gives what `from_ast` gives for the exported document and does not consume the document;
   `from_ast` keeps its signature and its code.
 
+- **`DixConverter::to_hashmap_document`, `to_mdix_document`, `to_json_document`,
+  `to_json_flat_document` and `to_toml_document`** (the last with `toml-support`) convert an arena
+  `Document` without exporting it. Each gives what the method of the same name without the suffix
+  gives for `document.export()`; those keep their signatures and behaviour. `to_mdix_document` with
+  `inline_enum_values` set exports once, because that option rewrites an owned tree.
+
 ### Removed
 - `VersionConstraints::with_forward_compat`, `is_valid_value_type`, `is_valid_default_value`,
   `is_valid_type_annotation`, `requires_advanced_mode`, `is_valid_function_type`,
@@ -246,6 +252,12 @@ Breaking release.
   measured with `unpack_document` and `from_document` too and did not drop beyond noise, so they
   still use `unpack` and `from_ast`.
 
+- **The converters read the Document.** On `elements_database.mdix` (debug build, callgrind
+  instructions) the document methods are 1.87 percent fewer than `to_json` over the exported tree
+  (1,505,990,895 to 1,477,829,936), 1.63 percent for `to_json_flat`, 1.54 percent for `to_toml` and
+  4.10 percent for `to_mdix` (1,430,195,087 to 1,371,587,148, which also skips the clone of the
+  data section that `to_mdix` makes). The output is the same bytes. The owned methods did not move.
+
 ### Changed
 
 - **The loader keeps its `Document` to the end of the pipeline.** Stage 6 stores the enhanced
@@ -322,6 +334,18 @@ Breaking release.
   scratch arena they point into. The language server's use of `ValueResolver::new` is unchanged. A
   script resolves exactly as before: the corpus, the crafted and the hand-built inputs give the same
   results, history and logs through every entry point.
+- **A count in a binary file no longer sizes an allocation.** The `@CONFIG`, `@ENUMS`, `@DATA` and
+  `@SECURITY` readers (the owned and the document paths) and the offset table of
+  `BinaryUnpacker::unpack` and `unpack_document` reserved `Vec` capacity from the count they had
+  just read, so a file with a valid checksum could claim up to 2,147,483,647 elements: the process
+  aborted on the allocation (`memory allocation of 89730112656 bytes failed` for a packed file whose
+  first enum name length was set to zero) and a negative count panicked with a capacity overflow. A
+  negative count is now an error (`Invalid enum field count: -1 at Root`), and any other count
+  reserves room for at most 1,024 elements before the first one is read; a count the data cannot
+  back ends in a read error at the first missing element. Files that read before read the same
+  (3,000 data entries and 2,500 enum fields are tested). On `elements_database.mdix` the debug
+  instruction count of `unpack` plus `unpack_document` goes from a mean of 1,940.7M to 1,941.9M
+  (+0.06 percent). The length prefixes of strings and object keys are not checked yet.
 
 
 ## [1.0.0] — 2026-07-21

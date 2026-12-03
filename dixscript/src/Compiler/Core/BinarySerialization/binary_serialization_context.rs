@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/Core/BinarySerialization/binary_serialization_context.rs"
+// ============================================================================
 //! Maintains state during binary serialization/deserialization
 
 use std::collections::HashMap;
@@ -7,6 +11,13 @@ use super::binary_format::{
     MAX_NESTING_DEPTH, MAX_STRING_LENGTH, MAX_ARRAY_LENGTH,
     MAX_OBJECT_PROPERTIES, ValueTypeTag, SectionId,
 };
+
+/// The most elements a reader reserves room for before it has read any of them.
+///
+/// A count in a file is a claim by the bytes being read, so it must not size an allocation.
+/// A vector reserved up to this many elements and grown by pushes costs a few reallocations
+/// on a large section and nothing on a small one.
+pub(crate) const MAX_PREALLOCATED_ELEMENTS: usize = 1024;
 
 /// Tracks state during binary serialization/deserialization.
 pub struct BinarySerializationContext {
@@ -112,6 +123,24 @@ impl BinarySerializationContext {
             ));
         }
         Ok(())
+    }
+
+    /// Turns a count read from the stream into the number of elements to reserve room for.
+    ///
+    /// A negative count is an error. Any other count reserves at most
+    /// `MAX_PREALLOCATED_ELEMENTS`; the vector grows as elements are read, and a count the data
+    /// cannot back ends in a read error at the first element that is missing, not in an
+    /// allocation of the size the file claims. `what` names the counted thing in the message.
+    pub(crate) fn checked_capacity(&self, count: i32, what: &str) -> Result<usize, String> {
+        if count < 0 {
+            return Err(format!(
+                "Invalid {} count: {} at {}",
+                what,
+                count,
+                self.get_current_scope()
+            ));
+        }
+        Ok((count as usize).min(MAX_PREALLOCATED_ELEMENTS))
     }
 
     pub fn get_current_scope(&self) -> String {

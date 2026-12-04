@@ -2115,10 +2115,15 @@ verbose, on a target with rayon), and the assembly of the sections into a tree.
   reproduces it.
 - **The result is `BinaryDocumentResult`,** with the fields of `BinaryDeserializationResult` and a
   `document` in place of the `ast`.
-- **The offset table checks its count before it reserves anything.** `read_offset_table` takes the
-  section count from the header as an `i32`; a negative count is a corrupted header error, and any
-  other count reserves at most 1,024 offsets (`checked_capacity`). The header's own `validate` is
-  still not called here.
+- **The header is validated before anything else is read.** `decode_file`, which both unpack paths
+  share, calls `BinaryHeader::validate` right after it reads the header and returns its text as a
+  corrupted header error: a wrong magic number, a version other than 1.0.0, a section count outside
+  0 to 10 and an offset table position inside the header are refused.
+- **The offset table is checked entry by entry.** `read_offset_table` refuses an entry whose offset
+  or length is negative, or whose end (offset plus length, as an `i64`) is past the data, with
+  `Offset entry N lies outside the data`. It also checks the section count before it reserves
+  anything (a negative count is an error and any other reserves at most 1,024 offsets); since the
+  header is validated first, that check is a second layer that no file reaches.
 
 ### `Compiler/Core/BinarySerialization/value_encoder.rs`
 
@@ -2148,11 +2153,11 @@ limits checked as on the way in.
   `read_date_text`, `read_timestamp_text` and `read_hex_text` are used by both entry points, so the
   two cannot disagree about what a string, a date or a colour is. The owned decoder was changed to
   call them; its behaviour and its signature are unchanged.
-- **The allocations that the original made on corrupt input are kept.** An object key's length is
-  not checked against a limit, and the decoder allocates `vec![0u8; length]` for it as before; the
-  counts of arrays and objects are checked first, as before. A negative length still ends in a
-  capacity-overflow panic in both entry points. See the entry on binary serialisation below for
-  what this means for edited files.
+- **An object key's length is checked before it sizes a buffer.** Both entry points pass it to
+  `checked_length` (a negative length is an error) and read the key with `read_exact_vec`, which
+  reserves at most 4,096 bytes up front and grows with the bytes that arrive. No upper limit was
+  added to keys; the counts of arrays and objects and the lengths of strings are checked against
+  their limits first, as before. See the entry on lengths in a binary file below.
 
 ### `Compiler/Core/BinarySerialization/binary_serialization_result.rs`
 
@@ -2178,6 +2183,14 @@ nesting depth and the statistics, and the checks that keep a value inside the fo
   A count the data cannot back ends in a read error at the first missing element, as it did before.
   The limits the value decoder checks (`validate_array_length` and the others) are unchanged, and
   the new check adds no upper limit of its own, so a file that read before reads the same.
+- **A length read from a file never sizes a buffer either.** `checked_length(length, what)`, crate
+  private, turns a length read as an `i32` into the number of bytes to read and rejects a negative
+  one (`Invalid name length: -1 at Root`). `read_exact_vec(reader, length)` reads the bytes: up to
+  `MAX_PREALLOCATED_BYTES` (4,096) it allocates the final size, as `read_exact` into a zeroed vector
+  did, and beyond that it fills a buffer that grows with the bytes that arrive, so the memory used is
+  bounded by the data that is present and not by what the file claims. Too few bytes is the same
+  `UnexpectedEof` error with the same text (`failed to fill whole buffer`) as before. The two
+  helpers and `checked_capacity` have unit tests in this file.
 
 ### `Compiler/Core/BinarySerialization/mod.rs`
 
@@ -2217,6 +2230,8 @@ data section.
 **Decisions:**
 - **The entry count is checked before it reserves anything:** a negative count is an error and a
   larger one reserves at most 1,024 entries (`checked_capacity` in the context).
+- **The key length is checked the same way:** a negative length is an error and the key is read with
+  `read_exact_vec`, so a length the data cannot back is a read error and not an allocation.
 
 ### `Compiler/Core/BinarySerialization/SectionReaders/enums_section_reader.rs`
 
@@ -2226,6 +2241,8 @@ data section.
 - **Both counts are checked before they reserve anything:** the enum count and the field count of
   each enum go through `checked_capacity`. A name length of zero in a real file makes the next four
   bytes of the name the field count, which is how this reader used to abort the process.
+- **Names are read with `checked_length` and `read_exact_vec`,** so a negative length is an error and
+  a length the data cannot back is a read error and not an allocation.
 
 ### `Compiler/Core/BinarySerialization/SectionReaders/data_section_reader.rs`
 
@@ -2278,7 +2295,9 @@ crate. 18 tests.
   kind, the bytes consumed, the exported value, the statistics, and the panic. Nesting at, one
   past and three past the limit and counts and lengths at, one past and below zero are built byte
   by byte, because the encoder refuses to write them. Whole-file edits are not run: see the entry
-  on binary serialisation.
+  on binary serialisation. No edit makes either decoder panic, and the test requires it: until
+  the entry on lengths below, a negative object key length did, and the test required that some
+  edit did.
 - **Sections.** Every truncation of a file with all four sections, and malformed sections (an
   unknown entry type, a wrong section id, an empty section, a value tag that is not a tag, an object
   property that decodes to another type), are unpacked both ways.
@@ -2367,6 +2386,23 @@ security and DLM sections.
   errors give `None`, as before. The owned function and its callers (`DixData::from_ast`,
   `DixConverter`) are unchanged.
 
+### `Runtime/merge.rs`
+
+**What it does:** `MdixMerger`, the AST-level merge of two or more DixScript databases: conflict
+strategies (`WeightedPriority`, `PrimaryWins`, `SecondaryWins`, `ThrowOnConflict`), the two-tier
+order of `@DATA`, deep merging of tables, security blocks and enums, and array strategies.
+`merge_files` and `merge_files_weighted` compile each path and merge the trees.
+
+**Decisions:**
+- **The merge works on owned trees.** `MdixMergeInput` holds a `DixScript` and `merge_all` returns
+  one; the FFI builds those trees itself. A merge over `Document` was measured and not built: the
+  export of each source is 25.2M and 50.1M in the two profiled runs (about 2,047M and 3,540M
+  after the change below), the merge itself is 76.3M and 184.4M, and the owned trees' drops come
+  on top of the export; the port would be about 1,000 lines and a change of the public input type.
+- **`merge_files_weighted` compiles with a silent loader.** `DixLoader::new_silent()` returns the
+  same results as `DixLoader::new()` and the failure text of a compile is in its `Err`, but it does
+  not write the loader's log lines to stderr, which were a third of the cost of a merge.
+
 ### `Runtime/converter.rs`
 
 **What it does:** `DixConverter`, the conversion between a compiled file and JSON, TOML, `.mdix` text
@@ -2440,6 +2476,60 @@ original code. 8 tests.
 - **A panic is a failure and an abort is a crash.** Each case catches a panic and reports it, but an
   allocation failure cannot be caught: on the unchanged tree four of the five hostile tests end the
   test binary with `memory allocation of N bytes failed`, so they are run one at a time to see them.
+
+### `tests/binary_hostile_lengths.rs`
+
+**What it does:** Pins the handling of lengths read from a binary file. 6 tests.
+
+**Decisions:**
+- **Every place a name or a key is read.** Each reader is given a hand-made section whose first
+  name has a length of `i32::MAX`, 2,000,000,000, `-1` or `i32::MIN`, for a config key, an enum
+  name and a field name, a security block and field name, a simple property name, a table path, a
+  group array path and a table property name (owned and document readers where both exist), and an
+  object key (the owned and the node decoder), and has to return an error. The name length of the
+  first enum in a real packed file is patched the same way with the checksum recomputed, and both
+  unpack paths have to return an error.
+- **The allocator is watched.** Whether a huge zeroed buffer is refused or handed out lazily depends
+  on the machine (on the one used here it was handed out, and the read then failed on the end of the
+  data), so a test that only looks at the result cannot tell a buffer of the claimed size from one of
+  the size of the data. The test binary installs a global allocator that records the largest single
+  request, and a test requires it to stay under 16 MiB while hostile lengths are read.
+- **The other direction.** Empty names are accepted, a negative length is named in the error, and
+  property names made of 4,095, 4,096, 4,097, 5,000 and 70,000 repeated characters (with a short
+  prefix), an enum name of about 5,000 and an object key of about 70,000 read in full on both unpack
+  paths.
+
+### `tests/binary_header_validation.rs`
+
+**What it does:** Pins the checks of the header and of the offset table of a binary file. 9 tests.
+
+**Decisions:**
+- **One field at a time in a real file.** The magic number, each of the three version bytes, the
+  section count and the offset table position of a packed file, and the offset and the length of
+  its first offset table entry, are patched with the checksum recomputed (which is what makes the
+  file reach the check), and both unpack paths have to reject it with the message of that field:
+  `Invalid magic number`, `Invalid version`, `Invalid section count: N`, `Invalid offset table
+  position: N`, `lies outside the data`.
+- **Both sides of each limit.** A section count of 0 and of 10, a position of 16 and an entry that
+  ends exactly at the end of the data are not rejected for their value (they may fail further on,
+  because the file does not hold what the header now claims, but never by a panic and never with
+  that message). An entry whose end is one byte past the data, and one whose offset and length
+  are `i32::MAX`, are rejected.
+
+### `tests/merge_files_quiet.rs`
+
+**What it does:** Pins that `merge_files` compiles with a silent loader and that nothing else about
+it changed. 5 tests.
+
+**Decisions:**
+- **Behaviour is compared with what `merge_all` gives.** The flattened data of `merge_files_weighted`
+  over two temp files is compared with the data of `merge_all` over the same sources compiled by
+  the logging loader, and the error for a source that does not compile (an enum that is not
+  declared; the parser recovers from a syntax error) and for a file that does not exist must be the
+  text the loader returns, with the diagnostic in it.
+- **Stderr is read in a child process.** The test binary is run again for one test
+  (`child_process_work`) with stderr captured. A control run, which compiles with the logging
+  loader, must show `[Info]` lines, so that the empty stderr of the merge run means something.
 
 ### `tests/converter_document.rs`
 
@@ -3798,15 +3888,12 @@ requires the larger to take less than 7 times as long.
   check removed, zero rejected, the count left out of the message, no cap and the larger of count
   and cap), one build, each run alone with a control that passes. 29 were caught. Two survived, both
   equivalent: reserving 0 or 1 element up front changes only when the vector grows.
-- **What is left (found, not changed).** (1) The length prefixes are not checked: `vec![0u8; length]`
-  from an `i32 as usize` in the string reads of the config, enums, data and security readers and in
-  the two object key reads of the value decoder (its array, object and tuple counts and its string
-  lengths are checked). By reading, a negative length is a capacity overflow panic; none of these
-  was run. (2) `BinaryHeader::validate` has no caller, so `unpack` checks neither the magic number,
-  nor the version, nor a section count above 10, nor the table position. Calling it would reject
-  files that unpack today. (3) `SectionReaders/imports_section_reader.rs` is not declared in
-  `SectionReaders/mod.rs` and is not compiled; it has the same unchecked count and three unchecked
-  lengths.
+- **What is left (found, not changed).** (1) The length prefixes of names and object keys had the
+  same problem; they are fixed in the entry on lengths below. (2) `BinaryHeader::validate` had no caller, so `unpack` checked neither the magic number,
+  nor the version, nor a section count above 10, nor the table position; it is called now, see the
+  entry on the header below. (3) `SectionReaders/imports_section_reader.rs` was not declared in
+  `SectionReaders/mod.rs` and was not compiled; it and the writer next to it are deleted, see the
+  entry on the two files below.
 
 ### Fixes and Problems: the converters read the Document
 
@@ -3853,5 +3940,127 @@ requires the larger to take less than 7 times as long.
   itself is 76.3M and 184.4M. The larger costs are not the tree: `merge_files_weighted` builds
   its loader with `DixLoader::new()`, so `log_info` is 1,001,336,805 (31.7 percent) and 1,998,178,532
   (34.7 percent) of those runs against about 20.6M in a silent compile, and `DixData::from_ast`
-  is 601.9M and 663.8M. Silencing the loader changes what a merge prints, so it was left. `DataBuilder`
+  is 601.9M and 663.8M. The loader was silenced afterwards, see the entry on the merge loader below. `DataBuilder`
   builds an owned tree from nothing, so there is no compiled tree to avoid exporting.
+
+### Fixes and Problems: lengths in a binary file no longer size allocations
+
+- **What it was.** Six places read a length as an `i32`, cast it with `as usize` and allocated
+  `vec![0u8; length]` before reading the bytes: the key of a config entry, the names and paths read
+  by the enums, data and security readers (one `read_string` each, used for every name and path of
+  the section), and the key of an object value in the owned and in the node decoder. A negative
+  length (`-1`, `i32::MIN`) panicked with a capacity overflow: all 34 negative cases over the 17
+  places in `tests/binary_hostile_lengths.rs` did, before the change. `i32::MAX` and 2,000,000,000 were
+  rejected only because the end of the data came first: the sandbox hands out a zeroed allocation of
+  that size lazily, and the allocator still saw one request of 2,147,483,647 bytes, which a machine
+  that refuses it turns into an abort.
+- **What changed.** `BinarySerializationContext::checked_length(length, what)` (crate private)
+  returns an error for a negative length (`Invalid name length: -1 at Root`, `config key`, `object
+  key`), and `read_exact_vec(reader, length)` reads the bytes: at most 4,096 bytes are allocated
+  up front, and a longer string is read into a buffer that grows with the bytes that arrive. Too few
+  bytes is the `UnexpectedEof` error with the text `failed to fill whole buffer` that `read_exact`
+  gave, so the errors of truncated files did not change. No upper limit was added to names or
+  keys, so a file that read before reads the same.
+- **Measured.** Callgrind, debug build, instructions, `elements_database.mdix` compiled, packed and
+  unpacked with `unpack` and `unpack_document` (means of two runs): 1,940,720,960 before the counts
+  change, 1,941,894,115 after it (+0.06 percent), 1,946,925,946 after this one (+0.26 percent on top,
+  +0.32 percent in all). `DataSectionReader::read_entries` over both paths goes from 207.6M to
+  212.8M, and `read_exact_vec` is 24.7M inclusive of the reads it makes. The added cost is the two
+  calls around each string, which a debug build does not inline; a release build was not measured.
+- **How it was checked.** `tests/binary_hostile_lengths.rs` (6 tests) and five unit tests of
+  `checked_length`, `checked_capacity` and `read_exact_vec` in `binary_serialization_context.rs`. On
+  the sources of the previous entry, the allocator test fails with `a request for 2147483647 bytes
+  was made while reading hostile lengths` and the negative-length tests panic; after the change all
+  pass. Bug injection: 21 single changes (for each of the six places, the error turned into an
+  empty name and the zeroed allocation restored; in the helpers, the negative check removed, zero
+  rejected, the length left out of the message, the up-front path always taken, the check for
+  too few bytes removed, the boundary moved by one, the starting capacity set to zero, and the
+  `take` limit set to everything and to one more than the length), one build, each run alone with a
+  control that passes. 19 were caught. Two survived and are equivalent: the boundary between the two
+  read paths and the starting capacity of the growing buffer change how memory is obtained and not
+  what is read. The check for too few bytes survived the integration tests at first, because every
+  reader reads again after a name and meets the end of the data there, and was caught by the unit
+  test that calls `read_exact_vec` on its own.
+- **What is left.** Nothing found. `BinaryHeader::validate` and the two files that were not
+  compiled are dealt with in the entries below.
+
+### Fixes and Problems: the header and the offset table are validated
+
+- **What it was.** `BinaryHeader::validate` checks the magic number, the format version, a section
+  count between 0 and 10 and an offset table position past the header, and nothing called it:
+  `BinaryUnpacker` read the header and went on, so a file with any of them wrong was read as if it
+  were fine. The offset table had a second hole, found with a throwaway probe that patched the id,
+  the offset and the length of the first entry to five values each (`i32::MAX`, `-1`, `i32::MIN`,
+  1,000,000 and 0): every value was rejected with an error except `offset = -1` and `length = -1`,
+  which panicked in both `unpack` and `unpack_document` where the section is cut out of the data.
+- **What changed.** `decode_file`, which both unpack paths share, calls `header.validate()` right
+  after it reads the header and returns its text as a corrupted header error (`Invalid magic
+  number: 0x4D444959`, `Invalid version: 2.0.0`, `Invalid section count: 11`, `Invalid offset
+  table position: 15`). `read_offset_table` rejects an entry whose offset or length is negative, or
+  whose end (the sum, taken as an `i64`) is past the end of the data: `Offset entry 0 lies outside
+  the data: offset -1, length 40`. The check of the count in `read_offset_table` from the entry on
+  counts stays as a second layer that no file reaches any more. A file with another version than
+  1.0.0 is refused now, which is the version the packer writes, so every file it wrote still
+  unpacks; a later format version will need `is_valid_version` to accept it.
+- **Measured.** Callgrind, debug build, instructions, `elements_database.mdix` compiled, packed and
+  unpacked with both paths (means of two runs): 1,946,925,946 before, 1,946,996,887 after (+0.004
+  percent, which is inside the run-to-run noise of the same binary).
+- **How it was checked.** `tests/binary_header_validation.rs` (9 tests). On the unpacker from before
+  the change, the four tests that require a rejection of the header fields failed and the controls
+  and boundary tests passed; the two offset table tests were written after that run, and the probe
+  above shows the panic they pin. Bug injection: 13 single changes (the call skipped; in
+  `validate`, the magic check, the version check, the lower and the upper limit of the section
+  count, zero and ten refused, the position check and position 16 refused; in the offset table,
+  the negative offset, the negative length, the end past the data and an end exactly at the end of
+  the data refused), one build, each run alone with a control that passes. 12 were caught. One
+  survived and is equivalent: removing the check for a negative section count from `validate`
+  changes nothing a caller can see, because `checked_capacity` in `read_offset_table` refuses it
+  with the same text (`Invalid section count: -1`).
+
+### Fixes and Problems: merge_files compiles with a silent loader
+
+- **What it was.** `MdixMerger::merge_files_weighted`, which `merge_files` calls, built its loader
+  with `DixLoader::new()`, which writes every log line of every compile to stderr. In the profile
+  of a merge that was `log_info` 1,001,336,805 instructions of 3,161,594,890 (31.7 percent) for a
+  large file and a small one, and 1,998,178,532 of 5,754,429,979 (34.7 percent) for a large file
+  and a copy of it (see the entry on the converters above).
+- **What changed.** The loader is `DixLoader::new_silent()`. Its documentation states that the
+  results it returns are identical to the logging loader's, and the failure text of a compile
+  travels in the `Err` (`Semantic analysis failed: ["Enum 'Color' not found in property 'x'"]`), so
+  what a caller gets back is the same. What is gone is the live output on stderr, including the
+  warnings the loader only logs (for example `AST enhancement had N issue(s)`). `merge.rs` had no
+  NOTICE and no section in this document; both were added.
+- **Measured.** Callgrind, debug build, instructions, `merge_files` over two sources:
+
+  | Merge | Before | After | Change |
+  |---|---|---|---|
+  | large file and small file (16,644 entries) | 3,161,594,890 | 2,047,077,511 | -35.3 percent |
+  | large file and a copy (18,821 entries) | 5,754,429,979 | 3,539,542,534 | -38.5 percent |
+
+  The entries are the same before and after. The saving is a little more than `log_info` alone
+  (1,114.5M against 1,001.3M and 2,214.9M against 1,998.2M); the rest is other logging on the
+  same path and was not traced. Release builds and wall-clock time were not measured.
+- **How it was checked.** `tests/merge_files_quiet.rs` (5 tests). On the logging loader four pass,
+  as they should, because they pin what must not change: the merged data against `merge_all` over
+  the same sources compiled with the logging loader, and the error text for a source that does not
+  compile and for a file that is not there against the text the loader gives. The fifth fails with
+  the loader's `[Info]` lines, which is the change: it runs the merge in a child process and
+  requires an empty stderr, next to a control run that requires the logging loader to write
+  `[Info]`. The change is one line, so the reverse of it, the original line, was the injected bug.
+- **What is left.** `DixData::from_ast` is 601.9M and 663.8M of those merges; the merge itself is
+  76.3M and 184.4M. `hot_reload.rs` still builds its loader with `DixLoader::new()`.
+
+### Fixes and Problems: two files that were not part of the crate are gone
+
+- **What it was.** `SectionReaders/imports_section_reader.rs` and
+  `SectionWriters/imports_section_writer.rs` were not declared in the `mod.rs` of their folders, so
+  neither was compiled. Nothing referred to either name in the Rust sources, the documents, the
+  manifests or the workflows, and the binary format has no imports section: `SectionWriters/mod.rs`
+  says `IMPORTS`, `QUICKFUNCS` and `DLM` are compile-time only. The reader carried the same
+  unchecked count and the same three unchecked lengths that were fixed in the live readers.
+- **What changed.** Both files are deleted. An archive cannot delete a file, so the change is a
+  `.mdix/patches/patch.mdix` with two `delete_file` entries, to be run with `dry_run` first. No
+  compiled code changed: the library still has 118 warnings and rustdoc 32.
+- **How it was checked.** A search of every Rust, markdown, TOML, mdix, yaml and json file for both
+  file names and both type names found only the two files themselves. `patch.mdix` was compiled
+  with the compiler of this repository and converted to JSON, which lists exactly the two paths.

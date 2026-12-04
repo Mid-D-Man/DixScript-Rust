@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Runtime/merge.rs"
+// ============================================================================
 //! AST-level merging of two or more DixScript databases.
 //!
 //! Works directly on `DixScript` AST nodes — no JSON round-trip, no information
@@ -1232,7 +1236,10 @@ impl MdixMerger {
             return Err("merge_files_weighted: no paths provided".to_string());
         }
 
-        let loader = super::loader::DixLoader::new();
+        // A silent loader. The default one writes every log line to stderr, which was about a
+        // third of the cost of a merge. What went wrong still comes back in the `Err` of
+        // each compile, which carries the same text with either loader.
+        let loader = super::loader::DixLoader::new_silent();
 
         let sources: Vec<MdixMergeInput> = paths_and_weights
             .iter()

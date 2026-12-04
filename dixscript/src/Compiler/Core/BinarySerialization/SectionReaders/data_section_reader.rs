@@ -10,7 +10,7 @@ use crate::Compiler::AST::arena::{Arena, DocData, DocDataEntry, DocPropertyAssig
 use crate::ErrorManager::ErrorTypes::BinarySerializationErrorType;
 use super::binary_format::SectionId;
 use super::section_offset::SectionOffset;
-use super::binary_serialization_context::BinarySerializationContext;
+use super::binary_serialization_context::{read_exact_vec, BinarySerializationContext};
 use super::binary_serialization_error::BinarySerializationError;
 use super::value_decoder::ValueDecoder;
 
@@ -544,11 +544,13 @@ impl<'a> DataSectionReader<'a> {
         reader
             .read_exact(&mut len_buf)
             .map_err(|e| self.read_err(e.to_string(), location))?;
-        let length = i32::from_le_bytes(len_buf) as usize;
+        let length = i32::from_le_bytes(len_buf);
+        let length = self
+            .context
+            .checked_length(length, "name")
+            .map_err(|message| self.read_err(message, location))?;
 
-        let mut bytes = vec![0u8; length];
-        reader
-            .read_exact(&mut bytes)
+        let bytes = read_exact_vec(reader, length)
             .map_err(|e| self.read_err(e.to_string(), location))?;
 
         String::from_utf8(bytes).map_err(|e| self.read_err(e.to_string(), location))

@@ -10,7 +10,7 @@ use crate::Compiler::AST::data_types::{ErrorHandlingStrategy, CompatibilityMode,
 use crate::ErrorManager::ErrorTypes::BinarySerializationErrorType;
 use super::binary_format::SectionId;
 use super::section_offset::SectionOffset;
-use super::binary_serialization_context::BinarySerializationContext;
+use super::binary_serialization_context::{read_exact_vec, BinarySerializationContext};
 use super::binary_serialization_error::BinarySerializationError;
 use super::value_decoder::ValueDecoder;
 
@@ -103,11 +103,13 @@ impl<'a> ConfigSectionReader<'a> {
         reader
             .read_exact(&mut len_buf)
             .map_err(|e| self.read_err(e.to_string(), "ConfigEntry"))?;
-        let key_length = i32::from_le_bytes(len_buf) as usize;
+        let key_length = i32::from_le_bytes(len_buf);
+        let key_length = self
+            .context
+            .checked_length(key_length, "config key")
+            .map_err(|message| self.read_err(message, "ConfigEntry"))?;
 
-        let mut key_bytes = vec![0u8; key_length];
-        reader
-            .read_exact(&mut key_bytes)
+        let key_bytes = read_exact_vec(reader, key_length)
             .map_err(|e| self.read_err(e.to_string(), "ConfigEntry"))?;
         let key = String::from_utf8(key_bytes)
             .map_err(|e| self.read_err(e.to_string(), "ConfigEntry"))?;

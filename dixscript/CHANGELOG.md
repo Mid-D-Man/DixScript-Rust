@@ -172,6 +172,9 @@ Breaking release.
   interpreter, are gone with them.
 - The private `DixLoader::compile_source` and `compile_source_from_bytes`. `load_text` and
   `load_from_str` no longer export a compiled document, which left them without a caller.
+- `SectionReaders/imports_section_reader.rs` and `SectionWriters/imports_section_writer.rs`. Neither
+  was declared in the `mod.rs` of its folder, so neither was compiled; nothing referred to them,
+  and the binary format has no imports section.
 
 ### Performance
 
@@ -257,6 +260,11 @@ Breaking release.
   (1,505,990,895 to 1,477,829,936), 1.63 percent for `to_json_flat`, 1.54 percent for `to_toml` and
   4.10 percent for `to_mdix` (1,430,195,087 to 1,371,587,148, which also skips the clone of the
   data section that `to_mdix` makes). The output is the same bytes. The owned methods did not move.
+- **`merge_files` and `merge_files_weighted` are about a third cheaper.** They compile their
+  sources with a silent loader instead of one that writes every log line to stderr. On
+  `elements_database.mdix` merged with a small file the debug instruction count goes from
+  3,161,594,890 to 2,047,077,511 (-35.3 percent), and merged with a copy of itself from 5,754,429,979
+  to 3,539,542,534 (-38.5 percent); the merged entries are the same.
 
 ### Changed
 
@@ -345,8 +353,26 @@ Breaking release.
   back ends in a read error at the first missing element. Files that read before read the same
   (3,000 data entries and 2,500 enum fields are tested). On `elements_database.mdix` the debug
   instruction count of `unpack` plus `unpack_document` goes from a mean of 1,940.7M to 1,941.9M
-  (+0.06 percent). The length prefixes of strings and object keys are not checked yet.
-
+  (+0.06 percent).
+- **A length in a binary file no longer sizes an allocation.** The config, enums, data and security
+  readers and the value decoder allocated a buffer of exactly the length they had just read for
+  every name, path and object key, so a negative length panicked with a capacity overflow and a huge
+  one asked for that many bytes. A negative length is now an error (`Invalid name length: -1 at
+  Root`), and the bytes are read into a buffer that is reserved up front only to 4,096 bytes and
+  grows with the data that is there; a length the data cannot back ends in the same `failed to fill
+  whole buffer` read error as before, and no upper limit was added. Names of up to 70,000 bytes are
+  tested. On `elements_database.mdix` the debug instruction count of `unpack` plus `unpack_document`
+  goes from a mean of 1,940.7M before the counts change to 1,946.9M with both changes (+0.32 percent).
+- **The header and the offset table of a binary file are validated on unpack.** `unpack` and
+  `unpack_document` never called `BinaryHeader::validate`, so a wrong magic number, a version other
+  than 1.0.0, a section count above 10 or an offset table inside the header was read as if it were
+  fine, and an offset table entry with a negative offset or length (`-1`) panicked. They return an
+  error now (`Invalid magic number: 0x4D444959`, `Invalid version: 2.0.0`, `Invalid section count:
+  11`, `Invalid offset table position: 15`, `Offset entry 0 lies outside the data: offset -1, length
+  40`). Every file the packer writes still unpacks.
+- **`MdixMerger::merge_files` and `merge_files_weighted` no longer write the loader's log lines to
+  stderr.** Results and error texts are unchanged; the warnings the loader only logs (for example
+  `AST enhancement had N issue(s)`) are not shown during a merge any more.
 
 ## [1.0.0] — 2026-07-21
 

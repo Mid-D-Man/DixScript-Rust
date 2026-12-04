@@ -202,6 +202,12 @@ impl BinaryUnpacker {
             err
         })?;
 
+        header.validate().map_err(|message| {
+            let err = BinarySerializationError::corrupted_header(message);
+            self.context.add_error(err.error_type, err.message.clone());
+            err
+        })?;
+
         if self.context.debug_config.is_verbose {
             self.context.log_verbose(&format!("Header: {}", header));
         }
@@ -243,6 +249,20 @@ impl BinaryUnpacker {
             })?;
             if self.context.debug_config.is_verbose {
                 self.context.log_verbose(&format!("  Offset entry {}: {}", i, offset));
+            }
+            // An entry has to lie inside the data. A section outside it cannot be read, and a
+            // negative offset or length used to panic where the section is cut out.
+            let end = offset.offset as i64 + offset.length as i64;
+            if offset.offset < 0 || offset.length < 0 || end > cursor.get_ref().len() as i64 {
+                let err = BinarySerializationError::read_error(
+                    format!(
+                        "Offset entry {} lies outside the data: offset {}, length {}",
+                        i, offset.offset, offset.length
+                    ),
+                    "OffsetTable",
+                );
+                self.context.add_error(err.error_type, err.message.clone());
+                return Err(err);
             }
             offsets.push(offset);
         }

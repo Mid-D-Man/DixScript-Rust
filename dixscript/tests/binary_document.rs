@@ -836,9 +836,10 @@ fn decode_node_reads_every_value_type_the_way_decode_value_does() {
 
 #[test]
 fn the_value_decoders_agree_on_every_edit_and_truncation_of_every_value_type() {
-    // Every count and length the value decoder reads is checked against a limit before
-    // anything is allocated, except an object key's length, which can reach 2 GB of address
-    // space and no more, so editing any byte here is safe on the original decoder too.
+    // Every count and length the value decoder reads is checked before anything is allocated,
+    // so editing any byte here is safe. An object key's length used to be the exception: it
+    // went straight into `vec![0u8; length]`, and a negative one panicked with a capacity
+    // overflow. It is an error now, and `panics` has to stay at zero.
     let (mut compared, mut failures, mut panics) = (0usize, 0usize, 0usize);
     for (label, bytes) in encoded_values() {
         let mut check = |what: String, edited: Vec<u8>| {
@@ -864,7 +865,7 @@ fn the_value_decoders_agree_on_every_edit_and_truncation_of_every_value_type() {
     }
     assert!(compared > 2_000, "only {compared} edits were compared");
     assert!(failures > 1_000, "only {failures} of the edits made the decoder fail");
-    assert!(panics > 0, "no edit reached the decoder's capacity-overflow panic");
+    assert_eq!(panics, 0, "{panics} edits made a decoder panic");
     assert!(compared - failures - panics > 300, "too few edits still decoded");
 }
 

@@ -9,7 +9,7 @@ use crate::Compiler::AST::{Value, Position, ObjectProperty};
 use crate::Compiler::AST::arena::{Arena, ObjectPropNode, ValueId, ValueNode};
 use crate::ErrorManager::ErrorManager;
 use super::binary_format::ValueTypeTag;
-use super::binary_serialization_context::BinarySerializationContext;
+use super::binary_serialization_context::{read_exact_vec, BinarySerializationContext};
 use super::binary_serialization_error::BinarySerializationError;
 
 /// Decodes binary format to AST values with type tag validation.
@@ -206,9 +206,10 @@ impl ValueDecoder {
         for _ in 0..count {
             let mut key_len_buf = [0u8; 4];
             reader.read_exact(&mut key_len_buf)?;
-            let key_length = i32::from_le_bytes(key_len_buf) as usize;
-            let mut key_bytes = vec![0u8; key_length];
-            reader.read_exact(&mut key_bytes)?;
+            let key_length = context
+                .checked_length(i32::from_le_bytes(key_len_buf), "object key")
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            let key_bytes = read_exact_vec(reader, key_length)?;
             let key = String::from_utf8(key_bytes)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
             let value = self.decode_value(reader, context)?;
@@ -590,9 +591,10 @@ impl ValueDecoder {
         for _ in 0..count {
             let mut key_len_buf = [0u8; 4];
             reader.read_exact(&mut key_len_buf)?;
-            let key_length = i32::from_le_bytes(key_len_buf) as usize;
-            let mut key_bytes = vec![0u8; key_length];
-            reader.read_exact(&mut key_bytes)?;
+            let key_length = context
+                .checked_length(i32::from_le_bytes(key_len_buf), "object key")
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            let key_bytes = read_exact_vec(reader, key_length)?;
             let key = String::from_utf8(key_bytes)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
             let value = self.decode_node(reader, arena, context)?;

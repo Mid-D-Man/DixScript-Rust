@@ -1,24 +1,18 @@
 // Brought to u by MidManStudio
 //
-// Removes the stale copies of docs/ and others/schema_section_spec.md that
-// ended up INSIDE the Unity package (com.midmanstudio.mdix/Editor/docs and
-// com.midmanstudio.mdix/Editor/others). They arrived via the two earlier
-// replacements deliveries (commits eef92017 and 308e8f84), which were applied
-// with target_root = com.midmanstudio.mdix/Editor instead of the repo root.
-// Unity then reports every one of them as "has no meta file, but it's in an
-// immutable folder" because package folders installed from git are read-only.
+// Removes two files that are not part of the crate: the reader and the writer of an @IMPORTS
+// section of the binary format.
 //
-// Nothing is lost by deleting them:
-//   - Editor/docs/** is OLDER than the real docs/ at the repo root (it still
-//     documents bzip2-support / xz-support, which root docs/dixscript/features.md
-//     has since replaced).
-//   - Editor/others/schema_section_spec.md is byte-identical to
-//     others/schema_section_spec.md at the repo root.
-//   - No C# file in the package reads either folder.
+//   dixscript/src/Compiler/Core/BinarySerialization/SectionReaders/imports_section_reader.rs
+//   dixscript/src/Compiler/Core/BinarySerialization/SectionWriters/imports_section_writer.rs
 //
-// delete_files:: removes FILES only, never directories, so every file in both
-// folders is listed. The emptied folders vanish from git on commit because git
-// does not track empty directories.
+// Neither is declared in the mod.rs of its folder, so neither is compiled, and nothing refers to
+// either name anywhere in the workspace (Rust sources, docs, manifests or workflows). The binary
+// format never held an imports section: SectionWriters/mod.rs says IMPORTS, QUICKFUNCS and DLM are
+// compile-time only and are not serialized. The reader also carried the same unchecked count and
+// lengths that were fixed in the live readers, so keeping it would keep a copy of that bug around.
+//
+// delete_files:: removes FILES only. The folders keep their other files.
 //
 // Run "Apply Surgical Patch" with dry_run = true first.
 @CONFIG(
@@ -35,9 +29,6 @@
 
 @DATA(
   delete_files::
-    delete_file("com.midmanstudio.mdix/Editor/docs/dixscript.md")
-    delete_file("com.midmanstudio.mdix/Editor/docs/dixscript/compiler.md")
-    delete_file("com.midmanstudio.mdix/Editor/docs/dixscript/features.md")
-    delete_file("com.midmanstudio.mdix/Editor/docs/dixscript/utilities.md")
-    delete_file("com.midmanstudio.mdix/Editor/others/schema_section_spec.md")
+    delete_file("dixscript/src/Compiler/Core/BinarySerialization/SectionReaders/imports_section_reader.rs")
+    delete_file("dixscript/src/Compiler/Core/BinarySerialization/SectionWriters/imports_section_writer.rs")
 )

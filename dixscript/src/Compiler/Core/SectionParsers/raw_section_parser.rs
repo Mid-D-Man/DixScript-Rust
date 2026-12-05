@@ -92,7 +92,7 @@ impl<'a> RawSectionParser<'a> {
         let max_iterations = dynamic_limit.min(ABSOLUTE_MAX_ITERATIONS);
 
         if debug_config.is_enabled {
-            error_manager.log_debug(&format!(
+            error_manager.log_debug_with(|| format!(
                 "RAW parser: {} tokens, strategy: {:?}",
                 tokens.len(),
                 operational_settings.error_handling_strategy
@@ -287,7 +287,7 @@ impl<'a> RawSectionParser<'a> {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "RAW section done: meta_data={}, using={}, content={}, errors={}",
                 meta_data.len(), using.len(), content.is_some(), self.has_encountered_errors
             ));
@@ -618,7 +618,7 @@ impl<'a> RawSectionParser<'a> {
 
     fn should_terminate_loop(&self) -> bool {
         if self.iteration_count >= self.max_iterations {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "RAW parser exceeded {} iterations — possible infinite loop", self.max_iterations
             ));
             return true;

@@ -516,7 +516,7 @@ impl IdentifierPatternAnalyzer {
     /// Helper for debug logging (only logs if errorManager present and debug enabled)
     fn log_debug(error_manager: Option<&ErrorManager>, message: &str) {
         if let Some(em) = error_manager {
-            em.log_debug(&format!("[IdentifierPatternAnalyzer] {}", message));
+            em.log_debug_with(|| format!("[IdentifierPatternAnalyzer] {}", message));
         }
     }
 }

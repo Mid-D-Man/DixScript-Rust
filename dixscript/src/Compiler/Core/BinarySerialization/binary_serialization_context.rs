@@ -220,14 +220,39 @@ impl BinarySerializationContext {
     pub fn log_info(&self, message: &str) {
         if self.debug_config.is_enabled {
             self.error_manager
-                .log_info(&format!("[BinarySerialization] {}", message));
+                .log_info_with(|| format!("[BinarySerialization] {}", message));
         }
     }
 
     pub fn log_verbose(&self, message: &str) {
         if self.debug_config.is_verbose {
             self.error_manager
-                .log_debug(&format!("[BinarySerialization] {}", message));
+                .log_debug_with(|| format!("[BinarySerialization] {}", message));
+        }
+    }
+
+    /// Lazy form of [`log_debug`](Self::log_debug): `message` runs only when
+    /// debug output is enabled, so a hot path no longer builds a string that
+    /// is thrown away.
+    pub fn log_debug_with<F: FnOnce() -> String>(&self, message: F) {
+        if self.debug_config.is_enabled {
+            self.error_manager.log_debug_with(message);
+        }
+    }
+
+    /// Lazy form of [`log_info`](Self::log_info).
+    pub fn log_info_with<F: FnOnce() -> String>(&self, message: F) {
+        if self.debug_config.is_enabled {
+            self.error_manager
+                .log_info_with(|| format!("[BinarySerialization] {}", message()));
+        }
+    }
+
+    /// Lazy form of [`log_verbose`](Self::log_verbose).
+    pub fn log_verbose_with<F: FnOnce() -> String>(&self, message: F) {
+        if self.debug_config.is_verbose {
+            self.error_manager
+                .log_debug_with(|| format!("[BinarySerialization] {}", message()));
         }
     }
 }

@@ -30,7 +30,7 @@ impl<'a> EnumsSectionReader<'a> {
         offset: &SectionOffset,
     ) -> Result<EnumsSection, BinarySerializationError> {
         if self.context.debug_config.is_enabled {
-            self.context.log_info(&format!(
+            self.context.log_info_with(|| format!(
                 "Reading @ENUMS section from offset {}",
                 offset.offset
             ));
@@ -64,7 +64,7 @@ impl<'a> EnumsSectionReader<'a> {
 
         if self.context.debug_config.is_enabled {
             self.context
-                .log_info(&format!("  reading {} enums", enum_count));
+                .log_info_with(|| format!("  reading {} enums", enum_count));
         }
 
         let capacity = self
@@ -84,7 +84,7 @@ impl<'a> EnumsSectionReader<'a> {
         }
 
         if self.context.debug_config.is_enabled {
-            self.context.log_info(&format!("@ENUMS read: {} enums", enum_count));
+            self.context.log_info_with(|| format!("@ENUMS read: {} enums", enum_count));
         }
 
         Ok(EnumsSection::new(enums, Position::UNKNOWN))

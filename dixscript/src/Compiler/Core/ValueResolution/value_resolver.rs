@@ -328,7 +328,7 @@ Self::new_with_error_manager(ast,symbol_table,debug_mode,error_manager)
         let function_calls = self.find_all_function_calls();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "[DIAGNOSTIC] Found {} function calls to resolve",
                 function_calls.len()
             ));
@@ -370,9 +370,9 @@ Self::new_with_error_manager(ast,symbol_table,debug_mode,error_manager)
 
         if self.debug_config.is_enabled {
             self.error_manager.log_info("[Phase 4.1] Resolution complete");
-            self.error_manager.log_info(&format!("  Resolved: {}", success_count));
-            self.error_manager.log_info(&format!("  Failed:   {}", errors.len()));
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!("  Resolved: {}", success_count));
+            self.error_manager.log_info_with(|| format!("  Failed:   {}", errors.len()));
+            self.error_manager.log_info_with(|| format!(
                 "  Duration: {:.3}ms",
                 duration.as_secs_f64() * 1000.0
             ));
@@ -431,7 +431,7 @@ Self::new_with_error_manager(ast,symbol_table,debug_mode,error_manager)
         self.merge_imported_enums(pass.usages);
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Resolved {} local + {} imported enum values",
                 pass.local, pass.imported
             ));
@@ -504,7 +504,7 @@ Self::new_with_error_manager(ast,symbol_table,debug_mode,error_manager)
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Merged {} imported enum declaration(s) into local @ENUMS",
                 merged_count
             ));
@@ -530,7 +530,7 @@ Self::new_with_error_manager(ast,symbol_table,debug_mode,error_manager)
         drop(context);
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Data context populated: {} literal entries",
                 total_inserted
             ));
@@ -560,7 +560,7 @@ Self::new_with_error_manager(ast,symbol_table,debug_mode,error_manager)
             drop(ctx);
 
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[IdentifierAliasPass {}] changed={}",
                     pass + 1,
                     changed
@@ -693,7 +693,7 @@ fn execute_iterative_resolution(
                         .insert(location.clone(), dix_value.clone());
 
                     if self.debug_config.is_enabled {
-                        self.error_manager.log_info(&format!(
+                        self.error_manager.log_info_with(|| format!(
                             "[iter {}] resolved {} ({:.3}ms)",
                             iteration,
                             location,
@@ -760,7 +760,7 @@ fn execute_iterative_resolution(
     }
 
     if self.debug_config.is_enabled {
-        self.error_manager.log_info(&format!(
+        self.error_manager.log_info_with(|| format!(
             "[Phase 4] done — {}/{} resolved, {} iterations used (limit: {})",
             resolved_count, total, iteration, max_iterations
         ));
@@ -1003,7 +1003,7 @@ fn execute_iterative_resolution(
             final_skipped = skipped_this_pass;
 
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[Phase 5, pass {}/{}] resolved {}, {} pending",
                     pass, max_passes, resolved_this_pass, skipped_this_pass
                 ));
@@ -1015,7 +1015,7 @@ fn execute_iterative_resolution(
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Identifier resolution: {} resolved, {} external/runtime",
                 total_resolved, final_skipped
             ));
@@ -1028,14 +1028,14 @@ fn execute_iterative_resolution(
         let ctx = self.data_context.borrow();
         self.error_manager.log_info("[DIAGNOSTIC] data_context dump");
         self.error_manager
-            .log_info(&format!("  entries: {}", ctx.len()));
+            .log_info_with(|| format!("  entries: {}", ctx.len()));
 
         if self.debug_config.is_verbose {
             let mut keys: Vec<&String> = ctx.keys().collect();
             keys.sort_unstable();
             for key in keys {
                 self.error_manager
-                    .log_debug(&format!("  {} = {:?}", key, ctx[key]));
+                    .log_debug_with(|| format!("  {} = {:?}", key, ctx[key]));
             }
         }
     }
@@ -1044,7 +1044,7 @@ fn execute_iterative_resolution(
         let local_count = calls.iter().filter(|c| c.namespace_name.is_none()).count();
         let ns_count = calls.iter().filter(|c| c.namespace_name.is_some()).count();
         self.error_manager
-            .log_info(&format!("  local: {}, namespaced: {}", local_count, ns_count));
+            .log_info_with(|| format!("  local: {}, namespaced: {}", local_count, ns_count));
 
         if self.debug_config.is_verbose {
             for call in calls {
@@ -1053,7 +1053,7 @@ fn execute_iterative_resolution(
                     .as_ref()
                     .map(|ns| format!("{}.", ns))
                     .unwrap_or_default();
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "  ~{}{}() → {}",
                     prefix, call.function_name, call.location
                 ));

@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "ErrorManager/error_manager.rs"
+// ============================================================================
 //! Thread-safe ErrorManager singleton and per-document isolated instances.
 //!
 //! Two construction paths:
@@ -720,6 +724,54 @@ impl ErrorManager {
         inner.write_log(LogLevel::Error, message);
     }
 
+    /// Returns `true` when a line at `level` would be written right now.
+    ///
+    /// This applies the same two checks `write_log` applies (output enabled,
+    /// level not below the filter), so a caller that builds an expensive
+    /// message can skip building it when the line would be dropped anyway.
+    pub fn would_log(&self, level: LogLevel) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.would_log(level)
+    }
+
+    /// Lazy form of [`log_debug`](Self::log_debug): `message` runs only when
+    /// the line would actually be written.
+    ///
+    /// The eager form (`log_debug(&format!(..))`) builds the `String` before
+    /// the level and the enabled flag are looked at, so a silent loader or a
+    /// filtered level paid for every message and threw it away. The closure
+    /// runs with the lock released, so it may call back into this manager.
+    pub fn log_debug_with<F: FnOnce() -> String>(&self, message: F) {
+        self.log_with(LogLevel::Debug, message);
+    }
+
+    /// Lazy form of [`log_info`](Self::log_info); see [`log_debug_with`](Self::log_debug_with).
+    pub fn log_info_with<F: FnOnce() -> String>(&self, message: F) {
+        self.log_with(LogLevel::Info, message);
+    }
+
+    /// Lazy form of [`log_warning`](Self::log_warning); see [`log_debug_with`](Self::log_debug_with).
+    pub fn log_warning_with<F: FnOnce() -> String>(&self, message: F) {
+        self.log_with(LogLevel::Warning, message);
+    }
+
+    /// Lazy form of [`log_error`](Self::log_error); see [`log_debug_with`](Self::log_debug_with).
+    pub fn log_error_with<F: FnOnce() -> String>(&self, message: F) {
+        self.log_with(LogLevel::Error, message);
+    }
+
+    #[inline]
+    fn log_with<F: FnOnce() -> String>(&self, level: LogLevel, message: F) {
+        if !self.would_log(level) {
+            return;
+        }
+        // The lock is not held while the closure runs: it may touch this
+        // manager again (for example to read a counter) without deadlocking.
+        let message = message();
+        let mut inner = self.inner.lock().unwrap();
+        inner.write_log(level, &message);
+    }
+
     /// Turns `eprintln!` log output on/off without touching error collection
     /// (`log_buffer` still accumulates lines regardless — this only gates the
     /// `write_log` side effect). See `new_isolated_silent` for the common
@@ -786,9 +838,15 @@ impl ErrorManagerInner {
     /// (JSON envelope, formatted file body, etc.). `log_buffer` still captures
     /// every line regardless, so programmatic log access (LSP output channel,
     /// `get_log_contents()`) is unchanged.
+    /// The two checks `write_log` starts with, kept in one place so the lazy
+    /// logging entry points cannot drift from it.
+    #[inline]
+    fn would_log(&self, level: LogLevel) -> bool {
+        self.log_enabled && level >= self.log_level_filter
+    }
+
     fn write_log(&mut self, level: LogLevel, message: &str) {
-        if !self.log_enabled { return; }
-        if level < self.log_level_filter { return; }
+        if !self.would_log(level) { return; }
 
         let line = self.format_log_line(level, message);
 

@@ -110,7 +110,7 @@ impl<'a> SchemaSectionParser<'a> {
         let max_iterations = dynamic_limit.min(ABSOLUTE_MAX_ITERATIONS);
 
         if debug_config.is_enabled {
-            error_manager.log_debug(&format!(
+            error_manager.log_debug_with(|| format!(
                 "SCHEMA parser: {} tokens, strategy: {:?}",
                 tokens.len(),
                 operational_settings.error_handling_strategy
@@ -226,7 +226,7 @@ impl<'a> SchemaSectionParser<'a> {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "SCHEMA section done: fields={}, errors={}",
                 fields.len(), self.has_encountered_errors
             ));
@@ -542,7 +542,7 @@ impl<'a> SchemaSectionParser<'a> {
 
     fn should_terminate_loop(&self) -> bool {
         if self.iteration_count >= self.max_iterations {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "SCHEMA parser exceeded {} iterations — possible infinite loop", self.max_iterations
             ));
             return true;

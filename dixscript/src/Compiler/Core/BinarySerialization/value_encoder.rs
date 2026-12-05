@@ -155,7 +155,7 @@ impl ValueEncoder {
                 {
                     Some(&resolved) => self.encode_enum(writer, enum_name, field_name, resolved, context),
                     None => {
-                        self.error_manager.log_warning(&format!(
+                        self.error_manager.log_warning_with(|| format!(
                             "EnumValue {}.{} not found in this file's local @ENUMS during binary \
                              encoding (likely an imported enum — cross-file resolution isn't \
                              wired into the encoder yet). Encoding with resolved value 0; \
@@ -683,7 +683,7 @@ impl ValueEncoder {
                 match self.local_enums.get(enum_name).and_then(|fields| fields.get(field_name)) {
                     Some(&resolved) => self.encode_enum(writer, enum_name, field_name, resolved, context),
                     None => {
-                        self.error_manager.log_warning(&format!(
+                        self.error_manager.log_warning_with(|| format!(
                             "EnumValue {}.{} not found in this file's local @ENUMS during binary \
                              encoding (likely an imported enum — cross-file resolution isn't \
                              wired into the encoder yet). Encoding with resolved value 0; \

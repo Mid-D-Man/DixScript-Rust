@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/Extensions/type_system_manager.rs"
+// ============================================================================
 
 //! Type System Manager v1.0.0 - Pure functions for type operations
 //!
@@ -195,7 +199,7 @@ impl TypeSystemManager {
     pub fn synthetic_parameter_default(parameter_name: &str, data_type: DataType) -> Value {
         let default_value = Self::get_default_value_for_type(data_type);
 
-        ErrorManager::get_shared_instance().log_debug(&format!(
+        ErrorManager::get_shared_instance().log_debug_with(|| format!(
             "Applied synthetic default for parameter '{}' of type {:?}",
             parameter_name, data_type
         ));

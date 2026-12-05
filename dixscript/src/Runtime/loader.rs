@@ -134,7 +134,7 @@ impl DixLoader {
         options: &DixLoadOptions,
     ) -> Result<DixData, String> {
         self.error_manager.clear_errors();
-        self.error_manager.log_info(&format!("Loading text file: {}", mdix_path));
+        self.error_manager.log_info_with(|| format!("Loading text file: {}", mdix_path));
 
         if !Path::new(mdix_path).exists() {
             let msg = format!("File not found: {}", mdix_path);
@@ -419,7 +419,7 @@ impl DixLoader {
         options: &DixLoadOptions,
     ) -> Result<DixData, String> {
         self.error_manager.clear_errors();
-        self.error_manager.log_info(&format!("Loading encrypted file: {}", enc_path));
+        self.error_manager.log_info_with(|| format!("Loading encrypted file: {}", enc_path));
 
         if !Path::new(enc_path).exists() {
             let msg = format!("Encrypted file not found: {}", enc_path);
@@ -443,10 +443,10 @@ impl DixLoader {
             msg
         })?;
 
-        self.error_manager.log_info(&format!("Encrypted file size: {} bytes", encrypted_data.len()));
+        self.error_manager.log_info_with(|| format!("Encrypted file size: {} bytes", encrypted_data.len()));
 
         let key_resolution = self.key_resolver.resolve_key_file(enc_path, options)?;
-        self.error_manager.log_info(&format!("Key from: {}", key_resolution.source_description));
+        self.error_manager.log_info_with(|| format!("Key from: {}", key_resolution.source_description));
 
         self.decrypt_and_deserialize(&encrypted_data, &key_resolution, enc_path, options)
     }
@@ -459,7 +459,7 @@ impl DixLoader {
         options: &DixLoadOptions,
     ) -> Result<DixData, String> {
         self.error_manager.clear_errors();
-        self.error_manager.log_info(&format!(
+        self.error_manager.log_info_with(|| format!(
             "Loading from encrypted bytes ({} bytes)", encrypted_bytes.len()
         ));
 
@@ -513,7 +513,7 @@ impl DixLoader {
 
         for temp in [&temp_enc, &temp_key] {
             if let Err(e) = fs::remove_file(temp) {
-                self.error_manager.log_warning(&format!(
+                self.error_manager.log_warning_with(|| format!(
                     "Failed to remove temp file '{}': {}", temp.display(), e
                 ));
             }
@@ -604,7 +604,7 @@ impl DixLoader {
     /// method's name, which the first log line carries.
     fn document_from_path(&self, entry: &str, file_path: &str) -> Result<Document, String> {
         self.error_manager.clear_errors();
-        self.error_manager.log_info(&format!("{}: {}", entry, file_path));
+        self.error_manager.log_info_with(|| format!("{}: {}", entry, file_path));
 
         if !Path::new(file_path).exists() {
             return Err(format!("File not found: {}", file_path));
@@ -622,7 +622,7 @@ impl DixLoader {
     /// method's name, which the first log line carries.
     fn document_from_str(&self, entry: &str, source: &str, label: &str) -> Result<Document, String> {
         self.error_manager.clear_errors();
-        self.error_manager.log_info(&format!("{}: {}", entry, label));
+        self.error_manager.log_info_with(|| format!("{}: {}", entry, label));
 
         if source.trim().is_empty() {
             return Err(format!("'{}': source is empty", label));
@@ -667,7 +667,7 @@ impl DixLoader {
 
         let binary_data = self.execute_reverse_pipeline(enc_path, key_resolution, options)?;
 
-        self.error_manager.log_info(&format!("Decrypted data size: {} bytes", binary_data.len()));
+        self.error_manager.log_info_with(|| format!("Decrypted data size: {} bytes", binary_data.len()));
 
         let mut unpacker    = BinaryUnpacker::new();
         let deser_result    = unpacker.unpack(&binary_data);
@@ -859,12 +859,12 @@ impl DixLoader {
         // until that stage is done.
 
         if !enhancement_result.is_success {
-            self.error_manager.log_warning(&format!(
+            self.error_manager.log_warning_with(|| format!(
                 "AST enhancement had {} issue(s) - continuing with best-effort result",
                 enhancement_result.errors.len()
             ));
         } else {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "AST enhancement complete: {} enhancements applied",
                 enhancement_result.total_enhancements
             ));
@@ -931,7 +931,7 @@ impl DixLoader {
                 return Err(format!("Value resolution failed: {:?}", msgs));
             }
 
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Value resolution complete: {} calls resolved",
                 resolution_result.function_calls_resolved
             ));
@@ -1059,7 +1059,7 @@ impl DixLoader {
                 return Err(format!("Binary serialization failed: {:?}", ser_result.errors));
             }
 
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Binary serialization complete: {} bytes", ser_result.binary_data.len()
             ));
 
@@ -1077,7 +1077,7 @@ impl DixLoader {
             result.generated_key_file   = dlm_result.key_file_path;
             result.generated_audit_file = dlm_result.audit_file_path;
 
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "DLM pipeline complete: {} modules executed",
                 result.applied_modules.len()
             ));
@@ -1169,7 +1169,7 @@ impl DixLoader {
         auditor.finalize_audit()
             .map_err(|e| format!("Failed to finalize audit: {}", e))?;
 
-        self.error_manager.log_info(&format!("Audit file created: {}", audit_result.audit_file_path));
+        self.error_manager.log_info_with(|| format!("Audit file created: {}", audit_result.audit_file_path));
         Ok(audit_result.audit_file_path)
     }
 
@@ -1217,7 +1217,7 @@ impl DixLoader {
             .map_err(|e| format!("Failed to parse key file content: {}", e))?;
 
         if let Err(e) = fs::remove_file(&temp_key_file) {
-            self.error_manager.log_warning(&format!("Failed to clean up temp key file: {}", e));
+            self.error_manager.log_warning_with(|| format!("Failed to clean up temp key file: {}", e));
         }
 
         let is_password_mode = km.key_data.encryption
@@ -1266,7 +1266,7 @@ impl DixLoader {
                 ));
                 fs::write(&temp_key_path, &resolved_key.content)
                     .map_err(|e| format!("Failed to write temp key file: {}", e))?;
-                self.error_manager.log_info(&format!(
+                self.error_manager.log_info_with(|| format!(
                     "Created temporary key file: {}", temp_key_path.display()
                 ));
                 (temp_key_path.to_string_lossy().to_string(), true)
@@ -1284,7 +1284,7 @@ impl DixLoader {
 
         if using_temp {
             if let Err(e) = fs::remove_file(&key_file_path) {
-                self.error_manager.log_warning(&format!(
+                self.error_manager.log_warning_with(|| format!(
                     "Failed to delete temp key file '{}': {}", key_file_path, e
                 ));
             } else {
@@ -1303,13 +1303,13 @@ impl DixLoader {
 
     fn log_generated_files(&self, file_gen: &DLMFileGeneration) {
         if let Some(ref path) = file_gen.generated_enc_file {
-            self.error_manager.log_info(&format!("Generated encrypted file: {}", path));
+            self.error_manager.log_info_with(|| format!("Generated encrypted file: {}", path));
         }
         if let Some(ref path) = file_gen.generated_key_file {
-            self.error_manager.log_info(&format!("Generated key file: {}", path));
+            self.error_manager.log_info_with(|| format!("Generated key file: {}", path));
         }
         if let Some(ref path) = file_gen.generated_audit_file {
-            self.error_manager.log_info(&format!("Generated audit file: {}", path));
+            self.error_manager.log_info_with(|| format!("Generated audit file: {}", path));
         }
     }
 }

@@ -92,7 +92,7 @@ impl<'a> ASTWalker<'a> {
         self.found_calls.clear();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Walking DATA section with {} entries",
                 data.entries.len()
             ));
@@ -102,7 +102,7 @@ impl<'a> ASTWalker<'a> {
             self.scope_tracker.reset_to_root();
 
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[ASTWalker] Processing entry {} (scope reset to ROOT)",
                     i
                 ));
@@ -112,7 +112,7 @@ impl<'a> ASTWalker<'a> {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Found {} function calls in DATA section",
                 self.found_calls.len()
             ));
@@ -130,7 +130,7 @@ impl<'a> ASTWalker<'a> {
                 .log_debug("[ASTWalker] Function calls breakdown:");
             for (name, count) in &groups {
                 self.error_manager
-                    .log_debug(&format!("[ASTWalker]   {}: {} calls", name, count));
+                    .log_debug_with(|| format!("[ASTWalker]   {}: {} calls", name, count));
             }
         }
 
@@ -164,10 +164,10 @@ impl<'a> ASTWalker<'a> {
 
         if self.debug_config.is_verbose {
             self.error_manager
-                .log_debug(&format!("[ASTWalker]   [SimpleProperty] {}", name));
+                .log_debug_with(|| format!("[ASTWalker]   [SimpleProperty] {}", name));
             self.error_manager
-                .log_debug(&format!("[ASTWalker]     Full path: {}", full_path));
-            self.error_manager.log_debug(&format!(
+                .log_debug_with(|| format!("[ASTWalker]     Full path: {}", full_path));
+            self.error_manager.log_debug_with(|| format!(
                 "[ASTWalker]     Value type: {}",
                 value_variant_name(arena.value(value))
             ));
@@ -198,7 +198,7 @@ impl<'a> ASTWalker<'a> {
                 .register_variable(&assignment.name, &full_path);
 
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "Registered table variable: {} -> {}",
                     assignment.name, full_path
                 ));
@@ -210,7 +210,7 @@ impl<'a> ASTWalker<'a> {
             self.scope_tracker.enter_scope(&assignment.name);
 
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[TableProperty] Visiting: {}",
                     assignment.name
                 ));
@@ -236,7 +236,7 @@ impl<'a> ASTWalker<'a> {
 
             if self.debug_config.is_verbose {
                 self.error_manager
-                    .log_debug(&format!("[GroupArray] Item[{}]", i));
+                    .log_debug_with(|| format!("[GroupArray] Item[{}]", i));
             }
 
             self.visit_value(arena, item);
@@ -256,9 +256,9 @@ impl<'a> ASTWalker<'a> {
 
         if self.debug_config.is_verbose {
             self.error_manager
-                .log_debug(&format!("[ASTWalker]   [ObjectProperty] {}", name));
+                .log_debug_with(|| format!("[ASTWalker]   [ObjectProperty] {}", name));
             self.error_manager
-                .log_debug(&format!("[ASTWalker]     Full path: {}", full_path));
+                .log_debug_with(|| format!("[ASTWalker]     Full path: {}", full_path));
         }
 
         self.visit_value(arena, object);
@@ -269,7 +269,7 @@ impl<'a> ASTWalker<'a> {
         let node = *arena.value(id);
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "    [VisitValue] Type: {}",
                 value_variant_name(&node)
             ));
@@ -287,7 +287,7 @@ impl<'a> ASTWalker<'a> {
 
             ValueNode::Expression { expr, .. } => {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "      Found Expression wrapping: {}",
                         expr_variant_name(arena.expr(expr))
                     ));
@@ -315,14 +315,14 @@ impl<'a> ASTWalker<'a> {
 
             ValueNode::PrefixedConstructor { prefix, arguments, .. } => {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "      Found PrefixedConstructor: {}",
                         arena.text(prefix)
                     ));
                 }
                 for (i, &arg) in arena.value_list(arguments).iter().enumerate() {
                     if self.debug_config.is_verbose {
-                        self.error_manager.log_debug(&format!(
+                        self.error_manager.log_debug_with(|| format!(
                             "        [PrefixedConstructor] Arg[{}]: {}",
                             i,
                             value_variant_name(arena.value(arg))
@@ -372,14 +372,14 @@ impl<'a> ASTWalker<'a> {
     ) {
         if self.debug_config.is_verbose {
             self.error_manager
-                .log_debug(&format!("      Found QuickFuncCall: {}", raw_name));
+                .log_debug_with(|| format!("      Found QuickFuncCall: {}", raw_name));
         }
 
         let (func_name, namespace_name) = self.split_namespace(raw_name);
 
         if self.debug_config.is_verbose {
             if let Some(ref ns) = namespace_name {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "      Detected IMPORTED function: {}.{}",
                     ns, func_name
                 ));
@@ -397,7 +397,7 @@ impl<'a> ASTWalker<'a> {
         let values = arena.value_list(values);
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "        [VisitArray] Processing {} items",
                 values.len()
             ));
@@ -408,7 +408,7 @@ impl<'a> ASTWalker<'a> {
             self.scope_tracker.enter_scope(&index_seg);
 
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "        [VisitArray]   Item[{}]: {}",
                     i,
                     value_variant_name(arena.value(value))
@@ -442,7 +442,7 @@ impl<'a> ASTWalker<'a> {
         let node = *arena.expr(id);
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "      [VisitExpression] Type: {}",
                 expr_variant_name(&node)
             ));
@@ -454,7 +454,7 @@ impl<'a> ASTWalker<'a> {
             ExprNode::QuickFuncCall { name, arguments, position } => {
                 let name = arena.text(name);
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "        Found QuickFuncCall in expression: {}",
                         name
                     ));
@@ -464,7 +464,7 @@ impl<'a> ASTWalker<'a> {
 
                 if self.debug_config.is_verbose {
                     if let Some(ref ns) = namespace_name {
-                        self.error_manager.log_debug(&format!(
+                        self.error_manager.log_debug_with(|| format!(
                             "        Detected IMPORTED function: {}.{}",
                             ns, func_name
                         ));
@@ -478,7 +478,7 @@ impl<'a> ASTWalker<'a> {
                 let (namespace_name, function_name) =
                     (arena.text(namespace_name), arena.text(function_name));
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "        Found ImportedFunctionCall: {}.{}",
                         namespace_name, function_name
                     ));
@@ -542,7 +542,7 @@ impl<'a> ASTWalker<'a> {
 
             other => {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "        Unhandled Expression type: {}",
                         expr_variant_name(&other)
                     ));

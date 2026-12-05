@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/dlm.md, section "Encryptor/aes128_encryptor.rs"
+// ============================================================================
 //! AES-128-GCM encryption implementation (MEDIUM security, faster)
 //! Production-ready authenticated encryption
 
@@ -200,7 +204,7 @@ impl IEncryptor for Aes128Encryptor {
         }
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!("Encrypting {} bytes with AES-128-GCM...", data.len()));
+            self.base.log_info_with(|| format!("Encrypting {} bytes with AES-128-GCM...", data.len()));
         }
 
         let key    = Key::<Aes128Gcm>::from_slice(&self.key);
@@ -227,7 +231,7 @@ impl IEncryptor for Aes128Encryptor {
         encrypted.extend_from_slice(&ciphertext);
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!(
+            self.base.log_info_with(|| format!(
                 " AES-128-GCM encryption complete: {} → {} bytes",
                 data.len(),
                 encrypted.len()
@@ -267,7 +271,7 @@ impl IEncryptor for Aes128Encryptor {
         }
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!(
+            self.base.log_info_with(|| format!(
                 "Decrypting {} bytes with AES-128-GCM...",
                 encrypted_data.len()
             ));
@@ -296,7 +300,7 @@ impl IEncryptor for Aes128Encryptor {
             })?;
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!(
+            self.base.log_info_with(|| format!(
                 " AES-128-GCM decryption complete: {} → {} bytes",
                 encrypted_data.len(),
                 plaintext.len()

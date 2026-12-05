@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/Core/SectionAnalyzers/enums_section_analyzer.rs"
+// ============================================================================
 
 //! Semantic validation of the @ENUMS section and symbol table population.
 
@@ -94,7 +98,7 @@ pub fn new_with_error_manager(
         let enum_count = section.enums.len();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Analyzing ENUMS section with {} enum definitions", enum_count
             ));
         }
@@ -134,7 +138,7 @@ pub fn new_with_error_manager(
             let key = CaseInsensitiveKey::new(enum_decl.name.clone());
             if duplicate_enums.contains(&key) {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_warning(&format!(
+                    self.error_manager.log_warning_with(|| format!(
                         "Skipping validation of duplicate enum '{}'", enum_decl.name
                     ));
                 }
@@ -155,7 +159,7 @@ pub fn new_with_error_manager(
         result.is_success = result.errors.is_empty();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "ENUMS analysis complete: {} — valid: {}, errors: {}, warnings: {}",
                 if result.is_success { "SUCCESS" } else { "FAILURE" },
                 enum_count.saturating_sub(duplicate_enums.len()).saturating_sub(invalid_enums.len()),
@@ -208,7 +212,7 @@ pub fn new_with_error_manager(
         invalid_enums: &mut FxHashSet<CaseInsensitiveKey>,
     ) {
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!("Validating enum: {}", enum_decl.name));
+            self.error_manager.log_debug_with(|| format!("Validating enum: {}", enum_decl.name));
         }
 
         if !Self::is_valid_identifier(&enum_decl.name) {
@@ -238,7 +242,7 @@ pub fn new_with_error_manager(
         self.validate_field_values(&enum_decl.fields, &dup_field_names, enum_decl, result);
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Enum '{}' validation complete", enum_decl.name
             ));
         }
@@ -415,7 +419,7 @@ pub fn new_with_error_manager(
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Populated symbol table with {} enums ({} skipped)",
                 success_count, skip_count
             ));

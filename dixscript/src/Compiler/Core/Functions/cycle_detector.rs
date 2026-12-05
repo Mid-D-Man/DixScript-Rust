@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/Core/Functions/cycle_detector.rs"
+// ============================================================================
 use super::{CallGraph, FunctionCallCollector};
 use crate::Compiler::AST::arena::{Arena, DocQuickFuncs};
 use crate::Compiler::AST::{QuickFuncsSection, Position};
@@ -65,7 +69,7 @@ impl<'a> CycleDetectionValidator<'a> {
             self.log_debug(&call_graph.to_debug_string());
             
             let stats = call_graph.get_statistics();
-            self.log_debug(&format!("Graph statistics: {}", stats));
+            self.log_debug_with(|| format!("Graph statistics: {}", stats));
         }
         
         // Step 2: Detect cycles
@@ -75,7 +79,7 @@ impl<'a> CycleDetectionValidator<'a> {
         let mut has_errors = false;
         
         if !cycles.is_empty() {
-            self.error_manager.log_warning(&format!(
+            self.error_manager.log_warning_with(|| format!(
                 "Detected {} circular dependency cycle(s)",
                 cycles.len()
             ));
@@ -99,7 +103,7 @@ impl<'a> CycleDetectionValidator<'a> {
         // Step 5: Report statistics
         if self.operational_settings.debug_mode >= crate::Compiler::AST::DebugMode::Regular {
             let stats = call_graph.get_statistics();
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Call graph validation complete: {}",
                 stats
             ));
@@ -207,7 +211,7 @@ impl<'a> CycleDetectionValidator<'a> {
             
             if let Some(call_site) = call_sites.first() {
                 if call_site.position.is_valid() {
-                    self.error_manager.log_error(&format!(
+                    self.error_manager.log_error_with(|| format!(
                         "    {}. {} calls {} at {}",
                         i + 1,
                         caller,
@@ -215,7 +219,7 @@ impl<'a> CycleDetectionValidator<'a> {
                         call_site.position
                     ));
                 } else {
-                    self.error_manager.log_error(&format!(
+                    self.error_manager.log_error_with(|| format!(
                         "    {}. {} calls {}",
                         i + 1,
                         caller,
@@ -224,7 +228,7 @@ impl<'a> CycleDetectionValidator<'a> {
                 }
             } else {
                 // Shouldn't happen, but handle gracefully
-                self.error_manager.log_error(&format!(
+                self.error_manager.log_error_with(|| format!(
                     "    {}. {} calls {} (location unknown)",
                     i + 1,
                     caller,
@@ -317,7 +321,14 @@ impl<'a> CycleDetectionValidator<'a> {
     // Helper for debug logging (checks debug mode before formatting)
     fn log_debug(&self, message: &str) {
         if self.operational_settings.debug_mode >= crate::Compiler::AST::DebugMode::Regular {
-            self.error_manager.log_debug(&format!("[Cycle Detector] {}", message));
+            self.error_manager.log_debug_with(|| format!("[Cycle Detector] {}", message));
+        }
+    }
+
+    /// Lazy form of `log_debug`: `message` runs only in a debug mode that logs.
+    fn log_debug_with<F: FnOnce() -> String>(&self, message: F) {
+        if self.operational_settings.debug_mode >= crate::Compiler::AST::DebugMode::Regular {
+            self.error_manager.log_debug_with(|| format!("[Cycle Detector] {}", message()));
         }
     }
 }

@@ -105,7 +105,7 @@ pub fn new_with_error_manager(
     let max_iterations = dynamic_limit.min(ABSOLUTE_MAX_ITERATIONS);
 
     if debug_config.is_enabled {
-        error_manager.log_debug(&format!(
+        error_manager.log_debug_with(|| format!(
             "DATA section parser: {} tokens, strategy: {:?}, max_iter: {}",
             tokens.len(),
             operational_settings.error_handling_strategy,
@@ -230,7 +230,7 @@ pub fn new_with_error_manager(
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "DATA section parsed successfully with {} entries",
                 data_entries.len()
             ));
@@ -255,7 +255,7 @@ fn reset_parse_state(&mut self) {
         if self.position == self.last_position {
             self.stuck_count += 1;
             if self.debug_config.is_enabled {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "Position unchanged: {}, stuck count: {}",
                     self.position, self.stuck_count
                 ));
@@ -273,7 +273,7 @@ fn reset_parse_state(&mut self) {
 
     fn should_terminate_loop(&self) -> bool {
     if self.iteration_count >= self.max_iterations {
-        self.error_manager.log_error(&format!(
+        self.error_manager.log_error_with(|| format!(
             "Maximum iterations ({}) exceeded — emergency loop termination \
              (token-based: {}, absolute cap: {})",
             self.max_iterations,
@@ -291,7 +291,7 @@ fn reset_parse_state(&mut self) {
             return false;
         }
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Forcing advancement from stuck position {}",
                 self.position
             ));
@@ -304,7 +304,7 @@ fn reset_parse_state(&mut self) {
     fn ensure_progress(&mut self) {
         if !self.is_at_end() {
             if self.debug_config.is_enabled {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "Ensuring progress by advancing from position {}",
                     self.position
                 ));
@@ -327,7 +327,7 @@ fn reset_parse_state(&mut self) {
                 || self.is_next_data_entry()
             {
                 if self.debug_config.is_enabled {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "Found recovery point at token: {}",
                         self.current().get_token_value()
                     ));
@@ -339,7 +339,7 @@ fn reset_parse_state(&mut self) {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Recovery completed after {} attempts",
                 recovery_attempts
             ));
@@ -353,7 +353,7 @@ fn reset_parse_state(&mut self) {
         let entry_type = self.determine_data_entry_type();
         if self.debug_config.is_verbose {
             self.error_manager
-                .log_info(&format!("Determined data entry type: {:?}", entry_type));
+                .log_info_with(|| format!("Determined data entry type: {:?}", entry_type));
         }
 
         match entry_type {
@@ -527,7 +527,7 @@ fn reset_parse_state(&mut self) {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Skipping illegal flat property '{}' after grouped data",
                 attempted_property_name
             ));
@@ -539,7 +539,7 @@ fn reset_parse_state(&mut self) {
     let property_name = self.parse_property_name()?;
     if self.debug_config.is_verbose {
         self.error_manager
-            .log_info(&format!("Parsed simple property name: {}", property_name));
+            .log_info_with(|| format!("Parsed simple property name: {}", property_name));
     }
 
     let data_type = self.parse_optional_type_annotation();
@@ -581,7 +581,7 @@ fn reset_parse_state(&mut self) {
 
     if self.debug_config.is_verbose {
         self.error_manager
-            .log_info(&format!("Created simple property AST node: {}", property_name));
+            .log_info_with(|| format!("Created simple property AST node: {}", property_name));
     }
     Some(DocDataEntry::SimpleProperty {
         name: property_name,
@@ -707,7 +707,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
         if self.debug_config.is_verbose {
             self.error_manager
-                .log_info(&format!("Parsed group array path: {}", table_path));
+                .log_info_with(|| format!("Parsed group array path: {}", table_path));
         }
 
         if !self.consume_double_colon() {
@@ -884,7 +884,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         };
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Created group array AST node with {} items",
                 item_count
             ));
@@ -900,7 +900,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
     if self.debug_config.is_verbose {
         self.error_manager
-            .log_info(&format!("Parsed object property name: {}", property_name));
+            .log_info_with(|| format!("Parsed object property name: {}", property_name));
     }
 
     let data_type = self.parse_optional_type_annotation();
@@ -947,7 +947,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
     if self.debug_config.is_verbose {
         self.error_manager
-            .log_info(&format!("Created object property AST node: {}", property_name));
+            .log_info_with(|| format!("Created object property AST node: {}", property_name));
     }
     Some(DocDataEntry::ObjectProperty {
         name: property_name,
@@ -1043,7 +1043,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Unknown property value type: {:?}",
                 current_token.token_type
             ));
@@ -1053,7 +1053,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
     fn parse_identifier_value(&mut self, identifier: &str, pos: Position) -> Option<ValueId> {
         if self.debug_config.is_verbose {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "ParseIdentifierValue: '{}' at position {}",
                 identifier, self.position
             ));
@@ -1069,7 +1069,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
         if self.debug_config.is_verbose {
             self.error_manager
-                .log_info(&format!("Pattern detected: {:?}", pattern.pattern_type));
+                .log_info_with(|| format!("Pattern detected: {:?}", pattern.pattern_type));
         }
 
         self.advance();
@@ -1078,13 +1078,13 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
             IdentifierPatternType::LocalFunctionCall => {
                 if self.debug_config.is_verbose {
                     self.error_manager
-                        .log_info(&format!("Detected local function call: {}()", identifier));
+                        .log_info_with(|| format!("Detected local function call: {}()", identifier));
                 }
                 self.parse_quick_func_call(identifier, pos, false)
             }
             IdentifierPatternType::LocalEnumAccess => {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_info(&format!(
+                    self.error_manager.log_info_with(|| format!(
                         "Detected local enum access: {}.{}",
                         identifier,
                         pattern.second_part.as_deref().unwrap_or("?")
@@ -1098,7 +1098,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
             }
             IdentifierPatternType::ImportedFunctionCall => {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_info(&format!(
+                    self.error_manager.log_info_with(|| format!(
                         "Detected imported function call: {}.{}()",
                         identifier,
                         pattern.second_part.as_deref().unwrap_or("?")
@@ -1111,7 +1111,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
             }
             IdentifierPatternType::ImportedEnumAccess => {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_info(&format!(
+                    self.error_manager.log_info_with(|| format!(
                         "Detected imported enum access: {}.{}.{}",
                         identifier,
                         pattern.second_part.as_deref().unwrap_or("?"),
@@ -1189,7 +1189,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         }
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Parsing QuickFunc call: {} (depth {}/{})",
                 function_name, self.current_function_call_depth, MAX_FUNCTION_CALL_DEPTH
             ));
@@ -1216,7 +1216,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
             if self.is_stuck() {
                 if self.debug_config.is_enabled {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "Parser stuck in function arguments for '{}'",
                         function_name
                     ));
@@ -1231,7 +1231,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
             if argument.is_none() && self.should_halt_section() {
                 if self.debug_config.is_enabled {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "HALT detected while parsing QuickFunc call '{}'",
                         function_name
                     ));
@@ -1303,7 +1303,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         self.current_function_call_depth -= 1;
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Parsed QuickFunc call: {} with {} arguments",
                                 function_name,
                 self.scratch_exprs.len() - base
@@ -1338,7 +1338,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
         if self.debug_config.is_verbose {
             self.error_manager
-                .log_info(&format!("Parsing imported function call: {}()", qualified_name));
+                .log_info_with(|| format!("Parsing imported function call: {}()", qualified_name));
         }
 
         self.current_function_call_depth += 1;
@@ -1381,7 +1381,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
             if self.is_stuck() {
                 if self.debug_config.is_enabled {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "Parser stuck in imported function arguments for '{}'",
                         qualified_name
                     ));
@@ -1396,7 +1396,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
             if argument.is_none() && self.should_halt_section() {
                 if self.debug_config.is_enabled {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "HALT detected while parsing imported function '{}'",
                         qualified_name
                     ));
@@ -1470,7 +1470,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         self.current_function_call_depth -= 1;
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Parsed imported function call: {} with {} arguments",
                                 qualified_name,
                 self.scratch_exprs.len() - base
@@ -1499,7 +1499,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
     fn parse_argument_expression(&mut self) -> Option<ExprId> {
         if self.debug_config.is_verbose {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "ParseArgumentExpression at position {}",
                 self.position
             ));
@@ -1697,7 +1697,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Unknown argument expression type: {:?}",
                 current_token.token_type
             ));
@@ -1723,7 +1723,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         base: usize,
     ) -> Option<ExprId> {
         if self.debug_config.is_verbose {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "ParseFunctionCallExpression: {}",
                 function_name
             ));
@@ -1846,7 +1846,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         let qualified_name = format!("{}.{}", namespace_name, function_name);
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "ParseImportedFunctionCallExpression: {}",
                 qualified_name
             ));
@@ -1960,7 +1960,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
     fn parse_array_item(&mut self) -> Option<ValueId> {
         if self.debug_config.is_verbose {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "ParseArrayItem at position {}",
                 self.position
             ));
@@ -1981,7 +1981,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
             if pattern.pattern_type == IdentifierPatternType::LocalFunctionCall {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_info(&format!(
+                    self.error_manager.log_info_with(|| format!(
                         "Local function call in array: {}()",
                         function_name
                     ));
@@ -1996,7 +1996,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
             if pattern.pattern_type == IdentifierPatternType::ImportedFunctionCall {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_info(&format!(
+                    self.error_manager.log_info_with(|| format!(
                         "Imported function call in array: {}.{}()",
                         function_name,
                         pattern.second_part.as_deref().unwrap_or("?")
@@ -2022,7 +2022,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
             if pattern.pattern_type == IdentifierPatternType::LocalEnumAccess {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_info(&format!(
+                    self.error_manager.log_info_with(|| format!(
                         "Enum access in array: {}.{}",
                         function_name,
                         pattern.second_part.as_deref().unwrap_or("?")
@@ -2080,7 +2080,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         }
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Parsing object literal — depth {}/{}",
                 self.current_container_nesting_depth, MAX_CONTAINER_NESTING_DEPTH
             ));
@@ -2255,7 +2255,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
     };
 
     if self.debug_config.is_verbose {
-        self.error_manager.log_info(&format!(
+        self.error_manager.log_info_with(|| format!(
             "Parsed object property: {}",
             property_key
         ));
@@ -2795,7 +2795,7 @@ fn parse_typed_collection(&mut self, base_kw: &str) -> Option<DataType> {
     let assignment_name = self.parse_property_name()?;
 
     if self.debug_config.is_verbose {
-        self.error_manager.log_info(&format!(
+        self.error_manager.log_info_with(|| format!(
             "Parsed assignment name: {}",
             assignment_name
         ));
@@ -2840,7 +2840,7 @@ fn parse_typed_collection(&mut self, base_kw: &str) -> Option<DataType> {
     };
 
     if self.debug_config.is_verbose {
-        self.error_manager.log_info(&format!(
+        self.error_manager.log_info_with(|| format!(
             "ParsePropertyAssignment END: {} = {}",
             assignment_name, self.arena.value_ref(value)
 
@@ -3263,7 +3263,7 @@ fn skip_annotation_lookahead(&self, at: usize) -> (usize, bool) {
             source_line,
         );
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Error (strategy: {:?}): {}",
                 self.operational_settings.error_handling_strategy, message
             ));

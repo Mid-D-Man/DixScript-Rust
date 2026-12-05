@@ -191,7 +191,7 @@ impl<'a> GeneralSemanticAnalyzer<'a> {
     pub fn analyze(mut self) -> SemanticAnalysisResult {
         if self.debug_config.is_enabled {
             self.error_manager.log_info("Starting General Semantic Analysis v1.0.0");
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Error Handling: {:?} | Compat: {:?} | Advanced: {} | Propagate EM: {}",
                 self.operational_settings.error_handling_strategy,
                 self.operational_settings.compatibility_mode,
@@ -247,7 +247,7 @@ impl<'a> GeneralSemanticAnalyzer<'a> {
         self.analyze_phase8_generated();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Semantic analysis complete: {} — errors: {}, warnings: {}",
                 if self.analysis_result.is_success { "SUCCESS" } else { "FAILURE" },
                 self.analysis_result.errors.len(),
@@ -493,7 +493,7 @@ impl<'a> GeneralSemanticAnalyzer<'a> {
         };
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Phase 5 complete: success={} errors={} warnings={} qi_resolutions={}",
                 result.is_success, result.errors.len(), result.warnings.len(),
                 result.qualified_id_resolutions.len()
@@ -719,7 +719,7 @@ impl<'a> GeneralSemanticAnalyzer<'a> {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Registered {} local + {} imported enum(s) with builtin system",
                 self.symbol_table.enums.len(),
                 imported_count

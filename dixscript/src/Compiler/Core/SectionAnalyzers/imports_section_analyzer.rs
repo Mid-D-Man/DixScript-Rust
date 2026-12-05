@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/Core/SectionAnalyzers/imports_section_analyzer.rs"
+// ============================================================================
 
 //! Semantic validation of the @IMPORTS section.
 //!
@@ -52,7 +56,7 @@ pub fn new_with_error_manager(
         };
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Validating {} import declarations", section.imports.len()
             ));
         }
@@ -82,7 +86,7 @@ pub fn new_with_error_manager(
         let alias = &import.alias;
 
         if alias.is_empty() {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "[ImportsAnalyzer] Import alias cannot be empty (path: '{}')",
                 import.path
             ));
@@ -90,7 +94,7 @@ pub fn new_with_error_manager(
         }
 
         if !Self::is_valid_identifier(alias) {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "[ImportsAnalyzer] Invalid import alias '{}': must be a valid identifier \
                  (letters, digits, underscores; must not start with a digit)",
                 alias
@@ -98,14 +102,14 @@ pub fn new_with_error_manager(
         }
 
         if !seen.insert(alias.clone()) {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "[ImportsAnalyzer] Duplicate import alias '{}': each alias must be unique",
                 alias
             ));
         }
 
         if self.symbol_table.is_builtin_static_object(alias) {
-            self.error_manager.log_warning(&format!(
+            self.error_manager.log_warning_with(|| format!(
                 "[ImportsAnalyzer] Import alias '{}' shadows a built-in static object",
                 alias
             ));
@@ -120,7 +124,7 @@ pub fn new_with_error_manager(
         let path = &import.path;
 
         if path.is_empty() {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "[ImportsAnalyzer] Import path for alias '{}' cannot be empty",
                 import.alias
             ));
@@ -134,7 +138,7 @@ pub fn new_with_error_manager(
         }
 
         if !seen.insert(path.clone()) {
-            self.error_manager.log_warning(&format!(
+            self.error_manager.log_warning_with(|| format!(
                 "[ImportsAnalyzer] Path '{}' is imported more than once",
                 path
             ));
@@ -146,7 +150,7 @@ pub fn new_with_error_manager(
         let lower = url.to_ascii_lowercase();
 
         if !lower.starts_with("http://") && !lower.starts_with("https://") {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "[ImportsAnalyzer] Cloud import '{}' must use http:// or https://. Got: '{}'",
                 import.alias, url
             ));
@@ -154,7 +158,7 @@ pub fn new_with_error_manager(
         }
 
         if lower.starts_with("http://") && !Self::is_local_address(url) {
-            self.error_manager.log_warning(&format!(
+            self.error_manager.log_warning_with(|| format!(
                 "[ImportsAnalyzer] Cloud import '{}' uses insecure HTTP. \
                  Use HTTPS for non-local URLs.",
                 import.alias
@@ -164,7 +168,7 @@ pub fn new_with_error_manager(
         let after_scheme = if lower.starts_with("https://") { &url[8..] } else { &url[7..] };
 
         if after_scheme.is_empty() || after_scheme.starts_with('/') {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "[ImportsAnalyzer] Cloud import '{}' has no hostname in URL '{}'",
                 import.alias, url
             ));
@@ -173,7 +177,7 @@ pub fn new_with_error_manager(
 
         let hostname = after_scheme.split('/').next().unwrap_or("");
         if hostname.is_empty() {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "[ImportsAnalyzer] Cloud import '{}' has an empty hostname in URL '{}'",
                 import.alias, url
             ));
@@ -184,20 +188,20 @@ pub fn new_with_error_manager(
             let path_part  = &after_scheme[path_start..];
             let path_no_qs = path_part.split('?').next().unwrap_or(path_part);
             if !path_no_qs.to_ascii_lowercase().ends_with(".mdix") {
-                self.error_manager.log_warning(&format!(
+                self.error_manager.log_warning_with(|| format!(
                     "[ImportsAnalyzer] Cloud import '{}' URL '{}' does not end in .mdix",
                     import.alias, url
                 ));
             }
         } else {
-            self.error_manager.log_warning(&format!(
+            self.error_manager.log_warning_with(|| format!(
                 "[ImportsAnalyzer] Cloud import '{}' URL '{}' has no path component",
                 import.alias, url
             ));
         }
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Cloud import '{}' URL basic structure OK: {}", import.alias, url
             ));
         }
@@ -208,7 +212,7 @@ pub fn new_with_error_manager(
         let lower = path.to_ascii_lowercase();
 
         if lower.starts_with("http://") || lower.starts_with("https://") {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "[ImportsAnalyzer] Import '{}' path '{}' looks like a URL but was not \
                  declared with 'from_cloud'. Use 'from_cloud' for HTTP/HTTPS imports.",
                 import.alias, path
@@ -217,14 +221,14 @@ pub fn new_with_error_manager(
         }
 
         if !lower.ends_with(".mdix") {
-            self.error_manager.log_warning(&format!(
+            self.error_manager.log_warning_with(|| format!(
                 "[ImportsAnalyzer] Import '{}' path '{}' does not end in .mdix",
                 import.alias, path
             ));
         }
 
         if path.contains('\0') {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "[ImportsAnalyzer] Import '{}' path '{}' contains a null byte",
                 import.alias, path
             ));
@@ -233,7 +237,7 @@ pub fn new_with_error_manager(
         let is_absolute = path.starts_with('/')
             || (path.len() >= 2 && path.as_bytes()[1] == b':');
         if is_absolute {
-            self.error_manager.log_warning(&format!(
+            self.error_manager.log_warning_with(|| format!(
                 "[ImportsAnalyzer] Import '{}' uses an absolute path '{}'. \
                  Relative paths are preferred for portability.",
                 import.alias, path
@@ -241,7 +245,7 @@ pub fn new_with_error_manager(
         }
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Local import '{}' path basic structure OK: {}", import.alias, path
             ));
         }
@@ -249,7 +253,7 @@ pub fn new_with_error_manager(
 
     fn validate_hash_format(&self, import: &ImportDeclaration, hash: &str) {
         if hash.is_empty() {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "[ImportsAnalyzer] Import '{}' has an empty verify hash. \
                  Remove the 'verify' clause or provide a valid hash.",
                 import.alias
@@ -259,7 +263,7 @@ pub fn new_with_error_manager(
 
         let parts: Vec<&str> = hash.splitn(2, ':').collect();
         if parts.len() != 2 {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "[ImportsAnalyzer] Import '{}' verify hash '{}' is malformed. \
                  Expected format: 'algorithm:hexstring' (e.g. 'sha256:abc123...')",
                 import.alias, hash
@@ -273,7 +277,7 @@ pub fn new_with_error_manager(
         match algorithm.as_str() {
             "sha256" => {
                 if hex.len() != 64 {
-                    self.error_manager.log_error(&format!(
+                    self.error_manager.log_error_with(|| format!(
                         "[ImportsAnalyzer] Import '{}' sha256 hash must be 64 hex characters, \
                          got {}",
                         import.alias, hex.len()
@@ -282,7 +286,7 @@ pub fn new_with_error_manager(
             }
             "sha512" => {
                 if hex.len() != 128 {
-                    self.error_manager.log_error(&format!(
+                    self.error_manager.log_error_with(|| format!(
                         "[ImportsAnalyzer] Import '{}' sha512 hash must be 128 hex characters, \
                          got {}",
                         import.alias, hex.len()
@@ -290,7 +294,7 @@ pub fn new_with_error_manager(
                 }
             }
             other => {
-                self.error_manager.log_error(&format!(
+                self.error_manager.log_error_with(|| format!(
                     "[ImportsAnalyzer] Import '{}' uses unsupported hash algorithm '{}'. \
                      Supported: sha256, sha512",
                     import.alias, other
@@ -300,7 +304,7 @@ pub fn new_with_error_manager(
         }
 
         if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "[ImportsAnalyzer] Import '{}' verify hash '{}' contains non-hex characters",
                 import.alias, hash
             ));

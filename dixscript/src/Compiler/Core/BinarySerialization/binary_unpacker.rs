@@ -63,7 +63,7 @@ impl BinaryUnpacker {
         let binary_size = binary_data.len();
 
         if self.context.debug_config.is_enabled {
-            self.context.log_info(&format!(
+            self.context.log_info_with(|| format!(
                 "Starting deserialization: {} bytes", binary_size
             ));
         }
@@ -72,7 +72,7 @@ impl BinaryUnpacker {
             Ok(ast) => {
                 let duration = start.elapsed();
                 if self.context.debug_config.is_enabled {
-                    self.context.log_info(&format!(
+                    self.context.log_info_with(|| format!(
                         "Deserialization complete: {} bytes in {:.2}ms",
                         binary_size,
                         duration.as_secs_f64() * 1000.0
@@ -89,7 +89,7 @@ impl BinaryUnpacker {
             }
             Err(e) => {
                 let duration = start.elapsed();
-                self.context.error_manager.log_error(&format!(
+                self.context.error_manager.log_error_with(|| format!(
                     "[BinaryUnpacker] Deserialization failed: {}", e
                 ));
                 BinaryDeserializationResult::failure(
@@ -109,7 +109,7 @@ impl BinaryUnpacker {
         let binary_size = binary_data.len();
 
         if self.context.debug_config.is_enabled {
-            self.context.log_info(&format!(
+            self.context.log_info_with(|| format!(
                 "Starting deserialization: {} bytes", binary_size
             ));
         }
@@ -118,7 +118,7 @@ impl BinaryUnpacker {
             Ok(document) => {
                 let duration = start.elapsed();
                 if self.context.debug_config.is_enabled {
-                    self.context.log_info(&format!(
+                    self.context.log_info_with(|| format!(
                         "Deserialization complete: {} bytes in {:.2}ms",
                         binary_size,
                         duration.as_secs_f64() * 1000.0
@@ -135,7 +135,7 @@ impl BinaryUnpacker {
             }
             Err(e) => {
                 let duration = start.elapsed();
-                self.context.error_manager.log_error(&format!(
+                self.context.error_manager.log_error_with(|| format!(
                     "[BinaryUnpacker] Deserialization failed: {}", e
                 ));
                 BinaryDocumentResult::failure(
@@ -216,7 +216,7 @@ impl BinaryUnpacker {
         let section_offsets = self.read_offset_table(&mut cursor, header.section_count)?;
 
         if self.context.debug_config.is_enabled {
-            self.context.log_info(&format!("{} sections found", section_offsets.len()));
+            self.context.log_info_with(|| format!("{} sections found", section_offsets.len()));
         }
 
         let results = self.decode_sections(&data, &header, &section_offsets, target)?;
@@ -300,7 +300,7 @@ impl BinaryUnpacker {
                     "(insufficient sections)"
                 };
                 self.context
-                    .log_info(&format!("Using sequential section decoding {}", reason));
+                    .log_info_with(|| format!("Using sequential section decoding {}", reason));
             }
             self.decode_sections_sequential(data, &decodable, target)?
         };

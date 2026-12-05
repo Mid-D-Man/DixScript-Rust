@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/Core/Tokenizer/config_token_splitter.rs"
+// ============================================================================
 //! Splits a full DixScript token stream at the `@CONFIG` section boundary.
 //!
 //! pipeline
@@ -61,8 +65,8 @@ pub fn split_config_tokens(tokens: Vec<Token>) -> TokenSplitResult {
         Some(rel) => config_start + rel,
         None => {
             // @CONFIG with no opening paren — treat tail as config, rest before.
-            let rest = tokens[..config_start].to_vec();
-            let cfg  = tokens[config_start..].to_vec();
+            let mut rest = tokens;
+            let cfg      = rest.split_off(config_start);
             return TokenSplitResult { config_tokens: cfg, rest_tokens: rest };
         }
     };
@@ -105,12 +109,13 @@ pub fn split_config_tokens(tokens: Vec<Token>) -> TokenSplitResult {
     });
 
     // ── 4. Build the two vecs ─────────────────────────────────────────────
-    let config_tokens: Vec<Token> = tokens[config_start..=close_paren].to_vec();
-
-    let mut rest_tokens: Vec<Token> = tokens[..config_start].to_vec();
-    if close_paren + 1 < tokens.len() {
-        rest_tokens.extend_from_slice(&tokens[close_paren + 1..]);
-    }
+    // The tokens are moved, not cloned: every identifier, string and comment
+    // token owns a `String`, so cloning the whole stream cost one allocation
+    // per such token.
+    let mut rest_tokens: Vec<Token> = tokens;
+    let tail: Vec<Token>            = rest_tokens.split_off(close_paren + 1);
+    let config_tokens: Vec<Token>   = rest_tokens.split_off(config_start);
+    rest_tokens.extend(tail);
 
     TokenSplitResult { config_tokens, rest_tokens }
   }

@@ -72,7 +72,7 @@ impl<'a> SecuritySectionWriter<'a> {
         write_entries: impl FnOnce(&mut Self, &mut W) -> Result<(), BinarySerializationError>,
     ) -> Result<SectionOffset, BinarySerializationError> {
         if self.context.debug_config.is_enabled {
-            self.context.log_info(&format!(
+            self.context.log_info_with(|| format!(
                 "Writing @SECURITY section ({} entries)",
                 entry_count
             ));
@@ -118,7 +118,7 @@ impl<'a> SecuritySectionWriter<'a> {
 
         if self.context.debug_config.is_enabled {
             self.context
-                .log_info(&format!("@SECURITY written: {} bytes", section_length));
+                .log_info_with(|| format!("@SECURITY written: {} bytes", section_length));
         }
 
         self.context

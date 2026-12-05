@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/ImportsResolution/cloud_file_cache.rs"
+// ============================================================================
 //! Cache for cloud-downloaded imports.
 //!
 //! Two backends, picked at compile time by target:
@@ -83,7 +87,7 @@ mod native_cache {
         pub fn new(error_manager: ErrorManager) -> Self {
             let cache_root = Self::get_cache_root_directory();
             if let Err(e) = fs::create_dir_all(&cache_root) {
-                error_manager.log_warning(&format!("Failed to create cache directory: {}", e));
+                error_manager.log_warning_with(|| format!("Failed to create cache directory: {}", e));
             }
             CloudFileCache { cache_root_directory: cache_root, error_manager }
         }
@@ -126,7 +130,7 @@ mod native_cache {
             }
             match fs::read_to_string(&cache_path) {
                 Ok(content) => {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "Cache hit: {} -> {}",
                         cloud_url,
                         cache_path.display()
@@ -134,7 +138,7 @@ mod native_cache {
                     Some(content)
                 }
                 Err(e) => {
-                    self.error_manager.log_warning(&format!(
+                    self.error_manager.log_warning_with(|| format!(
                         "Failed to read cached file for '{}': {}",
                         cloud_url, e
                     ));
@@ -148,13 +152,13 @@ mod native_cache {
             if let Some(cache_dir) = cache_path.parent() {
                 if let Err(e) = fs::create_dir_all(cache_dir) {
                     self.error_manager
-                        .log_warning(&format!("Failed to create cache directory: {}", e));
+                        .log_warning_with(|| format!("Failed to create cache directory: {}", e));
                     return;
                 }
             }
             match fs::write(&cache_path, content) {
                 Ok(_) => {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "Cached: {} -> {}",
                         cloud_url,
                         cache_path.display()
@@ -162,7 +166,7 @@ mod native_cache {
                 }
                 Err(e) => {
                     // Caching is an optimisation; a write failure is non-fatal.
-                    self.error_manager.log_warning(&format!(
+                    self.error_manager.log_warning_with(|| format!(
                         "Failed to cache file for '{}': {}",
                         cloud_url, e
                     ));
@@ -181,7 +185,7 @@ mod native_cache {
         pub fn clear_cache(&self) {
             if self.cache_root_directory.exists() {
                 if let Err(e) = fs::remove_dir_all(&self.cache_root_directory) {
-                    self.error_manager.log_warning(&format!("Failed to clear cache: {}", e));
+                    self.error_manager.log_warning_with(|| format!("Failed to clear cache: {}", e));
                 } else {
                     let _ = fs::create_dir_all(&self.cache_root_directory);
                 }
@@ -302,7 +306,7 @@ mod wasm_cache {
             let storage = Self::storage()?;
             match storage.get_item(&Self::key_for(cloud_url)) {
                 Ok(Some(content)) => {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "Cache hit (localStorage): {}",
                         cloud_url
                     ));
@@ -324,7 +328,7 @@ mod wasm_cache {
             };
             match storage.set_item(&Self::key_for(cloud_url), content) {
                 Ok(_) => {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "Cached (localStorage): {}",
                         cloud_url
                     ));
@@ -334,7 +338,7 @@ mod wasm_cache {
                     // dependent) and set_item throws on overflow. Caching
                     // is an optimisation; a write failure is non-fatal,
                     // same stance as the native disk-cache write failure.
-                    self.error_manager.log_warning(&format!(
+                    self.error_manager.log_warning_with(|| format!(
                         "Failed to cache '{}' in localStorage (quota exceeded?)",
                         cloud_url
                     ));

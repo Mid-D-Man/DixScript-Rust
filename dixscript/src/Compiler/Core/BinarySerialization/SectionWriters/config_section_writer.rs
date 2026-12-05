@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/Core/BinarySerialization/SectionWriters/config_section_writer.rs"
+// ============================================================================
 //! Writes @CONFIG section to binary format.
 
 use std::io::{Write, Seek, SeekFrom};
@@ -31,7 +35,7 @@ impl<'a> ConfigSectionWriter<'a> {
         config: &ConfigSection,
     ) -> Result<SectionOffset, BinarySerializationError> {
         if self.context.debug_config.is_enabled {
-            self.context.log_info(&format!(
+            self.context.log_info_with(|| format!(
                 "Writing @CONFIG section ({} entries)",
                 config.entries.len()
             ));
@@ -85,7 +89,7 @@ impl<'a> ConfigSectionWriter<'a> {
 
         if self.context.debug_config.is_enabled {
             self.context
-                .log_info(&format!("@CONFIG written: {} bytes", section_length));
+                .log_info_with(|| format!("@CONFIG written: {} bytes", section_length));
         }
 
         self.context

@@ -83,7 +83,7 @@ pub fn new_with_error_manager(
         let module_count = section.modules.len();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Analyzing DLM section with {} module definitions", module_count
             ));
         }
@@ -121,7 +121,7 @@ pub fn new_with_error_manager(
         result.is_success = result.errors.is_empty();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "DLM analysis complete: {} — modules: {}, encryptor: {}, errors: {}, warnings: {}",
                 if result.is_success { "SUCCESS" } else { "FAILURE" },
                 module_count.saturating_sub(duplicate_modules.len()),
@@ -176,7 +176,7 @@ pub fn new_with_error_manager(
 
     fn validate_module(&mut self, module: &DLMModule, result: &mut SectionAnalysisResult) {
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Validating module: {:?}", module.module_type
             ));
         }
@@ -249,7 +249,7 @@ pub fn new_with_error_manager(
         }
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Module validated: {:?}.{:?} — {}",
                 module.module_type,
                 subtype,
@@ -318,7 +318,7 @@ pub fn new_with_error_manager(
                     }
                     DLMModuleSubtype::Aes128 | DLMModuleSubtype::Aes256 | DLMModuleSubtype::Chacha20 => {
                         if self.debug_config.is_enabled {
-                            self.error_manager.log_info(&format!(
+                            self.error_manager.log_info_with(|| format!(
                                 "DEncryptor.{:?} — Security Level: {}",
                                 subtype,
                                 Self::encryption_security_level(subtype)

@@ -62,10 +62,10 @@ impl DiyAuditor {
         self.manager = Some(AuditFileManager::new(audit_file_path.clone(), 100));
 
         if self.base.is_debug_enabled() {
-            self.base.log_debug(&format!("Audit file: {}", audit_file_path));
+            self.base.log_debug_with(|| format!("Audit file: {}", audit_file_path));
         }
 
-        self.base.log_info(&format!(
+        self.base.log_info_with(|| format!(
             "DIY audit started: {}", self.current_entry.compilation_id,
         ));
 
@@ -160,7 +160,7 @@ impl IAuditor for DiyAuditor {
             duration_ms,
         ));
 
-        self.base.log_info(&format!(
+        self.base.log_info_with(|| format!(
             "Logged decryption attempt: {}",
             if success { "SUCCESS" } else { "FAILED" },
         ));
@@ -238,7 +238,7 @@ impl IAuditor for DiyAuditor {
         manager.append_entry(&record, &config)
             .map_err(|e| format!("Failed to write audit entry: {}", e))?;
 
-        self.base.log_info(&format!(
+        self.base.log_info_with(|| format!(
             "DIY audit finalized: {}", manager.audit_file_path(),
         ));
 

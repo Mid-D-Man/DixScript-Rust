@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/Utilities/security_utilities.rs"
+// ============================================================================
 //! Security section utilities for DixScript
 //! Handles auto-generation and validation of @SECURITY sections
 //!
@@ -47,7 +51,7 @@ impl SecurityUtilities {
 
         // Encryption module is present - determine algorithm
         let encryption_algorithm = Self::get_encryption_algorithm(dlm_section);
-        error_manager.log_info(&format!(
+        error_manager.log_info_with(|| format!(
             "[SecurityUtilities] Encryption algorithm detected: {}",
             encryption_algorithm
         ));
@@ -91,7 +95,7 @@ impl SecurityUtilities {
     /// Generate a complete default security section
     fn generate_default_security_section(algorithm: &str) -> SecuritySection {
         let error_manager = ErrorManager::get_shared_instance();
-        error_manager.log_info(&format!(
+        error_manager.log_info_with(|| format!(
             "[SecurityUtilities] Generating default SECURITY section for {}",
             algorithm
         ));
@@ -107,7 +111,7 @@ impl SecurityUtilities {
         // Add keystore entry
         entries.push(Self::create_keystore_entry());
 
-        error_manager.log_info(&format!(
+        error_manager.log_info_with(|| format!(
             "[SecurityUtilities] ✅ Generated SECURITY section with {} entries",
             entries.len()
         ));
@@ -304,7 +308,7 @@ impl SecurityUtilities {
             section.entries.push(Self::create_keystore_entry());
         }
 
-        error_manager.log_info(&format!(
+        error_manager.log_info_with(|| format!(
             "[SecurityUtilities] ✅ SECURITY section validated with {} entries",
             section.entries.len()
         ));
@@ -338,7 +342,7 @@ impl SecurityUtilities {
 
         // Ensure algorithm field exists
         if !Self::has_field(&entry.fields, "algorithm") {
-            error_manager.log_info(&format!(
+            error_manager.log_info_with(|| format!(
                 "[SecurityUtilities] Missing 'algorithm' field - defaulting to '{}'",
                 expected_algorithm
             ));
@@ -358,7 +362,7 @@ impl SecurityUtilities {
         // Ensure key_length field exists
         if !Self::has_field(&entry.fields, "key_length") {
             let key_length = Self::get_key_length_for_algorithm(&algorithm);
-            error_manager.log_info(&format!(
+            error_manager.log_info_with(|| format!(
                 "[SecurityUtilities] Missing 'key_length' field - defaulting to {}",
                 key_length
             ));

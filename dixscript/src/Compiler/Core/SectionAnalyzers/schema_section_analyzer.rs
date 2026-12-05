@@ -611,7 +611,7 @@ impl<'a> SchemaSectionAnalyzer<'a> {
         result.is_success = result.errors.is_empty();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "SCHEMA analysis complete: {} — fields: {}, errors: {}, warnings: {}",
                 if result.is_success { "SUCCESS" } else { "FAILURE" },
                 schema.fields.len(), result.errors.len(), result.warnings.len(),
@@ -624,7 +624,7 @@ impl<'a> SchemaSectionAnalyzer<'a> {
         let mut result = SectionAnalysisResult::new("SCHEMA");
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Analyzing SCHEMA section: {} field(s)", schema.fields.len()
             ));
         }

@@ -329,7 +329,7 @@ impl QualifiedIdentifierResolver {
 
         if let Some(resolution) = self.resolutions.get(&key) {
             if self.debug_config.is_enabled {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[QualIdResolver] Resolved {}: {}",
                     parts.join("."),
                     resolution.resolved_type
@@ -339,7 +339,7 @@ impl QualifiedIdentifierResolver {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[QualIdResolver] No resolution found for {}",
                 parts.join(".")
             ));

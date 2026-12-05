@@ -148,7 +148,7 @@ impl<'a> GeneralParser<'a> {
 
         if debug_config.is_enabled {
             error_manager.log_info("Initializing GeneralParser v1.0.0");
-            error_manager.log_info(&format!(
+            error_manager.log_info_with(|| format!(
                 "Error strategy: {:?} | Compat: {:?} | Debug: {:?} | Concurrent: {} | Propagate EM: {}",
                 operational_settings.error_handling_strategy,
                 operational_settings.compatibility_mode,
@@ -171,7 +171,7 @@ impl<'a> GeneralParser<'a> {
         let filter_ms = t_filter.elapsed().as_secs_f64() * 1000.0;
 
         if debug_config.is_enabled {
-            error_manager.log_debug(&format!(
+            error_manager.log_debug_with(|| format!(
                 "[GeneralParser] comment-filter: {:.3} ms — {} tokens remaining",
                 filter_ms,
                 filtered.len(),
@@ -218,7 +218,7 @@ impl<'a> GeneralParser<'a> {
         let t_total = Instant::now();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Starting parse with {} tokens", self.tokens.len()
             ));
         }
@@ -241,7 +241,7 @@ impl<'a> GeneralParser<'a> {
         let extract_ms = t_extract.elapsed().as_secs_f64() * 1000.0;
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[GeneralParser] section-extract: {:.3} ms ({} sections)",
                 extract_ms, sections.len(),
             ));
@@ -260,7 +260,7 @@ impl<'a> GeneralParser<'a> {
         let total_ms = t_total.elapsed().as_secs_f64() * 1000.0;
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "[GeneralParser] timings — extract: {:.3} ms | parse: {:.3} ms | total: {:.3} ms",
                 extract_ms, parse_ms, total_ms,
             ));
@@ -477,7 +477,7 @@ impl<'a> GeneralParser<'a> {
         };
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[GeneralParser] @{}: {:.3} ms",
                 section.name,
                 t.elapsed().as_secs_f64() * 1000.0,
@@ -531,7 +531,7 @@ impl<'a> GeneralParser<'a> {
         section_name: &str,
         error: ParseException,
     ) -> Result<(), ParseException> {
-        self.error_manager.log_error(&format!(
+        self.error_manager.log_error_with(|| format!(
             "Error parsing @{}: {}", section_name, error.message()
         ));
         match self.operational_settings.error_handling_strategy {
@@ -582,9 +582,25 @@ impl<'a> GeneralParser<'a> {
     #[inline] fn current(&self) -> &Token {
         self.tokens.get(self.position).unwrap_or_else(|| self.tokens.last().unwrap())
     }
+    /// Returns the current token and moves past it.
+    ///
+    /// The tokens are consumed once, front to back (`position` never goes back), so a consumed
+    /// slot is left holding an `EndOfFile` placeholder instead of paying for a clone. Cloning
+    /// cost one allocation for every identifier, string and comment token. The final
+    /// `EndOfFile` token is never moved: `is_at_end` and `current` keep reading it.
     fn advance(&mut self) -> Token {
-        let token = self.current().clone();
-        if !self.is_at_end() { self.position += 1; }
+        let Some(slot) = self.tokens.get_mut(self.position) else {
+            // Past the end of a stream that has no `EndOfFile`: same as before, hand back a
+            // copy of the last token.
+            let token = self.current().clone();
+            if !self.is_at_end() { self.position += 1; }
+            return token;
+        };
+        if matches!(slot.token_type, TokenType::EndOfFile) {
+            return slot.clone();
+        }
+        let token = std::mem::replace(slot, Token::eof(0, 0));
+        self.position += 1;
         token
     }
     #[inline] fn is_at_end(&self) -> bool {

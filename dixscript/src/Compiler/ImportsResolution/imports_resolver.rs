@@ -138,7 +138,7 @@ impl<'a> ImportsResolver<'a> {
             return true;
         }
 
-        self.error_manager.log_info(&format!(
+        self.error_manager.log_info_with(|| format!(
             "[ImportsResolver] Resolving {} top-level import(s) from '{}'",
             imports_section.imports.len(),
             base_dir,
@@ -158,7 +158,7 @@ impl<'a> ImportsResolver<'a> {
             };
 
             if self.debug_config.is_enabled {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[ImportsResolver] Loading '{}' from '{}'",
                     import.alias, resolved_path,
                 ));
@@ -167,7 +167,7 @@ impl<'a> ImportsResolver<'a> {
             let mut parsed = match self.read_and_parse_raw(import, &resolved_path) {
                 Ok(a)  => a,
                 Err(e) => {
-                    self.error_manager.log_error(&format!(
+                    self.error_manager.log_error_with(|| format!(
                         "[ImportsResolver] Failed to load '{}': {}",
                         import.alias, e,
                     ));
@@ -183,7 +183,7 @@ impl<'a> ImportsResolver<'a> {
 
             let empty_tree = DixScript::new();
             if !self.resolve_import_recursive(&import.alias, parsed.input(&empty_tree), &resolved_path) {
-                self.error_manager.log_error(&format!(
+                self.error_manager.log_error_with(|| format!(
                     "[ImportsResolver] Failed to resolve '{}'",
                     import.alias,
                 ));
@@ -198,7 +198,7 @@ impl<'a> ImportsResolver<'a> {
 
         let error_count = self.error_manager.get_imports_resolution_errors().len();
         if error_count > 0 {
-            self.error_manager.log_warning(&format!(
+            self.error_manager.log_warning_with(|| format!(
                 "[ImportsResolver] Resolution completed with {} error(s)",
                 error_count,
             ));
@@ -226,14 +226,14 @@ impl<'a> ImportsResolver<'a> {
             return true;
         }
 
-        self.error_manager.log_info(&format!(
+        self.error_manager.log_info_with(|| format!(
             "[ImportsResolver] Resolving {} pre-parsed import(s)",
             parsed_imports.len()
         ));
 
         if self.debug_config.is_enabled {
             let stats = self.cloud_cache.get_statistics();
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[ImportsResolver] Cache statistics: {}", stats
             ));
         }
@@ -246,14 +246,14 @@ impl<'a> ImportsResolver<'a> {
 
         for (alias, (absolute_path, ast)) in parsed_imports {
             if self.debug_config.is_enabled {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[ImportsResolver] Resolving import '{}' from '{}'",
                     alias, absolute_path
                 ));
             }
 
             if !self.resolve_import_recursive(alias, ImportInput::Owned(ast), absolute_path) {
-                self.error_manager.log_error(&format!(
+                self.error_manager.log_error_with(|| format!(
                     "[ImportsResolver] Failed to resolve import '{}'",
                     alias
                 ));
@@ -268,7 +268,7 @@ impl<'a> ImportsResolver<'a> {
 
         let error_count = self.error_manager.get_imports_resolution_errors().len();
         if error_count > 0 {
-            self.error_manager.log_warning(&format!(
+            self.error_manager.log_warning_with(|| format!(
                 "[ImportsResolver] Resolution completed with {} errors",
                 error_count
             ));
@@ -318,7 +318,7 @@ impl<'a> ImportsResolver<'a> {
 
         if self.visited.contains(&normalized_path) {
             if self.debug_config.is_enabled {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[ImportsResolver] Import '{}' already resolved, skipping",
                     alias
                 ));
@@ -459,7 +459,7 @@ impl<'a> ImportsResolver<'a> {
             };
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[ImportsResolver] Seeding '{}' enhancement with {} namespace(s): [{}]",
                 alias,
                 seed_namespaces.len(),
@@ -481,7 +481,7 @@ impl<'a> ImportsResolver<'a> {
         if self.debug_config.is_enabled {
             if let Some(ref qf) = enhanced.quick_functions {
                 let skipped = qf.functions.len().saturating_sub(functions.len());
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[ImportsResolver] Extracted {}/{} functions from '{}' ({} scoped, not exported)",
                     functions.len(),
                     qf.functions.len(),
@@ -500,7 +500,7 @@ impl<'a> ImportsResolver<'a> {
         );
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[ImportsResolver] Registered namespace '{}' with {} functions, {} enums, {} local imports",
                 alias,
                 functions.len(),
@@ -541,7 +541,7 @@ impl<'a> ImportsResolver<'a> {
                 })?;
 
             if self.debug_config.is_enabled {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[ImportsResolver] Hash verification passed for '{}'",
                     import.alias
                 ));
@@ -549,7 +549,7 @@ impl<'a> ImportsResolver<'a> {
         }
 
         if content.trim().is_empty() {
-            self.error_manager.log_warning(&format!(
+            self.error_manager.log_warning_with(|| format!(
                 "[ImportsResolver] Imported file '{}' is empty",
                 resolved_path
             ));
@@ -606,7 +606,7 @@ impl<'a> ImportsResolver<'a> {
             self.operational_settings.skip_imports_resolution;
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[ImportsResolver] Parsing imported file '{}'",
                 import.alias
             ));
@@ -676,7 +676,7 @@ impl<'a> ImportsResolver<'a> {
         import_settings.skip_imports_resolution = true;
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[ImportsResolver] Running semantic analysis on '{}' with {} seeded namespace(s)",
                 alias,
                 seed_namespaces.len()
@@ -720,7 +720,7 @@ impl<'a> ImportsResolver<'a> {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[ImportsResolver] Running AST enhancement on '{}'",
                 alias
             ));
@@ -771,7 +771,7 @@ impl<'a> ImportsResolver<'a> {
         };
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[ImportsResolver] Processed '{}' ({} functions)",
                 alias,
                 enhanced
@@ -792,7 +792,7 @@ impl<'a> ImportsResolver<'a> {
     ) -> Result<String, String> {
         if import.is_cloud_import {
             if self.debug_config.is_enabled {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[ImportsResolver] Downloading cloud import: {}",
                     import.path
                 ));
@@ -800,7 +800,7 @@ impl<'a> ImportsResolver<'a> {
             self.download_cloud_file_sync(&import.path, &import.alias)
         } else {
             if self.debug_config.is_enabled {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[ImportsResolver] Reading local import: {}",
                     resolved_path
                 ));

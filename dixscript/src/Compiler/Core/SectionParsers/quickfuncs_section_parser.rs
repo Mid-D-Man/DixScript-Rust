@@ -146,7 +146,7 @@ pub fn new_with_error_manager(
     let debug_config = DebugConfig::from_debug_mode(operational_settings.debug_mode);
 
     if debug_config.is_enabled {
-        error_manager.log_debug(&format!(
+        error_manager.log_debug_with(|| format!(
             "QuickFunctions parser: {} tokens, strategy: {:?}",
             tokens.len(),
             operational_settings.error_handling_strategy
@@ -230,7 +230,7 @@ pub fn new_with_error_manager(
                 match self.parse_function() {
                     Some(func) => {
                         if self.debug_config.is_enabled {
-                            self.error_manager.log_debug(&format!(
+                            self.error_manager.log_debug_with(|| format!(
                                 "QuickFunctions: parsed '{}'",
                                 func.name
                             ));
@@ -280,7 +280,7 @@ pub fn new_with_error_manager(
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "QuickFunctions: section complete, {} functions",
                 functions.len()
             ));
@@ -321,7 +321,7 @@ pub fn new_with_error_manager(
         self.skip_whitespace();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!("QuickFunctions: parsing '{}'", function_name));
+            self.error_manager.log_debug_with(|| format!("QuickFunctions: parsing '{}'", function_name));
         }
 
         let return_type = if self.check_symbol('<') { self.parse_return_type() } else { None };
@@ -356,7 +356,7 @@ pub fn new_with_error_manager(
         let body = self.parse_statement_block();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "QuickFunctions: '{}' done — return={:?}, params={}, stmts={}",
                 function_name,
                 return_type,
@@ -445,7 +445,7 @@ pub fn new_with_error_manager(
         }
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "QuickFunctions: scopes = {:?}",
                 scopes
             ));
@@ -485,7 +485,7 @@ fn parse_parameters(&mut self) -> Vec<DocQuickFuncParam> {
                 let name = kw.to_string();
                 self.advance();
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "QuickFunctions: keyword '{}' accepted as parameter name", name
                     ));
                 }
@@ -607,7 +607,7 @@ fn parse_parameters(&mut self) -> Vec<DocQuickFuncParam> {
         }
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "QuickFunctions: param '{}' type={:?} has_default={}",
                 param_name, param_type, default_value.is_some()
             ));
@@ -1854,7 +1854,7 @@ fn parse_parameters(&mut self) -> Vec<DocQuickFuncParam> {
             TokenType::RegexConstructor(_) => self.parse_regex_constructor(),
             _ => {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "QuickFunctions: unexpected primary token {}",
                         token.get_token_value()
                     ));
@@ -2576,7 +2576,7 @@ fn parse_blob_constructor(&mut self) -> ExprId {
         };
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "QuickFunctions: lambda with {} params",
                 param_count
             ));

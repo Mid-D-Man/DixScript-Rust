@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/dlm.md, section "Encryptor/chacha20_encryptor.rs"
+// ============================================================================
 //! ChaCha20-Poly1305 encryption implementation (HIGH security, modern)
 //! Modern authenticated encryption alternative to AES
 
@@ -201,7 +205,7 @@ impl IEncryptor for Chacha20Encryptor {
         }
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!(
+            self.base.log_info_with(|| format!(
                 "Encrypting {} bytes with ChaCha20-Poly1305...",
                 data.len()
             ));
@@ -231,7 +235,7 @@ impl IEncryptor for Chacha20Encryptor {
         encrypted.extend_from_slice(&ciphertext);
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!(
+            self.base.log_info_with(|| format!(
                 " ChaCha20-Poly1305 encryption complete: {} → {} bytes",
                 data.len(),
                 encrypted.len()
@@ -271,7 +275,7 @@ impl IEncryptor for Chacha20Encryptor {
         }
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!(
+            self.base.log_info_with(|| format!(
                 "Decrypting {} bytes with ChaCha20-Poly1305...",
                 encrypted_data.len()
             ));
@@ -300,7 +304,7 @@ impl IEncryptor for Chacha20Encryptor {
             })?;
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!(
+            self.base.log_info_with(|| format!(
                 " ChaCha20-Poly1305 decryption complete: {} → {} bytes",
                 encrypted_data.len(),
                 plaintext.len()

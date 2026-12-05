@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/Core/BinarySerialization/SectionWriters/enums_section_writer.rs"
+// ============================================================================
 //! Writes @ENUMS section to binary format.
 
 use std::io::{Write, Seek, SeekFrom};
@@ -26,7 +30,7 @@ impl<'a> EnumsSectionWriter<'a> {
         enums_section: &EnumsSection,
     ) -> Result<SectionOffset, BinarySerializationError> {
         if self.context.debug_config.is_enabled {
-            self.context.log_info(&format!(
+            self.context.log_info_with(|| format!(
                 "Writing @ENUMS section ({} enums)",
                 enums_section.enums.len()
             ));
@@ -80,7 +84,7 @@ impl<'a> EnumsSectionWriter<'a> {
 
         if self.context.debug_config.is_enabled {
             self.context
-                .log_info(&format!("@ENUMS written: {} bytes", section_length));
+                .log_info_with(|| format!("@ENUMS written: {} bytes", section_length));
         }
 
         self.context

@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/dlm.md, section "KeyManagement/argon2_kdf.rs"
+// ============================================================================
 //! Argon2id Key Derivation Function
 //! Memory-hard KDF for password-based encryption
 
@@ -30,7 +34,7 @@ impl Argon2KDF {
         let salt = Self::generate_salt();
 
         if error_manager.get_debug_mode() != crate::Compiler::Core::Config::DebugMode::Off {
-            error_manager.log_debug(&format!(
+            error_manager.log_debug_with(|| format!(
                 "[Argon2KDF] Initialized: memory={}KB, iterations={}, parallelism={}",
                 memory_size_kb, iterations, parallelism
             ));
@@ -59,7 +63,7 @@ impl Argon2KDF {
         let error_manager = ErrorManager::get_shared_instance();
 
         if error_manager.get_debug_mode() != crate::Compiler::Core::Config::DebugMode::Off {
-            error_manager.log_debug(&format!(
+            error_manager.log_debug_with(|| format!(
                 "[Argon2KDF] from_params_with_salt: memory={}KB, iterations={}, parallelism={}",
                 memory_size_kb, iterations, parallelism
             ));
@@ -152,7 +156,7 @@ impl Argon2KDF {
             return Err("Key length must be 16 or 32 bytes".to_string());
         }
 
-        self.error_manager.log_info(&format!(
+        self.error_manager.log_info_with(|| format!(
             "[Argon2KDF] Deriving {}-bit key from password using Argon2id...",
             key_length * 8
         ));
@@ -208,7 +212,7 @@ impl Argon2KDF {
                 msg
             })?;
 
-        self.error_manager.log_info(&format!(
+        self.error_manager.log_info_with(|| format!(
             "[Argon2KDF] ✅ Key derivation complete in {:.0}ms",
             start.elapsed().as_millis()
         ));

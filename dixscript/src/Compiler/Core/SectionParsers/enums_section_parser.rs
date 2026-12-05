@@ -54,7 +54,7 @@ impl<'a> EnumsSectionParser<'a> {
         let max_iterations = dynamic_limit.min(ABSOLUTE_MAX_ITERATIONS);
 
         if debug_config.is_enabled {
-            error_manager.log_debug(&format!(
+            error_manager.log_debug_with(|| format!(
                 "ENUMS parser: {} tokens, strategy: {:?}",
                 tokens.len(),
                 operational_settings.error_handling_strategy
@@ -116,7 +116,7 @@ impl<'a> EnumsSectionParser<'a> {
             match self.parse_enum_declaration() {
                 Some(decl) => {
                     if self.debug_config.is_enabled {
-                        self.error_manager.log_debug(&format!(
+                        self.error_manager.log_debug_with(|| format!(
                             "ENUMS: parsed '{}' with {} fields",
                             decl.name, decl.fields.len()
                         ));
@@ -147,7 +147,7 @@ impl<'a> EnumsSectionParser<'a> {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "ENUMS section done: {} declarations, errors: {}",
                 enum_declarations.len(),
                 self.has_encountered_errors
@@ -195,7 +195,7 @@ impl<'a> EnumsSectionParser<'a> {
             match self.parse_enum_field() {
                 Some(field) => {
                     if self.debug_config.is_verbose {
-                        self.error_manager.log_debug(&format!(
+                        self.error_manager.log_debug_with(|| format!(
                             "  field: {}{}",
                             field.name,
                             field.value.map(|v| format!(" = {}", v)).unwrap_or_default()
@@ -478,7 +478,7 @@ impl<'a> EnumsSectionParser<'a> {
 
     fn should_terminate_loop(&self) -> bool {
     if self.iteration_count >= self.max_iterations {
-        self.error_manager.log_error(&format!(
+        self.error_manager.log_error_with(|| format!(
             "ENUMS parser exceeded {} iterations — possible infinite loop",
             self.max_iterations
         ));

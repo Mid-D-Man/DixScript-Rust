@@ -135,7 +135,7 @@ impl<'a> RawSectionAnalyzer<'a> {
         let mut result = SectionAnalysisResult::new("RAW");
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Analyzing RAW section: {} block(s)", blocks.len()
             ));
         }
@@ -156,7 +156,7 @@ impl<'a> RawSectionAnalyzer<'a> {
         result.is_success = result.errors.is_empty();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "RAW analysis complete: {} — blocks: {}, errors: {}, warnings: {}",
                 if result.is_success { "SUCCESS" } else { "FAILURE" },
                 blocks.len(), result.errors.len(), result.warnings.len(),
@@ -179,7 +179,7 @@ impl<'a> RawSectionAnalyzer<'a> {
         match block.id(arena) {
             Some(id) if !id.trim().is_empty() => {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!("RAW block '{}': validating", id));
+                    self.error_manager.log_debug_with(|| format!("RAW block '{}': validating", id));
                 }
             }
             _ => {

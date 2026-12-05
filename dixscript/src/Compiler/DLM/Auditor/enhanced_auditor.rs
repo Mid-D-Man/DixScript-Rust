@@ -188,10 +188,10 @@ impl EnhancedAuditor {
         }
 
         if self.base.is_debug_enabled() {
-            self.base.log_debug(&format!("Audit file: {}", audit_file_path));
+            self.base.log_debug_with(|| format!("Audit file: {}", audit_file_path));
         }
 
-        self.base.log_info(&format!(
+        self.base.log_info_with(|| format!(
             "Enhanced audit started: {}", self.current_entry.compilation_id,
         ));
 
@@ -251,7 +251,7 @@ impl EnhancedAuditor {
             if !last_checksum.is_empty() {
                 self.current_entry.previous_checksum = Some(last_checksum.clone());
                 if self.base.is_debug_enabled() {
-                    self.base.log_debug(&format!(
+                    self.base.log_debug_with(|| format!(
                         "Loaded previous checksum: {}", last_checksum,
                     ));
                 }
@@ -292,7 +292,7 @@ impl EnhancedAuditor {
                     }
                 }
                 Err(e) => {
-                    self.base.log_warning(&format!(
+                    self.base.log_warning_with(|| format!(
                         "Failed to decode AST snapshot: {}", e,
                     ));
                 }
@@ -328,7 +328,7 @@ impl EnhancedAuditor {
         };
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!(
+            self.base.log_info_with(|| format!(
                 "Changes detected: {}",
                 self.current_entry.changes_summary.as_deref().unwrap_or("none"),
             ));
@@ -596,7 +596,7 @@ impl IAuditor for EnhancedAuditor {
             duration_ms,
         ));
 
-        self.base.log_info(&format!(
+        self.base.log_info_with(|| format!(
             "Logged decryption attempt: {}",
             if success { "SUCCESS" } else { "FAILED" },
         ));
@@ -625,16 +625,16 @@ impl IAuditor for EnhancedAuditor {
         manager.append_entry(&record, &config)
             .map_err(|e| format!("Failed to write enhanced audit entry: {}", e))?;
 
-        self.base.log_info(&format!(
+        self.base.log_info_with(|| format!(
             "Enhanced audit finalized: {}", manager.audit_file_path(),
         ));
-        self.base.log_info(&format!(
+        self.base.log_info_with(|| format!(
             "Compilation ID: {}", self.current_entry.compilation_id,
         ));
-        self.base.log_info(&format!(
+        self.base.log_info_with(|| format!(
             "Changes detected: {}", self.current_entry.changes_detected.len(),
         ));
-        self.base.log_info(&format!(
+        self.base.log_info_with(|| format!(
             "Total compilations in file: {}", manager.count_entries(),
         ));
 

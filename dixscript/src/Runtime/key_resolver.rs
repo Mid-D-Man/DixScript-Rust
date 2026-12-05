@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Runtime/key_resolver.rs"
+// ============================================================================
 ///Runtime key resolver
 use crate::Compiler::DLM::KeyManagement::{KeyFileManager, KeyFileData, EncryptionKeyData};
 use crate::ErrorManager::{ErrorManager, DlmErrorType, ErrorSeverity};
@@ -199,7 +203,7 @@ impl KeyResolver {
     }
 
     fn resolve_from_key_file(&self, key_file_path: &str) -> Result<ResolvedKey, String> {
-        self.log_debug(&format!("Resolving key from key file: {}", key_file_path));
+        self.log_debug_with(|| format!("Resolving key from key file: {}", key_file_path));
 
         let manager  = self.make_key_file_manager(key_file_path);
         let data     = manager.read_key_file(key_file_path)?;
@@ -243,7 +247,7 @@ impl KeyResolver {
             return Err(msg);
         }
 
-        self.log_debug(&format!(
+        self.log_debug_with(|| format!(
             "Deriving key from password using key file: {}", key_file_path
         ));
 
@@ -278,7 +282,7 @@ impl KeyResolver {
         let m_cost      = kdf.memory;
         let p_cost      = kdf.parallelism;
 
-        self.log_debug(&format!(
+        self.log_debug_with(|| format!(
             "Argon2id KDF: memory={}KB, iterations={}, parallelism={}, key_len={}",
             m_cost, t_cost, p_cost, key_length
         ));
@@ -442,9 +446,10 @@ impl KeyResolver {
         );
     }
 
+    /// Lazy form of `log_debug`: `message` runs only when the line would be written.
     #[inline]
-    fn log_debug(&self, message: &str) {
-        self.error_manager.log_debug(message);
+    fn log_debug_with<F: FnOnce() -> String>(&self, message: F) {
+        self.error_manager.log_debug_with(message);
     }
 }
 

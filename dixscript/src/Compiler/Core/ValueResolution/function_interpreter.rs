@@ -456,7 +456,7 @@ impl<'a> FunctionInterpreter<'a> {
 
     pub fn update_data_context(&mut self, key: String, value: DixValue) {
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Updated data context: {} = {}",
                 key,
                 value.get_type().get_type_name()
@@ -524,7 +524,7 @@ impl<'a> FunctionInterpreter<'a> {
 
         for (i, &statement) in arena.stmt_list(function.body).iter().enumerate() {
             if self.debug_config.is_enabled {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[Execute] Statement {}/{}: {}",
                     i + 1,
                     function.body.len(),
@@ -537,7 +537,7 @@ impl<'a> FunctionInterpreter<'a> {
 
             if matches!(arena.stmt(statement), StmtNode::Return { .. }) {
                 if self.debug_config.is_enabled {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "[Execute] Explicit return: {}",
                         last_result.get_type().get_type_name()
                     ));
@@ -548,7 +548,7 @@ impl<'a> FunctionInterpreter<'a> {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[Execute] Implicit return: {}",
                 last_result.get_type().get_type_name()
             ));
@@ -632,12 +632,12 @@ impl<'a> FunctionInterpreter<'a> {
     ) -> Result<DixValue, InterpreterError> {
         if self.debug_config.is_enabled {
             self.error_manager
-                .log_debug(&format!("[ResolveId] Resolving: {}", name));
+                .log_debug_with(|| format!("[ResolveId] Resolving: {}", name));
         }
 
         if let Ok(value) = context.get_variable(name) {
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "  Found in execution context: {}",
                     value.get_type().get_type_name()
                 ));
@@ -647,14 +647,14 @@ impl<'a> FunctionInterpreter<'a> {
 
         if let Some(full_path) = scope_context.get(name) {
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "  Checking scope context: {} -> {}",
                     name, full_path
                 ));
             }
             if let Some(value) = self.data_context.borrow().get(full_path) {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "  Found in scope context: {}",
                         value.get_type().get_type_name()
                     ));
@@ -671,7 +671,7 @@ impl<'a> FunctionInterpreter<'a> {
 
         if let Some(value) = self.try_resolve_by_path_suffix(name) {
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "  Found by path search: {}",
                     value.get_type().get_type_name()
                 ));
@@ -681,7 +681,7 @@ impl<'a> FunctionInterpreter<'a> {
 
         if let Some(value) = self.data_context.borrow().get(name) {
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "  Found in global context: {}",
                     value.get_type().get_type_name()
                 ));
@@ -724,7 +724,7 @@ impl<'a> FunctionInterpreter<'a> {
     ) -> Result<DixValue, InterpreterError> {
         let node = *arena.stmt(statement);
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[ExecuteStatement] {}",
                 statement_variant_name(&node)
             ));
@@ -809,7 +809,7 @@ impl<'a> FunctionInterpreter<'a> {
             self.evaluate_expression(arena, value, context, scope_context, namespace)?;
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[ExecuteReturn] Evaluated to: {} = {}",
                 return_value.get_type().get_type_name(),
                 return_value
@@ -837,7 +837,7 @@ impl<'a> FunctionInterpreter<'a> {
         if let Some(val_str) = lambda_key(&val) {
             if let Some(lambda) = self.lambda_registry.get(&val_str).cloned() {
                 if self.debug_config.is_enabled {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "[Lambda] Updated registry for '{}' via key {}",
                         variable, val_str
                     ));
@@ -876,7 +876,7 @@ impl<'a> FunctionInterpreter<'a> {
         namespace:     Option<&ImportedNamespace>,
     ) -> Result<DixValue, InterpreterError> {
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[ExecuteVariableDeclaration] {}",
                 variable_name
             ));
@@ -892,7 +892,7 @@ impl<'a> FunctionInterpreter<'a> {
         if let Some(val_str) = lambda_key(&val) {
             if let Some(lambda) = self.lambda_registry.get(&val_str).cloned() {
                 if self.debug_config.is_enabled {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "[Lambda] Registered '{}' via key {}",
                         variable_name, val_str
                     ));
@@ -1079,7 +1079,7 @@ impl<'a> FunctionInterpreter<'a> {
             self.evaluate_expression(arena, condition, context, scope_context, namespace)?;
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[ExecuteIf] Condition: {}",
                 cond_value.as_bool()
             ));
@@ -1097,7 +1097,7 @@ impl<'a> FunctionInterpreter<'a> {
                 )?;
                 if matches!(arena.stmt(stmt), StmtNode::Return { .. }) {
                     if self.debug_config.is_enabled {
-                        self.error_manager.log_debug(&format!(
+                        self.error_manager.log_debug_with(|| format!(
                             "[ExecuteIf] Explicit return from THEN: {}",
                             last_result
                         ));
@@ -1118,7 +1118,7 @@ impl<'a> FunctionInterpreter<'a> {
                 )?;
                 if matches!(arena.stmt(stmt), StmtNode::Return { .. }) {
                     if self.debug_config.is_enabled {
-                        self.error_manager.log_debug(&format!(
+                        self.error_manager.log_debug_with(|| format!(
                             "[ExecuteIf] Explicit return from ELSE: {}",
                             last_result
                         ));
@@ -1156,7 +1156,7 @@ impl<'a> FunctionInterpreter<'a> {
             self.evaluate_expression(arena, expression, context, scope_context, namespace)?;
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[ExecuteSwitch] Switch value: {} = {}",
                 switch_value.get_type().get_type_name(),
                 switch_value
@@ -1173,7 +1173,7 @@ impl<'a> FunctionInterpreter<'a> {
             )?;
 
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[ExecuteSwitch] Comparing with case [{}]: {}",
                     i, case_value
                 ));
@@ -1181,7 +1181,7 @@ impl<'a> FunctionInterpreter<'a> {
 
             if switch_value.equal_to(&case_value) {
                 if self.debug_config.is_enabled {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "[ExecuteSwitch] Match found at case [{}]",
                         i
                     ));
@@ -1241,7 +1241,7 @@ impl<'a> FunctionInterpreter<'a> {
 
         if self.debug_config.is_enabled {
             self.error_manager
-                .log_debug(&format!("[log:] {}", message));
+                .log_debug_with(|| format!("[log:] {}", message));
         }
 
         Ok(DixValue::null())
@@ -1462,7 +1462,7 @@ impl<'a> FunctionInterpreter<'a> {
                             if let Some(val_str) = lambda_key(&val) {
                                 if let Some(lambda) = self.lambda_registry.get(&val_str).cloned() {
                                     if self.debug_config.is_enabled {
-                                        self.error_manager.log_debug(&format!(
+                                        self.error_manager.log_debug_with(|| format!(
                                             "[QualifiedIdentifier chain] Lambda ref '{}' invoked via {}()",
                                             val_str, method_name
                                         ));
@@ -2055,7 +2055,7 @@ fn evaluate_unary_op(
         namespace: Option<&ImportedNamespace>,
     ) -> Result<DixValue, InterpreterError> {
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[StaticMethodCall] {}.{} with {} args",
                 object_name,
                 method_name,
@@ -2068,7 +2068,7 @@ fn evaluate_unary_op(
             let val =
                 self.evaluate_expression(arena, arg, context, scope_context, namespace)?;
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[StaticMethodCall] Arg[{}]: {} = {}",
                     i,
                     val.get_type().get_type_name(),
@@ -2116,7 +2116,7 @@ fn evaluate_unary_op(
             if let Some(val_str) = lambda_key(&instance_val) {
                 if let Some(lambda) = self.lambda_registry.get(&val_str).cloned() {
                     if self.debug_config.is_enabled {
-                        self.error_manager.log_debug(&format!(
+                        self.error_manager.log_debug_with(|| format!(
                             "[InstanceMethodCall] Lambda ref '{}' invoked via '{}()'",
                             val_str, method_name
                         ));
@@ -2153,7 +2153,7 @@ fn evaluate_unary_op(
             if let Some(key) = property_lambda {
                 if let Some(lambda) = self.lambda_registry.get(&key).cloned() {
                     if self.debug_config.is_enabled {
-                        self.error_manager.log_debug(&format!(
+                        self.error_manager.log_debug_with(|| format!(
                             "[InstanceMethodCall] Object property lambda '{}' invoked",
                             method_name
                         ));
@@ -2286,7 +2286,7 @@ fn evaluate_enum_access(
 ) -> Result<DixValue, InterpreterError> {
     if let Some(ns_name) = namespace_name {
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[EnumAccess] Imported: {}.{}.{}",
                 ns_name, enum_name, value
             ));
@@ -2323,7 +2323,7 @@ fn evaluate_enum_access(
         if let Some(fields) = current_ns.enums.get(enum_name) {
             if let Some(&int_val) = fields.get(value) {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "[EnumAccess] Resolved '{}' from current namespace enums",
                         format!("{}.{}", enum_name, value)
                     ));
@@ -2379,7 +2379,7 @@ fn evaluate_enum_access(
         //    lambdas from higher-order functions via execute_variable_declaration).
         if let Some(lambda) = self.lambda_registry.get(name).cloned() {
             if self.debug_config.is_enabled {
-                self.error_manager.log_debug(&format!("[Lambda] Invoking '{}' from registry", name));
+                self.error_manager.log_debug_with(|| format!("[Lambda] Invoking '{}' from registry", name));
             }
             return self.invoke_lambda(arena, &lambda, arguments, position, context, scope_context, namespace);
         }
@@ -2393,7 +2393,7 @@ fn evaluate_enum_access(
             if let Some(val_str) = lambda_key(&context_val) {
                 if let Some(lambda) = self.lambda_registry.get(&val_str).cloned() {
                     if self.debug_config.is_enabled {
-                        self.error_manager.log_debug(&format!(
+                        self.error_manager.log_debug_with(|| format!(
                             "[Lambda] Invoking '{}' via context reference key {}",
                             name, val_str
                         ));
@@ -2422,7 +2422,7 @@ fn evaluate_enum_access(
                 .cloned()
             {
                 if self.debug_config.is_enabled {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "[QuickFuncCall] Found '{}' in current namespace",
                         name
                     ));
@@ -2464,7 +2464,7 @@ fn evaluate_enum_access(
         scope_context: &FxHashMap<String, String>,
     ) -> Result<DixValue, InterpreterError> {
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[ImportedCall] {}.{}",
                 namespace_name, function_name
             ));
@@ -2774,7 +2774,7 @@ fn evaluate_enum_access(
                 if self.debug_config.is_verbose {
                     let names: Vec<&str> =
                         arena.str_list(parameters).iter().map(|&s| arena.text(s)).collect();
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "[Lambda] Registered under key {} (params: {:?})",
                         key, names
                     ));
@@ -2927,7 +2927,7 @@ fn evaluate_enum_access(
         namespace: Option<&ImportedNamespace>,
     ) -> Result<DixValue, InterpreterError> {
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[InterpolatedString] Template: '{}', expressions: {}",
                 template,
                 expressions.len()
@@ -2944,7 +2944,7 @@ fn evaluate_enum_access(
             let value_string = value.as_string();
 
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[InterpolatedString] Replacing '{}' with '{}'",
                     placeholder, value_string
                 ));
@@ -2954,7 +2954,7 @@ fn evaluate_enum_access(
         }
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[InterpolatedString] Result: '{}'",
                 result
             ));

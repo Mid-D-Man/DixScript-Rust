@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Builtins/Static/dix_object.rs"
+// ============================================================================
 // src/Builtins/Static/dix_object.rs
 //! Dix static object - Core DixScript utilities
 //! Provides logging, assertions, and runtime utilities
@@ -91,7 +95,7 @@ impl DixObject {
             DixType::Void,
             |args| {
                 let message = convert_to_log_message(&args[0]);
-                ErrorManager::get_shared_instance().log_debug(&format!("[VERBOSE] {}", message));
+                ErrorManager::get_shared_instance().log_debug_with(|| format!("[VERBOSE] {}", message));
                 Ok(DixValue::null())
             },
             "Logs a verbose debug message (only shown when verbose debug mode is enabled)"

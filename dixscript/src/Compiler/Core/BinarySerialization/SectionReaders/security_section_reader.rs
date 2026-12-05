@@ -63,7 +63,7 @@ impl<'a> SecuritySectionReader<'a> {
         mut read_entry: impl FnMut(&mut Self, &mut R) -> Result<T, BinarySerializationError>,
     ) -> Result<Vec<T>, BinarySerializationError> {
         if self.context.debug_config.is_enabled {
-            self.context.log_info(&format!(
+            self.context.log_info_with(|| format!(
                 "Reading @SECURITY section from offset {}",
                 offset.offset
             ));
@@ -97,7 +97,7 @@ impl<'a> SecuritySectionReader<'a> {
 
         if self.context.debug_config.is_enabled {
             self.context
-                .log_info(&format!("  reading {} security entries", entry_count));
+                .log_info_with(|| format!("  reading {} security entries", entry_count));
         }
 
         let capacity = self
@@ -118,7 +118,7 @@ impl<'a> SecuritySectionReader<'a> {
 
         if self.context.debug_config.is_enabled {
             self.context
-                .log_info(&format!("@SECURITY read: {} entries", entry_count));
+                .log_info_with(|| format!("@SECURITY read: {} entries", entry_count));
         }
 
         Ok(entries)

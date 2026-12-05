@@ -56,6 +56,13 @@ recognition, correct byte-range extraction, mismatched open/close tags,
 an unterminated block, and a payload containing an unrelated `---`
 sequence that must not be mistaken for the closer.
 
+### `Compiler/Core/Tokenizer/config_token_splitter.rs`
+
+**What it does:** Splits a full DixScript token stream at the `@CONFIG` section boundary.
+
+**Decisions:**
+- `split_config_tokens` moves the tokens into the two result vectors (`split_off`) instead of copying them with `to_vec`. Every identifier, string and comment token owns a `String`, so the copy cost one allocation for each of them. The result is the same token for token; `tests/config_token_split.rs` checks it against the cloning algorithm.
+
 ### `Compiler/AST/raw.rs`
 
 **What it does:** `RawBlock`, `RawField`, `RawContent` — the AST shape for
@@ -157,6 +164,13 @@ constraint keys were supplied).
 - The builtin is the single source of truth for which methods exist and
   which arguments each accepts; the analyzer calls it rather than
   re-implementing argument rules.
+
+### `Builtins/Static/dix_object.rs`
+
+**What it does:** Dix static object - Core DixScript utilities.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
 
 ### `Compiler/AST/schema.rs`
 
@@ -415,6 +429,13 @@ validation in sequence, and returns the arena `Document` (`compile_to_document`)
   `from_ast`: `unpack_document` and `from_document` were measured there and the count did not drop
   beyond run-to-run noise.
 
+### `Runtime/key_resolver.rs`
+
+**What it does:** Resolves encryption keys for DLM modules at load time.
+
+**Decisions:**
+- The private `log_debug` is replaced by `log_debug_with`, which hands the closure to the manager. Nothing else called `log_debug`.
+
 ### `Compiler/Core/general_parser.rs`
 
 **What it does:** Top-level section dispatch: extracts each section's
@@ -572,6 +593,13 @@ except for the DLM codecs: bzip2 and lzma are valid in 1.0.0 and invalid in 2.0.
   unit tests build their own `VersionManager` and use the pure helpers so they never
   touch the singleton.
 
+### `Compiler/VersionControl/forward_compatibility_manager.rs`
+
+**What it does:** Forward Compatibility Manager - Handles unknown features from future versions.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
 ### `Compiler/AST/mod.rs`
 
 **What it does:** Declares the AST submodules and re-exports their types flat, so
@@ -612,6 +640,27 @@ integer, long, float, double, boolean, hex colour, `null` or `auto`.
 **Tests:** `tests/security_section_tests.rs`. The conversion was checked against the original
 parser with a before and after dump (see Fixes and Problems below), and the same ten tests pass on
 both.
+
+### `Compiler/Core/SectionParsers/imports_section_parser.rs`
+
+**What it does:** Parser for the `@IMPORTS(...)` section.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `Compiler/Core/SectionParsers/dlm_section_parser.rs`
+
+**What it does:** Parser for the `@DLM(...)` section.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `Compiler/Core/SectionParsers/enums_section_parser.rs`
+
+**What it does:** Parser for the `@ENUMS(...)` section.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
 
 ### `tests/security_section_tests.rs`
 
@@ -797,6 +846,20 @@ codes are reachable from text or from hand-built input.
 **Tests:** `tests/quickfuncs_parser_tests.rs` (the parser) and `tests/quickfuncs_analyzer_document.rs`
 (diagnostics, resolutions and registered functions, on both paths).
 
+### `Compiler/Core/SectionAnalyzers/enums_section_analyzer.rs`
+
+**What it does:** Semantic validation of the @ENUMS section and symbol table population.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `Compiler/Core/SectionAnalyzers/imports_section_analyzer.rs`
+
+**What it does:** Semantic validation of the @IMPORTS section.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
 ### `Compiler/Core/Functions/call_collector.rs` and `cycle_detector.rs`
 
 The call collector walks every function and adds a call edge for each call to a function that is not a
@@ -804,6 +867,14 @@ local; the cycle detector builds the graph from it, reports cycles and calls to 
 exist. Both now read the arena (`analyze_function_doc`, `validate_function_calls_doc`,
 `get_execution_order_doc`) and keep their owned entry points as wrappers that copy into a scratch arena.
 The `@QUICKFUNCS` analyzer is their only caller.
+
+### `Compiler/Core/Functions/cycle_detector.rs`
+
+**What it does:** Detects call cycles among QuickFuncs before they run.
+
+**Decisions:**
+- Adds the private `log_debug_with`, gated like `log_debug` (a debug mode of Regular or above) and adding the same `[Cycle Detector]` prefix.
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
 
 ### `tests/data_analyzer_document.rs`
 
@@ -990,6 +1061,55 @@ Only `@QUICKFUNCS` has one.
 **Tests:** `tests/quickfuncs_enhancer_document.rs`, which also checks the store-back, and
 `tests/loader_document.rs`.
 
+### `Compiler/Core/BinarySerialization/SectionWriters/config_section_writer.rs`
+
+**What it does:** Writes @CONFIG section to binary format.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `Compiler/Core/BinarySerialization/SectionWriters/enums_section_writer.rs`
+
+**What it does:** Writes @ENUMS section to binary format.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `Compiler/Core/Config/config_section_handler.rs`
+
+**What it does:** Extracts and processes the @CONFIG section, then initialises VersionManager.
+
+**Decisions:**
+- Adds `log_info_with` and `log_warning_with`, which build their message only when a logger is attached. The eager private `log_warning` had no caller left and is removed.
+
+### `Compiler/Extensions/type_system_manager.rs`
+
+**What it does:** Type System Manager v1.0.0 - Pure functions for type operations.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `Compiler/ImportsResolution/cloud_file_cache.rs`
+
+**What it does:** Cache for cloud-downloaded imports.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `Compiler/ImportsResolution/http_cloud_provider.rs`
+
+**What it does:** HTTP/HTTPS cloud storage provider with retry logic and Dropbox direct-download support.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `Compiler/Utilities/security_utilities.rs`
+
+**What it does:** Security section utilities for DixScript.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
 ### `tests/quickfuncs_enhancer_document.rs`
 
 **What it does:** Pins the enhancer's output to what the owned-tree enhancer produced before the
@@ -1061,6 +1181,14 @@ variants to what the code before the change gave, and checks that the owned and 
 - **Which tree the version phase reads** is tested with an owned tree and a document that disagree.
 
 **Tests:** `cargo test -p dixscript --test version_constraints_document`. 5 tests, all passing on Rust 1.75.
+
+### `ErrorManager/error_manager.rs`
+
+**What it does:** Thread-safe ErrorManager singleton and per-document isolated instances.
+
+**Decisions:**
+- New public `would_log(level)` and the four lazy forms `log_debug_with`, `log_info_with`, `log_warning_with` and `log_error_with`. A lazy form asks `would_log` first and builds the message only when the line would be written.
+- The closure runs with the lock released, so a message that reads the manager while it is built cannot deadlock. `ErrorManagerInner::would_log` holds the two checks `write_log` starts with (output enabled, level not below the filter), so the two cannot drift apart.
 
 ## Fixes and Problems
 
@@ -2552,6 +2680,34 @@ still run the original code. 6 tests.
   flatten to a taken name, and requires the renamed text in the output. One has no data, no enums
   or no config, and one has nothing at all. A last test requires that the converters leave the
   document unchanged.
+
+### `tests/lazy_logging.rs`
+
+**What it does:** Pins the lazy logging entry points of `ErrorManager`: `would_log` and the four `log_*_with` forms. 7 tests.
+
+**Decisions:**
+- **A closure that must not run.** On a silent manager, and for a level below the filter (Debug under
+  the default Info filter), the closure is counted and must run zero times and nothing may reach the
+  log buffer. Lowering the filter with a debug mode makes the same call run it once.
+- **Same line as the eager form.** For each of the four levels two managers log the same text, one
+  with `log_x(&text)` and one with `log_x_with(|| text)`, and the buffers must match once the
+  timestamps are dropped.
+- **No lock while the closure runs.** The closure reads the manager (`would_log`,
+  `get_log_contents`) while it builds its message; the test runs in a thread and fails after 20
+  seconds if that deadlocks.
+- **Loader level.** A silent loader and a logging loader compile the same source to the same JSON.
+
+### `tests/config_token_split.rs`
+
+**What it does:** Checks that `split_config_tokens`, which now moves tokens, returns what the
+cloning version returned. 9 tests.
+
+**Decisions:**
+- **The old algorithm is the oracle.** The test file holds the splitter as it was, with `to_vec`
+  copies, and compares both results token for token (type, line, column and section) on streams of
+  every shape the splitter treats differently: no `@CONFIG`, `@CONFIG` first, in the middle and
+  last, parentheses inside the section, unclosed before another section, unclosed at the end, no
+  opening parenthesis, and an empty source.
 
 ### `tests/value_resolution_scaling.rs`
 
@@ -4064,3 +4220,59 @@ requires the larger to take less than 7 times as long.
 - **How it was checked.** A search of every Rust, markdown, TOML, mdix, yaml and json file for both
   file names and both type names found only the two files themselves. `patch.mdix` was compiled
   with the compiler of this repository and converted to JSON, which lists exactly the two paths.
+
+### Fixes and Problems: log messages are built only when they will be written
+
+- **What it was.** The release profile of `compile_to_document` (callgrind, symbols kept, the same
+  optimization flags as the shipped build) showed `alloc::fmt::format::format_inner` at 126.4M of
+  436.2M instructions (29.0 percent), and `malloc` plus `free` at about 31 percent. Most of the
+  `format!` calls were the argument of a logging call: `self.error_manager.log_info(&format!(..))`
+  builds the `String`, then `log_info` locks the manager, finds that output is off (a silent
+  loader) or that the level is below the filter (every Debug line under the default Info filter),
+  and drops it. `ValueResolver::resolve` alone made 24,162 such calls in this compile.
+- **What changed.** `ErrorManager` has `would_log(level)` and the lazy forms `log_debug_with`,
+  `log_info_with`, `log_warning_with` and `log_error_with`. A lazy form asks `would_log` first and
+  runs its closure only when the line would be written. The closure runs with the lock released.
+  456 call sites in 60 files were rewritten mechanically from `x.log_l(&format!(..))` to
+  `x.log_l_with(|| format!(..))`; a script matched the parentheses with string and comment
+  awareness and left nothing unmatched. Three wrapper types needed the same forms to be callable:
+  `BinarySerializationContext`, `DLMModuleBase`, `ConfigSectionHandler`, `CycleDetectionValidator`
+  and `KeyResolver` (the last three private). Two private helpers had no caller left and are
+  removed: `ConfigSectionHandler::log_warning` and `KeyResolver::log_debug`. `GeneralParser::advance`
+  and `split_config_tokens` clone no more: the profile showed `TokenType::clone` at 12.9M inclusive
+  (66,961 clones in `advance`, 68,121 in the splitter), so tokens are moved, and a consumed slot
+  of the parser's vector keeps an `EndOfFile` placeholder.
+- **Measured.** Callgrind, instructions, `compile_to_document` of `elements_database.mdix` with its
+  four imports:
+
+  | Step | Release | Debug |
+  |---|---|---|
+  | before | 436,201,913 | 1,288,321,069 |
+  | lazy logging | 316.7M (-27.4 percent) | 1,113,261,502 |
+  | and tokens moved | 294,104,604 (-32.6 percent total) | 1,071,494,981 (-16.8 percent total) |
+
+  `format_inner` inclusive went from 126.4M to 24.9M in release. Release wall-clock, minimum of 60
+  runs, three alternating runs of the old and the new binary on a noisy machine (the TOML parse
+  used as a control moved by about 6 percent): 53.1, 53.8, 53.7 ms before and 42.1, 45.3, 46.1 ms
+  after, about -17 percent. Instruction counts are exact; the wall-clock figure is not.
+- **How it was checked.** The 84 `.mdix` files of `mdix_files` were compiled by the unchanged and
+  the changed binary with the logging loader (which writes every line, and
+  `elements_database.mdix` asks for `debug_mode -> "verbose"`, so the Debug lines are written too).
+  The stderr of each was normalized (colors, timestamps, durations) and sorted: 76 files are
+  identical line for line, and the other 8 (`FullFunctionTest`, `datetime_static_test`,
+  `enum_static_test`, `guid_static_test`, `object_builtins_test`, `CompleteFeature`, `ComplexFull`,
+  `FullDataTestWithFunc`) have the same number of lines and differ only in values that also differ
+  between two runs of the unchanged binary (dates, GUIDs, hash-ordered lists). The result line of
+  every file is identical. `tests/lazy_logging.rs` (7 tests) and `tests/config_token_split.rs`
+  (9 tests) are new. 15 bugs were injected into `would_log`, `log_with`, the level of two wrappers,
+  the split indexes, the order of the rest and `advance`: 14 are caught. The survivor replaces the
+  move in `advance` by a clone, which is the old code; the results are the same and only the cost
+  differs, so no test of results can see it.
+- **What is left.** `format_inner` is still 24.9M in release (`PathBuilder::build` 18.7M, the path
+  strings of `ValueResolver`, error texts that are needed). The `GeneralAstEnhancer`,
+  `QuickFunctionsAstEnhancer` and `QualifiedIdentifierResolver` constructors without an explicit
+  manager use `ErrorManager::get_shared_instance()`, so even `DixLoader::new_silent()` writes the
+  `[Info] Starting AST enhancement` lines to stderr through the shared manager; not changed,
+  because passing the loader's manager would change what a silent loader prints and what the
+  shared manager records. A disabled `ErrorManager::log_*` call still takes the manager's lock;
+  that was not measured on its own. CI, the seven sibling crates and wasm were not re-run.

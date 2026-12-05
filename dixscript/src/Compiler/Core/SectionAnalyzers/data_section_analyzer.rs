@@ -189,7 +189,7 @@ pub fn new_with_error_manager(
     self.current_nesting_depth = 0;
 
     if self.debug_config.is_enabled {
-        self.error_manager.log_info(&format!(
+        self.error_manager.log_info_with(|| format!(
             "Analyzing DATA section with {} entries", entry_count
         ));
     }
@@ -217,7 +217,7 @@ pub fn new_with_error_manager(
     result.is_success = result.errors.is_empty();
 
     if self.debug_config.is_enabled {
-        self.error_manager.log_info(&format!(
+        self.error_manager.log_info_with(|| format!(
             "DATA analysis {}: {} entries, {} short names, {} types, {} errors, {} warnings",
             if result.is_success { "SUCCESS" } else { "FAILED" },
             entry_count,
@@ -320,7 +320,7 @@ pub fn new_with_error_manager(
         }
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Table path uniqueness: {} unique paths",
                 table_paths.len() + array_paths.len()
             ));
@@ -340,7 +340,7 @@ pub fn new_with_error_manager(
         match entry {
             DocDataEntry::SimpleProperty { name, data_type, value, position } => {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!("  Validating simple property: {}", name));
+                    self.error_manager.log_debug_with(|| format!("  Validating simple property: {}", name));
                 }
                 self.validate_simple_property(
                     name, *data_type, *value, *position, arena, symbol_table, result,
@@ -348,7 +348,7 @@ pub fn new_with_error_manager(
             }
             DocDataEntry::TableProperty { path, properties, position } => {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "  Validating table property: {}", Self::join_path(&path.segments)
                     ));
                 }
@@ -356,7 +356,7 @@ pub fn new_with_error_manager(
             }
             DocDataEntry::GroupArray { path, items, position } => {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "  Validating group array: {}", Self::join_path(&path.segments)
                     ));
                 }
@@ -364,7 +364,7 @@ pub fn new_with_error_manager(
             }
             DocDataEntry::ObjectProperty { name, data_type, object, position } => {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!("  Validating object property: {}", name));
+                    self.error_manager.log_debug_with(|| format!("  Validating object property: {}", name));
                 }
                 self.validate_object_property(
                     name, *data_type, *object, *position, arena, symbol_table, result,
@@ -437,7 +437,7 @@ pub fn new_with_error_manager(
     }
 
     if self.debug_config.is_verbose {
-        self.error_manager.log_debug(&format!(
+        self.error_manager.log_debug_with(|| format!(
             "  Indexed: {} -> {} ({:?})", name, full_path, inferred_type.or(declared_type)
         ));
     }
@@ -590,7 +590,7 @@ pub fn new_with_error_manager(
         }
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "  Indexed: {} -> {}", assignment.name, prop_path
             ));
         }
@@ -663,7 +663,7 @@ pub fn new_with_error_manager(
                             .push(item_path.clone());
 
                         if self.debug_config.is_verbose {
-                            self.error_manager.log_debug(&format!(
+                            self.error_manager.log_debug_with(|| format!(
                                 "  Indexed: {} -> {}", arena.text(prop.key), item_path
                             ));
                         }
@@ -730,7 +730,7 @@ pub fn new_with_error_manager(
     self.path_to_type.insert(full_path.clone(), object_type);
 
     if self.debug_config.is_verbose {
-        self.error_manager.log_debug(&format!(
+        self.error_manager.log_debug_with(|| format!(
             "  Indexed object: {} -> {} ({:?})", name, full_path, object_type
         ));
     }
@@ -899,7 +899,7 @@ pub fn new_with_error_manager(
         let object_path = Self::extract_table_path_from_context(context);
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "    Object literal in '{}', extracted path: '{}'", context, object_path
             ));
         }
@@ -930,7 +930,7 @@ pub fn new_with_error_manager(
                     ))
                 } else {
                     if self.debug_config.is_verbose {
-                        self.error_manager.log_debug(&format!(
+                        self.error_manager.log_debug_with(|| format!(
                             "    Skipping index for anonymous object property: {}", arena.text(prop.key)
                         ));
                     }
@@ -948,7 +948,7 @@ pub fn new_with_error_manager(
                 }
 
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "    Indexed: {} -> {} ({:?})", arena.text(prop.key), full_path, property_type
                     ));
                 }
@@ -1193,7 +1193,7 @@ pub fn new_with_error_manager(
         }
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "  Validated local enum value: {}.{}", enum_name, enum_value
             ));
         }
@@ -1262,7 +1262,7 @@ pub fn new_with_error_manager(
                         )),
                     );
                 } else if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "  Validated namespaced enum: {}.{}.{}",
                         namespace, enum_name, enum_value
                     ));
@@ -1313,7 +1313,7 @@ pub fn new_with_error_manager(
         }
 
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "  Validated local function call: {}()", function_name
             ));
         }
@@ -1369,7 +1369,7 @@ pub fn new_with_error_manager(
             }
             Some(info) => {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "  Validated namespaced function call: {}.{}()",
                         namespace, func_name
                     ));
@@ -1486,10 +1486,10 @@ fn is_type_compatible(expected: DataType, actual: DataType) -> bool {
         });
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_error(&format!("  [{}] {}", error_type, message));
+            self.error_manager.log_error_with(|| format!("  [{}] {}", error_type, message));
 
             if let Some(sugg) = suggestion {
-                self.error_manager.log_error(&format!("    Suggestion: {}", sugg));
+                self.error_manager.log_error_with(|| format!("    Suggestion: {}", sugg));
             }
         }
     }

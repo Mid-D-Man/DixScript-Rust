@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/dlm.md, section "Compressor/gzip_compressor.rs"
+// ============================================================================
 //! GZIP compression implementation
 //! Fast compression with good ratio (recommended for most use cases)
 
@@ -83,7 +87,7 @@ impl ICompressor for GzipCompressor {
         }
 
         if self.base.is_debug_enabled() {
-            self.base.log_debug(&format!(
+            self.base.log_debug_with(|| format!(
                 "Initialized with compression level: {:?}",
                 self.compression_level
             ));
@@ -104,7 +108,7 @@ impl ICompressor for GzipCompressor {
         }
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!("Compressing {} bytes with GZIP...", data.len()));
+            self.base.log_info_with(|| format!("Compressing {} bytes with GZIP...", data.len()));
         }
 
         let mut encoder = GzEncoder::new(Vec::new(), self.compression_level.to_flate2_compression());
@@ -138,7 +142,7 @@ impl ICompressor for GzipCompressor {
         let ratio = 1.0 - (compressed.len() as f64 / data.len() as f64);
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!(
+            self.base.log_info_with(|| format!(
                 " GZIP compression complete: {} → {} bytes ({:.1}% reduction)",
                 data.len(),
                 compressed.len(),
@@ -163,7 +167,7 @@ impl ICompressor for GzipCompressor {
         }
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!("Decompressing {} bytes with GZIP...", compressed_data.len()));
+            self.base.log_info_with(|| format!("Decompressing {} bytes with GZIP...", compressed_data.len()));
         }
 
         let mut decoder = GzDecoder::new(Vec::new());
@@ -195,7 +199,7 @@ impl ICompressor for GzipCompressor {
         })?;
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!(
+            self.base.log_info_with(|| format!(
                 " GZIP decompression complete: {} → {} bytes",
                 compressed_data.len(),
                 decompressed.len()

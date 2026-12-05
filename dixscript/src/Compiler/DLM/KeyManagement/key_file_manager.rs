@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/dlm.md, section "KeyManagement/key_file_manager.rs"
+// ============================================================================
 //! Key file manager — creates and reads `.mdix.key` files.
 //!
 //! Key files are locked read-only immediately after creation.
@@ -161,7 +165,7 @@ impl KeyFileManager {
 
         self.write_locked(&key_file_path, content.as_bytes())?;
 
-        self.base.log_info(&format!("Key file written: {}", key_file_path));
+        self.base.log_info_with(|| format!("Key file written: {}", key_file_path));
         Ok(key_file_path)
     }
 
@@ -207,7 +211,7 @@ impl KeyFileManager {
         })?;
 
         if self.base.is_debug_enabled() {
-            self.base.log_debug(&format!("Key file loaded: {}", key_file_path));
+            self.base.log_debug_with(|| format!("Key file loaded: {}", key_file_path));
         }
 
         Ok(data)
@@ -286,7 +290,7 @@ impl KeyFileManager {
         });
 
         if let Err(e) = file_permissions::set_readonly(p) {
-            self.base.log_warning(&format!("Could not lock key file read-only: {}", e));
+            self.base.log_warning_with(|| format!("Could not lock key file read-only: {}", e));
         }
 
         result

@@ -111,7 +111,7 @@ impl BinaryPacker {
             Ok(binary_data) => {
                 let duration = start.elapsed();
                 if self.context.debug_config.is_enabled {
-                    self.context.log_info(&format!(
+                    self.context.log_info_with(|| format!(
                         "Serialization complete: {} bytes in {:.2}ms",
                         binary_data.len(),
                         duration.as_secs_f64() * 1000.0
@@ -126,7 +126,7 @@ impl BinaryPacker {
             }
             Err(e) => {
                 let duration = start.elapsed();
-                self.context.error_manager.log_error(&format!(
+                self.context.error_manager.log_error_with(|| format!(
                     "[BinaryPacker] Serialization failed: {}", e
                 ));
                 BinarySerializationResult::failure(
@@ -166,7 +166,7 @@ impl BinaryPacker {
                 } else {
                     "(insufficient sections for parallel)"
                 };
-                self.context.log_info(&format!(
+                self.context.log_info_with(|| format!(
                     "Using sequential section encoding {}", reason
                 ));
             }
@@ -378,7 +378,7 @@ impl BinaryPacker {
             header.add_section(section_flag_for(*section_id));
 
             if self.context.debug_config.is_enabled {
-                self.context.log_info(&format!(
+                self.context.log_info_with(|| format!(
                     "{} written: offset={}, length={}",
                     section_id.name(), offset, length
                 ));
@@ -405,7 +405,7 @@ impl BinaryPacker {
         self.context.statistics.total_sections = section_offsets.len();
 
         if self.context.debug_config.is_enabled {
-            self.context.log_info(&format!(
+            self.context.log_info_with(|| format!(
                 "Assembly complete: {} sections, {} bytes total",
                 section_offsets.len(), binary_data.len()
             ));

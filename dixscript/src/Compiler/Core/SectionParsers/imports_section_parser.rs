@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/Core/SectionParsers/imports_section_parser.rs"
+// ============================================================================
 //! Parser for the `@IMPORTS(...)` section.
 //!
 //! ```text
@@ -53,7 +57,7 @@ impl<'a> ImportsSectionParser<'a> {
         let max_iterations = dynamic_limit.min(ABSOLUTE_MAX_ITERATIONS);
 
         if debug_config.is_enabled {
-            error_manager.log_debug(&format!(
+            error_manager.log_debug_with(|| format!(
                 "IMPORTS parser: {} tokens, strategy: {:?}",
                 tokens.len(),
                 operational_settings.error_handling_strategy
@@ -129,7 +133,7 @@ impl<'a> ImportsSectionParser<'a> {
                         }
                     } else {
                         if self.debug_config.is_enabled {
-                            self.error_manager.log_debug(&format!(
+                            self.error_manager.log_debug_with(|| format!(
                                 "IMPORTS: parsed '{}'",
                                 import.alias
                             ));
@@ -192,7 +196,7 @@ impl<'a> ImportsSectionParser<'a> {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "IMPORTS section done: {} declarations, errors: {}",
                 seen_count, self.has_encountered_errors
             ));
@@ -397,7 +401,7 @@ impl<'a> ImportsSectionParser<'a> {
                     && !path.contains("localhost")
                     && !path.contains("127.0.0.1")
                 {
-                    self.error_manager.log_warning(&format!(
+                    self.error_manager.log_warning_with(|| format!(
                         "Insecure HTTP used for cloud import — prefer HTTPS: {}",
                         path
                     ));
@@ -474,7 +478,7 @@ impl<'a> ImportsSectionParser<'a> {
             || (path_without_query.len() > 1
                 && path_without_query.chars().nth(1) == Some(':'))
         {
-            self.error_manager.log_warning(&format!(
+            self.error_manager.log_warning_with(|| format!(
                 "Import path '{}' looks absolute — relative paths are recommended",
                 path_without_query
             ));
@@ -642,7 +646,7 @@ impl<'a> ImportsSectionParser<'a> {
 
     fn should_terminate_loop(&self) -> bool {
         if self.iteration_count >= self.max_iterations {
-            self.error_manager.log_error(&format!(
+            self.error_manager.log_error_with(|| format!(
                 "IMPORTS parser exceeded {} iterations — possible infinite loop",
                 self.max_iterations
             ));

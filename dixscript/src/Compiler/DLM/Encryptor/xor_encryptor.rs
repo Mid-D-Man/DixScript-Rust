@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/dlm.md, section "Encryptor/xor_encryptor.rs"
+// ============================================================================
 //! XOR cipher implementation (LOW security - obfuscation only)
 //! For testing purposes only - DO NOT use in production
 
@@ -71,7 +75,7 @@ impl IEncryptor for XorEncryptor {
         }
 
         if self.base.is_debug_enabled() {
-            self.base.log_debug(&format!("Initialized XOR encryptor with {}-byte key", self.key.len()));
+            self.base.log_debug_with(|| format!("Initialized XOR encryptor with {}-byte key", self.key.len()));
         }
     }
 
@@ -114,7 +118,7 @@ impl IEncryptor for XorEncryptor {
         }
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!("Encrypting {} bytes with XOR cipher...", data.len()));
+            self.base.log_info_with(|| format!("Encrypting {} bytes with XOR cipher...", data.len()));
         }
 
         let mut encrypted = vec![0u8; data.len()];
@@ -123,7 +127,7 @@ impl IEncryptor for XorEncryptor {
         }
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!("✅ XOR encryption complete: {} bytes", encrypted.len()));
+            self.base.log_info_with(|| format!("✅ XOR encryption complete: {} bytes", encrypted.len()));
         }
 
         Ok(encrypted)

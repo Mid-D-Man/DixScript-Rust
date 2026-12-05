@@ -127,6 +127,63 @@ MessagePack on encode speed and compressed size.
 **Tests:** none for this file. Run it with `cargo bench -p dixscript --bench
 binary_serialization_benchmark`.
 
+### `Compressor/gzip_compressor.rs`
+
+**What it does:** GZIP compression implementation.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `Encryptor/aes128_encryptor.rs`
+
+**What it does:** AES-128-GCM encryption implementation (MEDIUM security, faster).
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `Encryptor/aes256_encryptor.rs`
+
+**What it does:** AES-256-GCM encryption implementation (HIGH security, recommended).
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `Encryptor/chacha20_encryptor.rs`
+
+**What it does:** ChaCha20-Poly1305 encryption implementation (HIGH security, modern).
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `Encryptor/xor_encryptor.rs`
+
+**What it does:** XOR cipher implementation (LOW security - obfuscation only).
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `KeyManagement/argon2_kdf.rs`
+
+**What it does:** Argon2id Key Derivation Function.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `KeyManagement/key_file_manager.rs`
+
+**What it does:** Key file manager that creates and reads `.mdix.key` files.
+
+**Decisions:**
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
+### `dlm_module_base.rs`
+
+**What it does:** Base functionality for all DLM modules.
+
+**Decisions:**
+- Adds `log_info_with`, `log_debug_with`, `log_verbose_with` and `log_warning_with`, gated exactly like the eager forms (`is_debug_enabled`, `is_verbose_enabled`) and adding the same `[module]` prefix.
+- Log calls that built their message with `format!` now use the lazy `log_*_with` forms, so the message is built only when the line would be written. Measurements and checks are in the entry "Fixes and Problems: log messages are built only when they will be written".
+
 ## Compatibility and follow-ups
 
 - This ships in 2.0.0, a breaking release, so the `bzip2-support` and `xz-support`

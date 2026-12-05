@@ -84,7 +84,7 @@ impl<'a> DataSectionReader<'a> {
         mut read_entry: impl FnMut(&mut Self, &mut R) -> Result<T, BinarySerializationError>,
     ) -> Result<Vec<T>, BinarySerializationError> {
         if self.context.debug_config.is_enabled {
-            self.context.log_info(&format!(
+            self.context.log_info_with(|| format!(
                 "Reading @DATA section from offset {}",
                 offset.offset
             ));
@@ -118,7 +118,7 @@ impl<'a> DataSectionReader<'a> {
 
         if self.context.debug_config.is_enabled {
             self.context
-                .log_info(&format!("  reading {} data entries", entry_count));
+                .log_info_with(|| format!("  reading {} data entries", entry_count));
         }
 
         let capacity = self
@@ -138,7 +138,7 @@ impl<'a> DataSectionReader<'a> {
         }
 
         if self.context.debug_config.is_enabled {
-            self.context.log_info(&format!("@DATA read: {} entries", entry_count));
+            self.context.log_info_with(|| format!("@DATA read: {} entries", entry_count));
         }
 
         Ok(entries)

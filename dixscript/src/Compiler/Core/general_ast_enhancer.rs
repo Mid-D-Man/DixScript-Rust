@@ -132,7 +132,7 @@ impl<'a> GeneralAstEnhancer<'a> {
         self.enhancement_result.is_success = self.enhancement_result.errors.is_empty();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Enhancement complete — {} enhancements applied, {} warnings",
                 self.enhancement_result.total_enhancements,
                 self.enhancement_result.warnings.len()
@@ -169,7 +169,7 @@ impl<'a> GeneralAstEnhancer<'a> {
 
         if self.debug_config.is_enabled {
             match quickfuncs_analysis {
-                Some(a) => self.error_manager.log_debug(&format!(
+                Some(a) => self.error_manager.log_debug_with(|| format!(
                     "QUICKFUNCS: {} qualified identifier resolutions available",
                     a.qualified_id_resolutions.len()
                 )),
@@ -229,7 +229,7 @@ impl<'a> GeneralAstEnhancer<'a> {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "QUICKFUNCS enhancement complete — {} parameter defaults applied", count
             ));
         }
@@ -239,7 +239,7 @@ impl<'a> GeneralAstEnhancer<'a> {
         self.enhancement_result.enhancement_duration = self.stopwatch.elapsed();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Enhancement duration: {:.2}ms",
                 self.enhancement_result.enhancement_duration.as_secs_f64() * 1000.0
             ));

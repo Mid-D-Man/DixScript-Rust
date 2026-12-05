@@ -311,7 +311,7 @@ pub fn new_with_error_manager(
         let mut result = SectionAnalysisResult::new("SECURITY");
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Analyzing SECURITY section with {} entries",
                 section.entries.len()
             ));
@@ -380,7 +380,7 @@ pub fn new_with_error_manager(
         result.is_success = result.errors.is_empty();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "SECURITY analysis complete: {} — errors: {}, warnings: {}",
                 if result.is_success { "SUCCESS" } else { "FAILURE" },
                 result.errors.len(),
@@ -423,7 +423,7 @@ pub fn new_with_error_manager(
         for entry in entries {
             if !is_valid_key_ci(entry.block_key.as_str(), &VALID_BLOCK_KEYS) {
                 if self.debug_config.is_enabled {
-                    self.error_manager.log_warning(&format!(
+                    self.error_manager.log_warning_with(|| format!(
                         "Unknown security block key: {} (ignored)", entry.block_key
                     ));
                 }
@@ -446,7 +446,7 @@ pub fn new_with_error_manager(
     ) -> Option<EncryptionMode> {
         if let Some(mode) = config.mode {
             if self.debug_config.is_enabled {
-                self.error_manager.log_info(&format!("Encryption mode: {}", mode.as_str()));
+                self.error_manager.log_info_with(|| format!("Encryption mode: {}", mode.as_str()));
             }
             Some(mode)
         } else {
@@ -491,7 +491,7 @@ pub fn new_with_error_manager(
                 self.add_warning(result, WARN_XOR_LOW_SECURITY,
                     "Algorithm 'xor' provides LOW security - obfuscation only", None);
             } else if self.debug_config.is_enabled {
-                self.error_manager.log_info(&format!(
+                self.error_manager.log_info_with(|| format!(
                     "Encryption algorithm: {:?} ({} security)",
                     alg,
                     if alg.is_high_security() { "HIGH" } else { "MEDIUM" }
@@ -518,7 +518,7 @@ pub fn new_with_error_manager(
                 self.add_warning(result, WARN_MISSING_FIELD_DEFAULT,
                     &format!("Unknown KDF algorithm: {} - will default to 'argon2id'", kdf), None);
             } else if self.debug_config.is_verbose {
-                self.error_manager.log_info(&format!("Key derivation function: {}", kdf));
+                self.error_manager.log_info_with(|| format!("Key derivation function: {}", kdf));
             }
         } else {
             self.add_warning(result, WARN_MISSING_FIELD_DEFAULT,
@@ -546,7 +546,7 @@ pub fn new_with_error_manager(
                     None);
             }
         } else if self.debug_config.is_verbose && config.has_field(param) {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "KDF parameter '{}' must be integer - will use default", param
             ));
         }
@@ -564,7 +564,7 @@ pub fn new_with_error_manager(
         if let Some(f) = field_map.get("auto_generate") {
             if let Some(v) = extract_bool(arena, f.value) {
                 if self.debug_config.is_enabled {
-                    self.error_manager.log_info(&format!("Keystore auto-generation: {}", v));
+                    self.error_manager.log_info_with(|| format!("Keystore auto-generation: {}", v));
                 }
             }
         }
@@ -576,7 +576,7 @@ pub fn new_with_error_manager(
                         &format!("Backup count {} out of range (0-10) - will use default 3", v),
                         Some(f.position));
                 } else if self.debug_config.is_enabled {
-                    self.error_manager.log_info(&format!("Keystore backup count: {}", v));
+                    self.error_manager.log_info_with(|| format!("Keystore backup count: {}", v));
                 }
             }
         }
@@ -617,7 +617,7 @@ pub fn new_with_error_manager(
                         &format!("Unknown checksum algorithm: {} - will default to 'sha256'", alg),
                         Some(f.position));
                 } else if self.debug_config.is_enabled {
-                    self.error_manager.log_info(&format!("Checksum algorithm: {}", alg));
+                    self.error_manager.log_info_with(|| format!("Checksum algorithm: {}", alg));
                 }
             }
         }
@@ -630,7 +630,7 @@ pub fn new_with_error_manager(
             EncryptionMode::Keyfile  => "HIGH (randomly generated key)",
             EncryptionMode::Manual   => "CRITICAL_RISK (plaintext key)",
         };
-        self.error_manager.log_info(&format!("Security level: {}", level));
+        self.error_manager.log_info_with(|| format!("Security level: {}", level));
     }
 
     #[inline]

@@ -226,7 +226,7 @@ impl DLMPipelineExecutor {
                     }
 
                     let ratio = 1.0 - (out_size as f64 / pre_compress_size as f64);
-                    self.error_manager.log_info(&format!(
+                    self.error_manager.log_info_with(|| format!(
                         "Compression: {} -> {} bytes ({:.1}% reduction)",
                         pre_compress_size, out_size, ratio * 100.0,
                     ));
@@ -271,7 +271,7 @@ impl DLMPipelineExecutor {
                         );
                     }
 
-                    self.error_manager.log_info(&format!(
+                    self.error_manager.log_info_with(|| format!(
                         "Encryption: {} -> {} bytes",
                         pre_encrypt_size, out_size,
                     ));
@@ -324,7 +324,7 @@ impl DLMPipelineExecutor {
         result.is_success     = true;
         result.total_duration = start_time.elapsed();
 
-        self.error_manager.log_info(&format!(
+        self.error_manager.log_info_with(|| format!(
             "DLM pipeline complete: {} modules, {} -> {} bytes, {:.2}ms",
             result.executed_modules.len(),
             original_size,
@@ -348,7 +348,7 @@ impl DLMPipelineExecutor {
         let dlm = tree.dlm().unwrap();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[DLMPipelineExecutor] Parsing {} module(s)",
                 dlm.modules.len(),
             ));
@@ -578,11 +578,11 @@ impl DLMPipelineExecutor {
         // us from still building key_file_content below.
         match self.write_enc_file(&enc_path, &result.processed_data) {
             Ok(()) => {
-                self.error_manager.log_info(&format!("Output file: {}", enc_path.display()));
+                self.error_manager.log_info_with(|| format!("Output file: {}", enc_path.display()));
                 result.encrypted_file_path = Some(enc_path_str.clone());
             }
             Err(e) => {
-                self.error_manager.log_warning(&format!(
+                self.error_manager.log_warning_with(|| format!(
                     "Encrypted data ready in memory but could not be written to disk: {}", e
                 ));
             }
@@ -623,11 +623,11 @@ impl DLMPipelineExecutor {
         }
         match self.write_key_file(&key_file_path, key_content.as_bytes()) {
             Ok(()) => {
-                self.error_manager.log_info(&format!("Key file: {}", key_file_path));
+                self.error_manager.log_info_with(|| format!("Key file: {}", key_file_path));
                 result.key_file_path = Some(key_file_path);
             }
             Err(e) => {
-                self.error_manager.log_warning(&format!(
+                self.error_manager.log_warning_with(|| format!(
                     "Key file content built in memory but could not be written to disk: {}", e
                 ));
             }
@@ -645,7 +645,7 @@ impl DLMPipelineExecutor {
         let result = fs::write(p, content)
             .map_err(|e| format!("Failed to write key file: {}", e));
         if let Err(e) = file_permissions::set_readonly(p) {
-            self.error_manager.log_warning(&format!("Could not lock key file read-only: {}", e));
+            self.error_manager.log_warning_with(|| format!("Could not lock key file read-only: {}", e));
         }
         result
     }
@@ -660,7 +660,7 @@ impl DLMPipelineExecutor {
             .map_err(|e| format!("Failed to write encrypted file: {}", e));
 
         if let Err(e) = file_permissions::set_readonly(path) {
-            self.error_manager.log_warning(&format!("Could not lock .mdix.enc read-only: {}", e));
+            self.error_manager.log_warning_with(|| format!("Could not lock .mdix.enc read-only: {}", e));
         }
 
         result

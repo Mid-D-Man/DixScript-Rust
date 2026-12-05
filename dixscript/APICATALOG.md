@@ -173,7 +173,7 @@ checklist warns about; re-checking it is what caught this.
 
 | Export | Role |
 |---|---|
-| `ErrorManager` | Per-instance isolated error state. Key methods: `new_isolated()`, `new_isolated_silent()`, `get_shared_instance()`, `clear_errors()`, `has_errors()`, `update_settings(...)`, `force_strategy(...)`, `get_debug_mode()`, plus `add_<phase>_error(...)` for all eleven phases below, `add_runtime_error_with_severity(...)`, `log_info`/`log_debug`/`log_warning`, `get_runtime_errors()` |
+| `ErrorManager` | Per-instance isolated error state. Key methods: `new_isolated()`, `new_isolated_silent()`, `get_shared_instance()`, `clear_errors()`, `has_errors()`, `update_settings(...)`, `force_strategy(...)`, `get_debug_mode()`, plus `add_<phase>_error(...)` for all eleven phases below, `add_runtime_error_with_severity(...)`, `log_info`/`log_debug`/`log_warning`/`log_error` and their lazy forms `log_info_with`/`log_debug_with`/`log_warning_with`/`log_error_with` (the closure runs only when the line would be written), `would_log(level)`, `get_runtime_errors()` |
 | `DixError` | Enum over every error phase (see AST table) — each variant wraps that phase's `XxxError` struct |
 | `DebugConfig` | Controls verbosity/format of `ErrorManager`'s own diagnostic output |
 | `LogFormat` | Output format for `ErrorManager` logging (plain/structured) |

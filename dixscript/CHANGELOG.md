@@ -133,6 +133,13 @@ Breaking release.
   `Document` without exporting it. Each gives what the method of the same name without the suffix
   gives for `document.export()`; those keep their signatures and behaviour. `to_mdix_document` with
   `inline_enum_values` set exports once, because that option rewrites an owned tree.
+- **`ErrorManager::would_log(level)` and the lazy logging forms `log_debug_with`, `log_info_with`,
+  `log_warning_with` and `log_error_with`.** A lazy form takes a closure and runs it only when the
+  line would be written (output enabled and the level not below the filter), so a message built
+  with `format!` is no longer built and thrown away. The line written is the line the eager form
+  writes. `BinarySerializationContext` (`log_debug_with`, `log_info_with`, `log_verbose_with`) and
+  `DLMModuleBase` (`log_info_with`, `log_debug_with`, `log_verbose_with`, `log_warning_with`) have
+  the same forms with the same gates as their eager ones.
 
 ### Removed
 - `VersionConstraints::with_forward_compat`, `is_valid_value_type`, `is_valid_default_value`,
@@ -175,6 +182,8 @@ Breaking release.
 - `SectionReaders/imports_section_reader.rs` and `SectionWriters/imports_section_writer.rs`. Neither
   was declared in the `mod.rs` of its folder, so neither was compiled; nothing referred to them,
   and the binary format has no imports section.
+- **Two private logging helpers with no caller left**: `ConfigSectionHandler::log_warning` and
+  `KeyResolver::log_debug`. Their call sites use the lazy forms now.
 
 ### Performance
 
@@ -265,6 +274,18 @@ Breaking release.
   `elements_database.mdix` merged with a small file the debug instruction count goes from
   3,161,594,890 to 2,047,077,511 (-35.3 percent), and merged with a copy of itself from 5,754,429,979
   to 3,539,542,534 (-38.5 percent); the merged entries are the same.
+- **Log messages are built only when they will be written.** 456 calls of the form
+  `log_*(&format!(..))` in 60 files built their `String` before the manager looked at the enabled
+  flag and the level filter, so a silent loader, and every Debug line under the default Info
+  filter, paid for each message and dropped it. They use the lazy forms now. Compiling
+  `elements_database.mdix` with its four imports (release build, callgrind): 436.2M instructions
+  to 316.7M (-27.4 percent); `format!` went from 126.4M (29.0 percent) to 24.9M.
+- **The config splitter and the section packer move tokens instead of cloning them.**
+  `split_config_tokens` and the parser's `advance` cloned every token, which is one allocation for
+  every identifier, string and comment. The same compile: 316.7M to 294.1M (-7.1 percent). Both
+  changes together: 436.2M to 294.1M (-32.6 percent). Release wall-clock on a noisy machine,
+  `compile_to_document`, minimum of 60 runs, three alternating runs: 53.1, 53.8 and 53.7 ms
+  before, 42.1, 45.3 and 46.1 ms after (about -17 percent).
 
 ### Changed
 

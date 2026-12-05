@@ -71,7 +71,7 @@ impl<'a> QuickFunctionsAstEnhancer<'a> {
         analysis_result: Option<&SectionAnalysisResult>,
     ) -> DocQuickFuncs {
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Enhancing {} functions", section.functions.len()
             ));
         }
@@ -83,7 +83,7 @@ impl<'a> QuickFunctionsAstEnhancer<'a> {
             .map(|r| {
                 if self.debug_config.is_verbose {
                     for (key, resolution) in &r.qualified_id_resolutions {
-                        self.error_manager.log_debug(&format!(
+                        self.error_manager.log_debug_with(|| format!(
                             "Resolution available: {} -> {}",
                             key.parts.join("."),
                             resolution.resolved_type
@@ -102,13 +102,13 @@ impl<'a> QuickFunctionsAstEnhancer<'a> {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Enhanced {} functions, {} parameter defaults applied",
                 section.functions.len(),
                 self.enhancement_count
             ));
             if  let  Some(r) = analysis_result {
-                self.error_manager.log_info(&format!(
+                self.error_manager.log_info_with(|| format!(
                     "Resolved {} qualified identifiers",
                     r.qualified_id_resolutions.len()
                 ));
@@ -125,7 +125,7 @@ impl<'a> QuickFunctionsAstEnhancer<'a> {
         resolver: Option<&QualifiedIdentifierResolver>,
     ) -> DocQuickFunction {
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!("Enhancing function: {}", function.name));
+            self.error_manager.log_debug_with(|| format!("Enhancing function: {}", function.name));
         }
 
         let (enhanced_parameters, defaults_applied) = Self::apply_defaults(arena, &function.parameters);
@@ -137,7 +137,7 @@ impl<'a> QuickFunctionsAstEnhancer<'a> {
         };
 
         if defaults_applied > 0 && self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Applied {} default(s) to '{}'", defaults_applied, function.name
             ));
         }

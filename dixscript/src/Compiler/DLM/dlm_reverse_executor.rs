@@ -94,7 +94,7 @@ impl DLMReverseExecutor {
         };
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[DLMReverseExecutor] Read {} bytes from encrypted file",
                 encrypted_data.len(),
             ));
@@ -225,7 +225,7 @@ impl DLMReverseExecutor {
 
                     result.executed_modules.push(enc.module_name().to_string());
 
-                    self.error_manager.log_info(&format!(
+                    self.error_manager.log_info_with(|| format!(
                         "Decryption complete: {} -> {} bytes",
                         result.encrypted_size,
                         decrypted.len(),
@@ -273,7 +273,7 @@ impl DLMReverseExecutor {
 
                     result.executed_modules.push(comp.module_name().to_string());
 
-                    self.error_manager.log_info(&format!(
+                    self.error_manager.log_info_with(|| format!(
                         "Decompression complete: {} -> {} bytes",
                         pre_size,
                         decompressed.len(),
@@ -333,7 +333,7 @@ impl DLMReverseExecutor {
         result.is_success     = true;
         result.total_duration = start_time.elapsed();
 
-        self.error_manager.log_info(&format!(
+        self.error_manager.log_info_with(|| format!(
             "DLM reverse pipeline complete: {} modules, {} -> {} bytes, {:.2}ms",
             result.executed_modules.len(),
             result.encrypted_size,
@@ -358,7 +358,7 @@ impl DLMReverseExecutor {
         let data         = key_manager.read_key_file(&key_path_str)?;
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[DLMReverseExecutor] Key file loaded: mode={}, modules={}",
                 data.config.key_type,
                 data.pipeline.modules_used.join(","),
@@ -399,7 +399,7 @@ impl DLMReverseExecutor {
             encryptor = Some(self.create_decryptor(&enc_data.algorithm, &config)?);
 
             if self.debug_config.is_enabled {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[DLMReverseExecutor] Decryptor: {}",
                     enc_data.algorithm,
                 ));
@@ -410,7 +410,7 @@ impl DLMReverseExecutor {
             compressor = Some(self.create_decompressor(&comp_data.algorithm)?);
 
             if self.debug_config.is_enabled {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "[DLMReverseExecutor] Decompressor: {}",
                     comp_data.algorithm,
                 ));
@@ -616,7 +616,7 @@ impl DLMReverseExecutor {
         let candidate = dir.join(format!("{}.mdix", name));
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "[DLMReverseExecutor] Derived source path: {}",
                 candidate.display(),
             ));

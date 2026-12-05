@@ -36,7 +36,7 @@ impl<'a> ConfigSectionReader<'a> {
         offset: &SectionOffset,
     ) -> Result<ConfigSection, BinarySerializationError> {
         if self.context.debug_config.is_enabled {
-            self.context.log_info(&format!(
+            self.context.log_info_with(|| format!(
                 "Reading @CONFIG section from offset {}",
                 offset.offset
             ));
@@ -69,7 +69,7 @@ impl<'a> ConfigSectionReader<'a> {
 
         if self.context.debug_config.is_enabled {
             self.context
-                .log_info(&format!("  reading {} config entries", entry_count));
+                .log_info_with(|| format!("  reading {} config entries", entry_count));
         }
 
         let capacity = self
@@ -89,7 +89,7 @@ impl<'a> ConfigSectionReader<'a> {
         }
 
         if self.context.debug_config.is_enabled {
-            self.context.log_info(&format!("@CONFIG read: {} entries", entry_count));
+            self.context.log_info_with(|| format!("@CONFIG read: {} entries", entry_count));
         }
 
         Ok(ConfigSection::new(entries, Position::UNKNOWN))

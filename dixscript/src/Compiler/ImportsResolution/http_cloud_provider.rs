@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/ImportsResolution/http_cloud_provider.rs"
+// ============================================================================
 
 //! HTTP/HTTPS cloud storage provider with retry logic and Dropbox direct-download support.
 //!
@@ -59,7 +63,7 @@ impl HttpCloudProvider {
         if url.to_lowercase().contains("localhost") || url.contains("127.0.0.1") {
             return;
         }
-        self.error_manager.log_warning(&format!(
+        self.error_manager.log_warning_with(|| format!(
             "SECURITY WARNING: Using insecure HTTP for cloud import '{}'. \
              Use HTTPS for production to prevent man-in-the-middle attacks.",
             url
@@ -103,7 +107,7 @@ impl CloudStorageProvider for HttpCloudProvider {
 
         let processed_url = Self::process_dropbox_url(cloud_url);
         if processed_url != cloud_url {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Processed Dropbox URL: {} -> {}",
                 cloud_url, processed_url
             ));
@@ -113,7 +117,7 @@ impl CloudStorageProvider for HttpCloudProvider {
         let mut retry_delay = Duration::from_millis(INITIAL_RETRY_DELAY_MS);
 
         loop {
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Downloading from {} (attempt {}/{})",
                 processed_url,
                 retry_count + 1,
@@ -168,7 +172,7 @@ impl CloudStorageProvider for HttpCloudProvider {
                         });
                     }
 
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "Downloaded {} bytes from {}",
                         actual_size, processed_url
                     ));
@@ -193,7 +197,7 @@ impl CloudStorageProvider for HttpCloudProvider {
                         });
                     }
 
-                    self.error_manager.log_warning(&format!(
+                    self.error_manager.log_warning_with(|| format!(
                         "Download failed (attempt {}), retrying in {:?}: {}",
                         retry_count + 1,
                         retry_delay,
@@ -223,7 +227,7 @@ impl CloudStorageProvider for HttpCloudProvider {
         match self.client.head(&processed_url).send().await {
             Ok(response) => Ok(response.status().is_success()),
             Err(e) => {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "File existence check failed for {}: {}",
                     cloud_url, e
                 ));

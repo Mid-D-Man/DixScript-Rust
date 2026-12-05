@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/dlm.md, section "dlm_module_base.rs"
+// ============================================================================
 //! Base functionality for all DLM modules
 
 use crate::ErrorManager::{ErrorManager, DlmErrorType};
@@ -59,14 +63,14 @@ impl DLMModuleBase {
     /// Log info message
     #[inline]
     pub fn log_info(&self, message: &str) {
-        self.error_manager.log_info(&format!("[{}] {}", self.module_name, message));
+        self.error_manager.log_info_with(|| format!("[{}] {}", self.module_name, message));
     }
 
     /// Log debug message (only if debug enabled)
     #[inline]
     pub fn log_debug(&self, message: &str) {
         if self.is_debug_enabled {
-            self.error_manager.log_debug(&format!("[{}] {}", self.module_name, message));
+            self.error_manager.log_debug_with(|| format!("[{}] {}", self.module_name, message));
         }
     }
 
@@ -74,14 +78,43 @@ impl DLMModuleBase {
     #[inline]
     pub fn log_verbose(&self, message: &str) {
         if self.is_verbose_enabled {
-            self.error_manager.log_debug(&format!("[{}] {}", self.module_name, message));
+            self.error_manager.log_debug_with(|| format!("[{}] {}", self.module_name, message));
         }
     }
 
     /// Log warning message
     #[inline]
     pub fn log_warning(&self, message: &str) {
-        self.error_manager.log_warning(&format!("[{}] {}", self.module_name, message));
+        self.error_manager.log_warning_with(|| format!("[{}] {}", self.module_name, message));
+    }
+
+    /// Lazy form of [`log_info`](Self::log_info): `message` runs only when
+    /// the line would be written.
+    #[inline]
+    pub fn log_info_with<F: FnOnce() -> String>(&self, message: F) {
+        self.error_manager.log_info_with(|| format!("[{}] {}", self.module_name, message()));
+    }
+
+    /// Lazy form of [`log_debug`](Self::log_debug).
+    #[inline]
+    pub fn log_debug_with<F: FnOnce() -> String>(&self, message: F) {
+        if self.is_debug_enabled {
+            self.error_manager.log_debug_with(|| format!("[{}] {}", self.module_name, message()));
+        }
+    }
+
+    /// Lazy form of [`log_verbose`](Self::log_verbose).
+    #[inline]
+    pub fn log_verbose_with<F: FnOnce() -> String>(&self, message: F) {
+        if self.is_verbose_enabled {
+            self.error_manager.log_debug_with(|| format!("[{}] {}", self.module_name, message()));
+        }
+    }
+
+    /// Lazy form of [`log_warning`](Self::log_warning).
+    #[inline]
+    pub fn log_warning_with<F: FnOnce() -> String>(&self, message: F) {
+        self.error_manager.log_warning_with(|| format!("[{}] {}", self.module_name, message()));
     }
 
     /// Log error

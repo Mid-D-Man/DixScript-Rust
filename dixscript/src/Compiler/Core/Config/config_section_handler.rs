@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/Core/Config/config_section_handler.rs"
+// ============================================================================
 //! Extracts and processes the @CONFIG section, then initialises VersionManager
 //! and ErrorManager.
 //!
@@ -103,7 +107,7 @@ impl ConfigSectionHandler {
                 result.config_section = config_section;
             }
             Err(e) => {
-                self.log_warning(&format!(
+                self.log_warning_with(|| format!(
                     "Config token validation failed: {} — using defaults", e
                 ));
                 result.config_section = ConfigSchema::create_minimal_config();
@@ -124,7 +128,7 @@ impl ConfigSectionHandler {
         self.debug_config = DebugConfig::from_debug_mode(settings.debug_mode);
 
         if self.debug_config.is_enabled {
-            self.log_info(&format!(
+            self.log_info_with(|| format!(
                 "Settings: {:?}, {:?}, Version: {}",
                 settings.error_handling_strategy, settings.debug_mode, settings.version
             ));
@@ -133,7 +137,7 @@ impl ConfigSectionHandler {
         VersionManager::initialize(&settings.version);
 
         if self.debug_config.is_enabled {
-            self.log_info(&format!(
+            self.log_info_with(|| format!(
                 "VersionManager initialized with version {}",
                 settings.version
             ));
@@ -141,7 +145,7 @@ impl ConfigSectionHandler {
 
         if let Ok(vm) = VersionManager::instance().read() {
             if vm.current_version() != settings.version {
-                self.log_warning(&format!(
+                self.log_warning_with(|| format!(
                     "Version mismatch: Config requests {}, but VersionManager is {}",
                     settings.version,
                     vm.current_version()
@@ -288,9 +292,17 @@ impl ConfigSectionHandler {
         }
     }
 
-    fn log_warning(&self, message: &str) {
+    /// Lazy form of `log_info`: `message` runs only when a logger is attached.
+    fn log_info_with<F: FnOnce() -> String>(&self, message: F) {
         if let Some(ref logger) = self.logger {
-            if let Ok(mut log) = logger.lock() { log.Warning(message); }
+            if let Ok(mut log) = logger.lock() { log.Info(&message()); }
+        }
+    }
+
+    /// Lazy form of `log_warning`: `message` runs only when a logger is attached.
+    fn log_warning_with<F: FnOnce() -> String>(&self, message: F) {
+        if let Some(ref logger) = self.logger {
+            if let Ok(mut log) = logger.lock() { log.Warning(&message()); }
         }
     }
 }

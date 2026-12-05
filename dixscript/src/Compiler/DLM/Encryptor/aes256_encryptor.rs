@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/dlm.md, section "Encryptor/aes256_encryptor.rs"
+// ============================================================================
 //! AES-256-GCM encryption implementation (HIGH security, recommended)
 //! Production-ready authenticated encryption - RECOMMENDED FOR PRODUCTION
 
@@ -203,7 +207,7 @@ impl IEncryptor for Aes256Encryptor {
         }
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!("Encrypting {} bytes with AES-256-GCM...", data.len()));
+            self.base.log_info_with(|| format!("Encrypting {} bytes with AES-256-GCM...", data.len()));
         }
 
         let key    = Key::<Aes256Gcm>::from_slice(&self.key);
@@ -230,7 +234,7 @@ impl IEncryptor for Aes256Encryptor {
         encrypted.extend_from_slice(&ciphertext);
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!(
+            self.base.log_info_with(|| format!(
                 " AES-256-GCM encryption complete: {} → {} bytes",
                 data.len(),
                 encrypted.len()
@@ -270,7 +274,7 @@ impl IEncryptor for Aes256Encryptor {
         }
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!(
+            self.base.log_info_with(|| format!(
                 "Decrypting {} bytes with AES-256-GCM...",
                 encrypted_data.len()
             ));
@@ -300,7 +304,7 @@ impl IEncryptor for Aes256Encryptor {
             })?;
 
         if self.base.is_debug_enabled() {
-            self.base.log_info(&format!(
+            self.base.log_info_with(|| format!(
                 " AES-256-GCM decryption complete: {} → {} bytes",
                 encrypted_data.len(),
                 plaintext.len()

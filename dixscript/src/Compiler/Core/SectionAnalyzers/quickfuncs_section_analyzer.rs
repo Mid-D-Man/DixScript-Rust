@@ -241,7 +241,7 @@ pub fn new_with_error_manager(
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Analyzing QUICKFUNCS section with {} function definitions",
                 function_count
             ));
@@ -294,7 +294,7 @@ pub fn new_with_error_manager(
         for func in &section.functions {
             if duplicate_functions.contains(func.name.as_str()) {
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "Skipping duplicate function '{}'",
                         func.name
                     ));
@@ -328,7 +328,7 @@ pub fn new_with_error_manager(
         result.is_success = result.errors.is_empty();
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "QUICKFUNCS analysis complete: {} — errors: {}, warnings: {}",
                 if result.is_success { "SUCCESS" } else { "FAILURE" },
                 result.errors.len(),
@@ -349,7 +349,7 @@ pub fn new_with_error_manager(
         reusable_scope: &mut LocalScopeTracker,
     ) {
         if self.debug_config.is_verbose {
-            self.error_manager.log_debug(&format!("Validating function '{}'", func.name));
+            self.error_manager.log_debug_with(|| format!("Validating function '{}'", func.name));
         }
 
         if !Self::is_valid_identifier(&func.name) {
@@ -603,7 +603,7 @@ fn validate_default_value_type_strict(
         None => {
             // Cannot infer type — acceptable for complex default expressions.
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "Cannot infer default-value type for '{}' in '{}' — skipping",
                     param.name, func_name
                 ));
@@ -890,7 +890,7 @@ fn validate_return_statement(
 
         Some(actual) => {
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "Return type {:?} matches expected {:?} in '{}'",
                     actual, expected, func.name
                 ));
@@ -903,7 +903,7 @@ fn validate_return_statement(
         // Skip type checking rather than emitting a spurious warning.
         None => {
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "Cannot infer return expression type in '{}' — skipping type check \
                      (normal for complex or pre-enhancement expressions)",
                     func.name
@@ -1040,7 +1040,7 @@ fn validate_variable_declaration_statement(
     );
 
     if self.debug_config.is_verbose {
-        self.error_manager.log_debug(&format!(
+        self.error_manager.log_debug_with(|| format!(
             "Declared {} variable '{}' type={:?} element_type={:?}",
             if is_const { "immutable" } else { "mutable" },
             variable_name,
@@ -1256,7 +1256,7 @@ fn validate_variable_declaration_statement(
             }
 
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "Inferred type {:?} for variable '{}'", new_t, variable
                 ));
             }
@@ -1406,7 +1406,7 @@ fn validate_variable_declaration_statement(
 
         if self.debug_config.is_verbose {
             let declared = local_scope.get_declared_variable_names().count();
-            self.error_manager.log_debug(&format!(
+            self.error_manager.log_debug_with(|| format!(
                 "Variable usage: {}/{} variables used",
                 referenced.len(),
                 declared
@@ -2474,7 +2474,7 @@ fn validate_conditional_expression(
                     );
                 }
                 if self.debug_config.is_verbose {
-                    self.error_manager.log_debug(&format!(
+                    self.error_manager.log_debug_with(|| format!(
                         "Validated {}.{}() — return type {:?}",
                         namespace_name, function_name, info.signature.return_type
                     ));
@@ -2602,7 +2602,7 @@ fn validate_conditional_expression(
                 Some(ns) => format!("{}.{}.{}", ns, enum_name, value),
                 None => format!("{}.{}", enum_name, value),
             };
-            self.error_manager.log_debug(&format!("Validating enum access: {}", fqn));
+            self.error_manager.log_debug_with(|| format!("Validating enum access: {}", fqn));
         }
 
         match namespace_name {
@@ -2802,7 +2802,7 @@ fn validate_conditional_expression(
     }
 
     if self.debug_config.is_verbose {
-        self.error_manager.log_debug(&format!(
+        self.error_manager.log_debug_with(|| format!(
             "Array homogeneity validated: all {} elements are {:?}",
             values.len(), first_type
         ));
@@ -2994,7 +2994,7 @@ fn convert_data_type_to_dix_type(data_type: DataType) -> Option<DixType> {
             registered += 1;
 
             if self.debug_config.is_verbose {
-                self.error_manager.log_debug(&format!(
+                self.error_manager.log_debug_with(|| format!(
                     "Pre-registered function '{}' in symbol table",
                     func.name
                 ));
@@ -3002,7 +3002,7 @@ fn convert_data_type_to_dix_type(data_type: DataType) -> Option<DixType> {
         }
 
         if self.debug_config.is_enabled {
-            self.error_manager.log_info(&format!(
+            self.error_manager.log_info_with(|| format!(
                 "Symbol table populated: {} functions registered, {} duplicates skipped",
                 registered,
                 duplicate_functions.len()
@@ -3054,7 +3054,7 @@ fn convert_data_type_to_dix_type(data_type: DataType) -> Option<DixType> {
             position:    Some(position),
         });
         if self.debug_config.is_enabled {
-            self.error_manager.log_error(&format!("[{}] {}: {}", error_id, error_type, message));
+            self.error_manager.log_error_with(|| format!("[{}] {}: {}", error_id, error_type, message));
         }
     }
 
@@ -3074,7 +3074,7 @@ fn convert_data_type_to_dix_type(data_type: DataType) -> Option<DixType> {
             position:     Some(position),
         });
         if self.debug_config.is_enabled {
-            self.error_manager.log_debug(&format!("[{}] {}", warning_id, message));
+            self.error_manager.log_debug_with(|| format!("[{}] {}", warning_id, message));
         }
     }
 }

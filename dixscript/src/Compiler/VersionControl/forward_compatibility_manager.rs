@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/VersionControl/forward_compatibility_manager.rs"
+// ============================================================================
 
 //! Forward Compatibility Manager - Handles unknown features from future versions
 //!
@@ -36,7 +40,7 @@ impl ForwardCompatibilityManager {
     ) -> Result<bool, String> {
         let error_manager = ErrorManager::get_shared_instance();
 
-        error_manager.log_info(&format!(
+        error_manager.log_info_with(|| format!(
             "Processing unknown element: {}::{}",
             element_type, element_name
         ));
@@ -68,13 +72,13 @@ impl ForwardCompatibilityManager {
         };
 
         let error_manager = ErrorManager::get_shared_instance();
-        error_manager.log_info(&format!(
+        error_manager.log_info_with(|| format!(
             "Validating compatibility: Script v{} with Compiler v{}",
             result.script_version, result.compiler_version
         ));
 
         if !manager.is_compatible_with(&script_version) {
-            error_manager.log_warning(&format!(
+            error_manager.log_warning_with(|| format!(
                 "Script version {} is newer than compiler",
                 script_version
             ));
@@ -119,7 +123,7 @@ impl ForwardCompatibilityManager {
 
     fn handle_best_effort(&self, element_type: &str, element_name: &str) -> Result<bool, String> {
         let error_manager = ErrorManager::get_shared_instance();
-        error_manager.log_warning(&format!(
+        error_manager.log_warning_with(|| format!(
             "Unknown {} '{}' - using tolerant handling",
             element_type, element_name
         ));

@@ -9,7 +9,8 @@
 //! for every existing caller that only ever has text. `@RAW` content-block
 //! payloads (see `scan_raw_content_block`) are recorded as byte offsets and
 //! never pass through UTF-8 validation; every other token still does, via
-//! `TokenizerState::slice`.
+//! `Tokenizer::slice_at` (which, for input that came in as `&str`, only checks that a span starts
+//! and ends on a char boundary).
 //!
 //! ## Numeric literal additions (v1.0.0)
 //!
@@ -37,10 +38,9 @@
 //! Plain integers that overflow i32 are also auto-promoted to `Long`:
 //!   `3_000_000_000`   → `Long(3000000000)`
 
-use phf::phf_map;
 use memchr::memchr;
 use super::token::{Token, TokenType, SectionId};
-use super::char_tables::{DIGIT, HEX_DIGIT, IDENT_CONT, IDENT_START};
+use super::char_tables::{ALPHA_UNDERSCORE, DIGIT, HEX_DIGIT, IDENT_CONT, IDENT_START, WHITESPACE};
 use super::platform;
 use crate::ErrorManager::{ErrorManager, LexicalErrorType, DebugConfig};
 use crate::Compiler::Core::Config::OperationalSettings;
@@ -48,45 +48,154 @@ use crate::Compiler::VersionControl::VersionManager;
 
 const INITIAL_TOKEN_POOL_SIZE: usize = 256;
 const MAX_RECOVERY_ATTEMPTS:   usize = 10;
+/// Whitespace runs up to this long are scanned byte by byte; see `skip_whitespace`.
+const SCALAR_WHITESPACE_RUN:   usize = 16;
 
-static KEYWORDS: phf::Map<&'static str, fn() -> TokenType> = phf_map! {
-    "if"          => || TokenType::Keyword("if"),
-    "or"          => || TokenType::Keyword("or"),
-    "and"         => || TokenType::Keyword("and"),
-    "not"         => || TokenType::Keyword("not"),
-    "int"         => || TokenType::Keyword("int"),
-    "hex"         => || TokenType::Keyword("hex"),
-    "chk"         => || TokenType::Keyword("chk"),
-    "let"         => || TokenType::Keyword("let"),
-    "mut"         => || TokenType::Keyword("mut"),
-    "any"         => || TokenType::Keyword("any"),
-    "true"        => || TokenType::Bool(true),
-    "null"        => || TokenType::Keyword("null"),
-    "else"        => || TokenType::Keyword("else"),
-    "elif"        => || TokenType::Keyword("elif"),
-    "then"        => || TokenType::Keyword("then"),
-    "enum"        => || TokenType::Keyword("enum"),
-    "date"        => || TokenType::Keyword("date"),
-    "bool"        => || TokenType::Keyword("bool"),
-    "blob"        => || TokenType::Keyword("blob"),
-    "miss"        => || TokenType::Keyword("miss"),
-    "from"        => || TokenType::Keyword("from"),
-    "false"       => || TokenType::Bool(false),
-    "float"       => || TokenType::Keyword("float"),
-    "tuple"       => || TokenType::Keyword("tuple"),
-    "regex"       => || TokenType::Keyword("regex"),
-    "array"       => || TokenType::Keyword("array"),
-    "const"       => || TokenType::Keyword("const"),
-    "long"        => || TokenType::Keyword("long"),
-    "string"      => || TokenType::Keyword("string"),
-    "double"      => || TokenType::Keyword("double"),
-    "object"      => || TokenType::Keyword("object"),
-    "return"      => || TokenType::Keyword("return"),
-    "global"      => || TokenType::Keyword("global"),
-    "verify"      => || TokenType::Keyword("verify"),
-    "timestamp"   => || TokenType::Keyword("timestamp"),
-    "from_cloud"  => || TokenType::Keyword("from_cloud"),
+/// The reserved words, by length first and then by text.
+///
+/// This replaced a `phf::Map`. `phf` hashes every key with SipHash-1-3 before it looks
+/// anything up, which was about 7 percent of the lexer for a lookup that almost always
+/// ends in "not a keyword". Here a word whose length matches no keyword is rejected on the
+/// length alone, and the rest compare against at most a dozen short constants.
+#[inline]
+fn keyword_token(identifier: &str) -> Option<TokenType> {
+    match identifier.len() {
+        2 => match identifier {
+            "if" => Some(TokenType::Keyword("if")),
+            "or" => Some(TokenType::Keyword("or")),
+            _ => None,
+        },
+        3 => match identifier {
+            "and" => Some(TokenType::Keyword("and")),
+            "not" => Some(TokenType::Keyword("not")),
+            "int" => Some(TokenType::Keyword("int")),
+            "hex" => Some(TokenType::Keyword("hex")),
+            "chk" => Some(TokenType::Keyword("chk")),
+            "let" => Some(TokenType::Keyword("let")),
+            "mut" => Some(TokenType::Keyword("mut")),
+            "any" => Some(TokenType::Keyword("any")),
+            _ => None,
+        },
+        4 => match identifier {
+            "true" => Some(TokenType::Bool(true)),
+            "null" => Some(TokenType::Keyword("null")),
+            "else" => Some(TokenType::Keyword("else")),
+            "elif" => Some(TokenType::Keyword("elif")),
+            "then" => Some(TokenType::Keyword("then")),
+            "enum" => Some(TokenType::Keyword("enum")),
+            "date" => Some(TokenType::Keyword("date")),
+            "bool" => Some(TokenType::Keyword("bool")),
+            "blob" => Some(TokenType::Keyword("blob")),
+            "miss" => Some(TokenType::Keyword("miss")),
+            "from" => Some(TokenType::Keyword("from")),
+            "long" => Some(TokenType::Keyword("long")),
+            _ => None,
+        },
+        5 => match identifier {
+            "false" => Some(TokenType::Bool(false)),
+            "float" => Some(TokenType::Keyword("float")),
+            "tuple" => Some(TokenType::Keyword("tuple")),
+            "regex" => Some(TokenType::Keyword("regex")),
+            "array" => Some(TokenType::Keyword("array")),
+            "const" => Some(TokenType::Keyword("const")),
+            _ => None,
+        },
+        6 => match identifier {
+            "string" => Some(TokenType::Keyword("string")),
+            "double" => Some(TokenType::Keyword("double")),
+            "object" => Some(TokenType::Keyword("object")),
+            "return" => Some(TokenType::Keyword("return")),
+            "global" => Some(TokenType::Keyword("global")),
+            "verify" => Some(TokenType::Keyword("verify")),
+            _ => None,
+        },
+        9 => match identifier {
+            "timestamp" => Some(TokenType::Keyword("timestamp")),
+            _ => None,
+        },
+        10 => match identifier {
+            "from_cloud" => Some(TokenType::Keyword("from_cloud")),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+// ── First-byte classes ───────────────────────────────────────────────────────
+
+/// `[A-Za-z_]`: identifier, keyword or prefixed constructor.
+const START_IDENT:  u8 = 1;
+/// `1`-`9`: a decimal literal. (`0` can start `0x` and `0b`, so it takes the full chain.)
+const START_DIGIT:  u8 = 2;
+/// A byte that starts no multi-character construct: it is always a one-character symbol (or an
+/// error for a control or whitespace character).
+const START_SINGLE: u8 = 3;
+
+/// What `scan_token` does with each possible first byte. `0` means the full chain.
+///
+/// The bytes left on the full chain are the ones some earlier test of the chain looks at:
+/// `/` (comments, `/=`), `@` (sections), the three quotes, `$` (interpolation), `0` (hex and binary
+/// prefixes), `-` (negative numbers, `->`), `#` (colors), the first byte of every two and three
+/// character operator (`= : * % & + ! < > | ~ ^`) and `{` (an `@RAW` content block).
+static START_CLASS: [u8; 256] = {
+    let mut t = [START_SINGLE; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let b = i as u8;
+        if (b >= b'A' && b <= b'Z') || (b >= b'a' && b <= b'z') || b == b'_' { t[i] = START_IDENT; }
+        else if b >= b'1' && b <= b'9' { t[i] = START_DIGIT; }
+        i += 1;
+    }
+    let chain = b"/@\"'`$0-#=:*%&+!<>|~^{";
+    let mut j = 0usize;
+    while j < chain.len() { t[chain[j] as usize] = 0; j += 1; }
+    t
 };
+
+// ── Plain decimals ───────────────────────────────────────────────────────────
+
+/// `10^0` to `10^22`: every one of these is exactly representable as an `f64`.
+const POW10: [f64; 23] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+    1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+];
+
+/// Parses `[-]digits.digits` to the same `f64` that `str::parse::<f64>` returns, or `None` when
+/// that cannot be done with a single floating point operation.
+///
+/// When the digits (read as one integer) are at most 2^53 and there are at most 22 digits after
+/// the dot, both the integer and the power of ten are exact `f64` values, and an IEEE division is
+/// correctly rounded, so `digits / 10^fraction` is the correctly rounded value of the decimal
+/// text. That is the result `str::parse` computes, reached without its general algorithm. Anything
+/// else (an exponent, a longer mantissa) returns `None` and takes the standard parser.
+#[inline]
+fn parse_plain_decimal(text: &str) -> Option<f64> {
+    let bytes = text.as_bytes();
+    let (negative, digits) = match bytes.first()? {
+        b'-' => (true, &bytes[1..]),
+        _    => (false, bytes),
+    };
+    let mut mantissa: u64 = 0;
+    let mut fraction_digits: usize = 0;
+    let mut digit_count: usize = 0;
+    let mut seen_dot = false;
+    for &b in digits {
+        if b == b'.' {
+            if seen_dot { return None; }
+            seen_dot = true;
+            continue;
+        }
+        if !b.is_ascii_digit() { return None; }
+        digit_count += 1;
+        if digit_count > 19 { return None; }
+        mantissa = mantissa * 10 + (b - b'0') as u64;
+        if seen_dot { fraction_digits += 1; }
+    }
+    if digit_count == 0 || mantissa > (1u64 << 53) { return None; }
+    // At most 19 digits were read, so the index is always in range; `get` keeps it checked.
+    let value = mantissa as f64 / *POW10.get(fraction_digits)?;
+    Some(if negative { -value } else { value })
+}
 
 // ── Tokenizer state ───────────────────────────────────────────────────────────
 
@@ -121,20 +230,16 @@ impl TokenizerState {
         if current == '\n' { self.line += 1; self.column = 1; } else { self.column += 1; }
         current
     }
-    /// Real UTF-8 validation lives here, and only here — every token that
-    /// carries text (identifiers, string literals, comments, numeric raw
-    /// slices) goes through this. Falls back to `""` on invalid UTF-8 rather
-    /// than panicking, same as before this file took `&[u8]` input.
-    #[inline] fn slice<'a>(&self, input: &'a [u8], start: usize, length: usize) -> &'a str {
-        let end = (start + length).min(input.len());
-        std::str::from_utf8(&input[start..end]).unwrap_or("")
-    }
 }
 
 // ── Tokenizer struct ──────────────────────────────────────────────────────────
 
 pub struct Tokenizer<'src> {
     input:    &'src [u8],
+    /// The same buffer as `input` when the tokenizer was built from `&str`, so it is known to be
+    /// valid UTF-8 as a whole. Text spans are then cut with two char-boundary checks instead of
+    /// being validated byte by byte again.
+    text:     Option<&'src str>,
     settings: &'src OperationalSettings,
 
     version_allows_all_tokens: bool,
@@ -150,14 +255,25 @@ pub struct Tokenizer<'src> {
 impl<'src> Tokenizer<'src> {
     /// Core constructor. `input` is not required to be valid UTF-8 as a
     /// whole — only the spans that actually become `Identifier`/`String`/
-    /// `Comment`/etc. tokens get validated (via `TokenizerState::slice`),
+    /// `Comment`/etc. tokens get validated (via `Tokenizer::slice_at`),
     /// and `@RAW` content-block payloads never do at all.
     pub fn new_with_error_manager_from_bytes(
         input:         &'src [u8],
         settings:      &'src OperationalSettings,
         error_manager: ErrorManager,
     ) -> Self {
-        let estimated_tokens = (input.len() / 10).max(INITIAL_TOKEN_POOL_SIZE);
+        Self::build(input, None, settings, error_manager)
+    }
+
+    fn build(
+        input:         &'src [u8],
+        text:          Option<&'src str>,
+        settings:      &'src OperationalSettings,
+        error_manager: ErrorManager,
+    ) -> Self {
+        // About one token per 7 bytes on the corpus; sizing for it avoids the one regrow (and the copy
+        // of a few MB of tokens) that a 1-in-10 estimate paid on a large file.
+        let estimated_tokens = (input.len() / 6).max(INITIAL_TOKEN_POOL_SIZE);
         let debug_config     = DebugConfig::from_debug_mode(error_manager.get_debug_mode());
 
         let version_allows_all_tokens = VersionManager::instance()
@@ -170,6 +286,7 @@ impl<'src> Tokenizer<'src> {
 
         Tokenizer {
             input,
+            text,
             settings,
             version_allows_all_tokens,
             debug_config,
@@ -194,7 +311,7 @@ impl<'src> Tokenizer<'src> {
         settings:      &'src OperationalSettings,
         error_manager: ErrorManager,
     ) -> Self {
-        Self::new_with_error_manager_from_bytes(input.as_bytes(), settings, error_manager)
+        Self::build(input.as_bytes(), Some(input), settings, error_manager)
     }
 
     pub fn new(input: &'src str, settings: &'src OperationalSettings) -> Self {
@@ -275,18 +392,59 @@ impl<'src> Tokenizer<'src> {
     fn skip_whitespace(&self, state: &mut TokenizerState) {
         let bytes = self.input;
         let start = state.position;
-        let end   = platform::find_whitespace_end(bytes, start);
+
+        // Most calls find no whitespace at all, or one space before the next token: answer those
+        // before any of the setup below.
+        match bytes.get(start) {
+            None => return,
+            Some(&first) if !WHITESPACE[first as usize] => return,
+            Some(&b' ') => match bytes.get(start + 1) {
+                Some(&next) if !WHITESPACE[next as usize] => {
+                    state.position = start + 1;
+                    state.column  += 1;
+                    return;
+                }
+                None => {
+                    state.position = start + 1;
+                    state.column  += 1;
+                    return;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+
+        // Whitespace in a config file is short: one space, or a newline and an indent. A plain
+        // loop over the first bytes beats setting up a vector load; a run that is still going
+        // after SCALAR_WHITESPACE_RUN bytes is finished by the vector path below.
+        let scalar_end  = bytes.len().min(start + SCALAR_WHITESPACE_RUN);
+        let mut end     = start;
+        let mut newline_count = 0usize;
+        let mut last_newline  = 0usize;
+        while end < scalar_end {
+            let b = bytes[end];
+            if !WHITESPACE[b as usize] { break; }
+            if b == b'\n' { newline_count += 1; last_newline = end; }
+            end += 1;
+        }
         if end == start { return; }
 
-        let ws_slice      = &bytes[start..end];
-        let newline_count = memchr::memchr_iter(b'\n', ws_slice).count();
+        if end == scalar_end && end < bytes.len() && WHITESPACE[bytes[end] as usize] {
+            let long_end = platform::find_whitespace_end(bytes, end);
+            let rest     = &bytes[end..long_end];
+            let rest_newlines = memchr::memchr_iter(b'\n', rest).count();
+            if rest_newlines > 0 {
+                newline_count += rest_newlines;
+                last_newline   = end + memchr::memchr_iter(b'\n', rest).next_back().unwrap();
+            }
+            end = long_end;
+        }
 
         if newline_count == 0 {
             state.column += end - start;
         } else {
-            let last_nl_offset = memchr::memchr_iter(b'\n', ws_slice).next_back().unwrap();
             state.line  += newline_count;
-            state.column = end - (start + last_nl_offset);
+            state.column = end - last_newline;
         }
 
         state.position = end;
@@ -350,6 +508,22 @@ impl<'src> Tokenizer<'src> {
         false
     }
 
+    /// `length` bytes of the input from `start`, as text; `""` when they are not valid UTF-8.
+    ///
+    /// Real UTF-8 validation lives here, and only here: every token that carries text
+    /// (identifiers, string literals, comments, numeric raw slices) goes through this. It falls
+    /// back to `""` on invalid UTF-8 rather than panicking, as it did when the lexer took
+    /// `&[u8]` input only. When the whole input is known to be valid (built from `&str`), a span
+    /// is valid exactly when both of its ends sit on char boundaries, so that is all it checks.
+    #[inline]
+    fn slice_at(&self, start: usize, length: usize) -> &'src str {
+        let end = (start + length).min(self.input.len());
+        match self.text {
+            Some(text) => text.get(start..end).unwrap_or(""),
+            None       => std::str::from_utf8(&self.input[start..end]).unwrap_or(""),
+        }
+    }
+
     #[inline] fn should_terminate(&self) -> bool { self.error_manager.should_terminate_parsing() }
     #[inline] fn supports_recovery(&self) -> bool { !self.should_terminate() || self.should_continue() }
     #[inline] fn should_continue(&self) -> bool { self.error_manager.has_errors() && !self.should_terminate() }
@@ -366,11 +540,28 @@ impl<'src> Tokenizer<'src> {
         (c as u32) < 256 && HEX_DIGIT[c as usize]
     }
 
+    /// Moves `current_section` when `token` opens a section. Only the nine section tokens (and
+    /// a `Keyword`, whose payload `get_section_context` inspects) can; every other token returns
+    /// after one discriminant test instead of calling `get_section_context` and comparing strings.
     #[inline]
     fn update_section_context(&mut self, token: &Token) {
-        if let Some(ctx) = token.token_type.get_section_context() {
-            self.current_section = SectionId::from_context_str(ctx);
-        }
+        let section = match &token.token_type {
+            TokenType::SectionConfig     => SectionId::Config,
+            TokenType::SectionDLM        => SectionId::Dlm,
+            TokenType::SectionEnums      => SectionId::Enums,
+            TokenType::SectionImports    => SectionId::Imports,
+            TokenType::SectionQuickFuncs => SectionId::QuickFuncs,
+            TokenType::SectionData       => SectionId::Data,
+            TokenType::SectionSecurity   => SectionId::Security,
+            TokenType::SectionRaw        => SectionId::Raw,
+            TokenType::SectionSchema     => SectionId::Schema,
+            TokenType::Keyword(_) => match token.token_type.get_section_context() {
+                Some(ctx) => SectionId::from_context_str(ctx),
+                None      => return,
+            },
+            _ => return,
+        };
+        self.current_section = section;
     }
 
     #[inline]
@@ -406,6 +597,43 @@ impl<'src> Tokenizer<'src> {
 impl<'src> Tokenizer<'src> {
     fn scan_token(&mut self, state: &mut TokenizerState) -> Result<Option<Token>, String> {
         if state.is_at_end() { return Ok(None); }
+
+        // First-byte dispatch. Most tokens are identifiers, numbers and plain punctuation, and for
+        // those the chain below only ever ends in one place, so they go there directly. Every
+        // other first byte still walks the chain in its original order. Which bytes may skip the
+        // chain is decided by `START_CLASS`.
+        match START_CLASS[self.input[state.position] as usize] {
+            START_IDENT => {
+                // Letters and `_` start an identifier, a keyword or a `b:(` / `t:(` / `r:(`
+                // constructor, and nothing earlier in the chain applies to them.
+                let b = self.input[state.position];
+                if matches!(b, b'b' | b't' | b'r')
+                    && self.input.get(state.position + 1) == Some(&b':')
+                    && self.input.get(state.position + 2) == Some(&b'(')
+                {
+                    return Ok(Some(self.scan_prefixed_constructor(state)));
+                }
+                return Ok(Some(self.scan_identifier_or_keyword(state)));
+            }
+            START_DIGIT  => return self.scan_numeric_literal(state),
+            START_SINGLE => {
+                // Printable ASCII on this class is always `Symbol(c)`: the characters that
+                // `scan_single_character` gives another type (`+ - * / % ^ & |` and `< > = !`) are
+                // all on the full chain. Control bytes, whitespace bytes and bytes above 0x7F
+                // still go through it, with its error handling.
+                let b = self.input[state.position];
+                if b > 0x20 && b < 0x7F {
+                    let (line, column) = (state.line, state.column);
+                    state.position += 1;
+                    state.column   += 1;
+                    return Ok(Some(Token::new(
+                        TokenType::Symbol(b as char), line, column, self.current_section,
+                    )));
+                }
+                return self.scan_single_character(state);
+            }
+            _ => {}
+        }
 
         let current = state.peek(self.input);
 
@@ -510,13 +738,13 @@ impl<'src> Tokenizer<'src> {
         let comment_start = state.position;
         let bytes = self.input;
         if let Some(offset) = memchr(b'\n', &bytes[state.position..]) {
-            let content = state.slice(self.input, comment_start, offset).to_string();
+            let content = self.slice_at(comment_start, offset).to_string();
             state.position += offset + 1;
             state.line += 1;
             state.column = 1;
             return Token::new(TokenType::Comment(content), start_line, start_column, self.current_section);
         }
-        let content = state.slice(self.input, comment_start, bytes.len() - comment_start).to_string();
+        let content = self.slice_at(comment_start, bytes.len() - comment_start).to_string();
         state.position = bytes.len();
         Token::new(TokenType::Comment(content), start_line, start_column, self.current_section)
     }
@@ -533,7 +761,7 @@ impl<'src> Tokenizer<'src> {
             let end_abs       = state.position + offset;
             let comment_bytes = &bytes[comment_start..end_abs];
             let newline_count = memchr::memchr_iter(b'\n', comment_bytes).count();
-            let content       = std::str::from_utf8(comment_bytes).unwrap_or("").to_string();
+            let content       = self.slice_at(comment_start, end_abs - comment_start).to_string();
 
             if newline_count > 0 {
                 state.line += newline_count;
@@ -557,7 +785,7 @@ impl<'src> Tokenizer<'src> {
         if self.should_terminate() {
             return Err(format!("Unterminated multi-line comment at line {}, col {}", start_line, start_column));
         }
-        let partial = state.slice(self.input, comment_start, bytes.len() - comment_start).to_string();
+        let partial = self.slice_at(comment_start, bytes.len() - comment_start).to_string();
         state.position = bytes.len();
         Ok(Some(Token::new(
             TokenType::Comment(partial), start_line, start_column, self.current_section,
@@ -582,7 +810,7 @@ impl<'src> Tokenizer<'src> {
             state.position = start_pos; state.line = start_line; state.column = start_column;
             return None;
         }
-        let section_name = state.slice(self.input, section_start, section_len);
+        let section_name = self.slice_at(section_start, section_len);
 
         let token_type = match section_name.to_uppercase().as_str() {
             "CONFIG"     => Some(TokenType::SectionConfig),
@@ -660,7 +888,7 @@ impl<'src> Tokenizer<'src> {
             if c == '\n' || c == '\r' { break; }
             state.advance(self.input);
         }
-        let tag = state.slice(self.input, tag_start, state.position - tag_start).to_string();
+        let tag = self.slice_at(tag_start, state.position - tag_start).to_string();
 
         if tag.is_empty() {
             self.error_manager.add_lexical_error(
@@ -791,9 +1019,9 @@ impl<'src> Tokenizer<'src> {
 
                 if found_char == quote {
                     if !has_escapes {
-                        content = state.slice(self.input, search_start, found_pos - search_start).to_string();
+                        content = self.slice_at(search_start, found_pos - search_start).to_string();
                     } else {
-                        content.push_str(state.slice(self.input, pos, found_pos - pos));
+                        content.push_str(self.slice_at(pos, found_pos - pos));
                     }
                     state.position = found_pos + 1;
                     state.column  += found_pos + 1 - search_start;
@@ -807,7 +1035,7 @@ impl<'src> Tokenizer<'src> {
 
                 } else if found_char == b'\\' {
                     has_escapes = true;
-                    content.push_str(state.slice(self.input, pos, found_pos - pos));
+                    content.push_str(self.slice_at(pos, found_pos - pos));
                     if found_pos + 1 < bytes.len() {
                         let escaped = bytes[found_pos + 1] as char;
                         content.push(self.process_escape_sequence(escaped));
@@ -831,7 +1059,7 @@ impl<'src> Tokenizer<'src> {
         if self.should_terminate() {
             return Err(format!("Unterminated string at line {}, col {}", start_line, start_column));
         }
-        let partial    = state.slice(self.input, search_start, bytes.len() - search_start).to_string();
+        let partial    = self.slice_at(search_start, bytes.len() - search_start).to_string();
         state.position = bytes.len();
         let token_type = if quote == b'\'' { TokenType::StringSingle(partial) } else { TokenType::String(partial) };
         Ok(Some(Token::new(token_type, start_line, start_column, self.current_section)))
@@ -871,7 +1099,7 @@ impl<'src> Tokenizer<'src> {
             let end_abs       = state.position + offset;
             let content_bytes = &bytes[content_start..end_abs];
             let newline_count = memchr::memchr_iter(b'\n', content_bytes).count();
-            let content        = std::str::from_utf8(content_bytes).unwrap_or("").to_string();
+            let content        = self.slice_at(content_start, end_abs - content_start).to_string();
 
             if newline_count > 0 {
                 state.line += newline_count;
@@ -895,7 +1123,7 @@ impl<'src> Tokenizer<'src> {
         if self.should_terminate() {
             return Err(format!("Unterminated raw string at line {}, col {}", start_line, start_column));
         }
-        let partial = state.slice(self.input, content_start, bytes.len() - content_start).to_string();
+        let partial = self.slice_at(content_start, bytes.len() - content_start).to_string();
         state.position = bytes.len();
         Ok(Some(Token::new(TokenType::String(partial), start_line, start_column, self.current_section)))
     }
@@ -964,6 +1192,7 @@ impl<'src> Tokenizer<'src> {
         let start_line   = state.line;
         let start_pos    = state.position;
         let bytes        = self.input;
+        let len          = bytes.len();
 
         let mut has_dot            = false;
         let mut has_exponent       = false;
@@ -975,79 +1204,86 @@ impl<'src> Tokenizer<'src> {
         let mut in_timezone_offset = false;
         let mut has_underscore     = false;
 
-        if state.peek(self.input) == '-' { state.advance(self.input); is_negative = true; }
+        // Nothing a numeric literal is made of is a newline, so the position is kept in a local
+        // and the line and column are updated once, after the loop.
+        let mut pos = start_pos;
+        if bytes[pos] == b'-' { pos += 1; is_negative = true; }
 
-        while !state.is_at_end() {
-            let b = bytes[state.position];
+        while pos < len {
+            let b = bytes[pos];
 
             if DIGIT[b as usize] {
-                state.advance(self.input);
+                pos += 1;
             }
             // ── Underscore separator — only in pure numeric (not date/timestamp)
             else if b == b'_' && !is_date && !is_timestamp {
                 has_underscore = true;
-                state.advance(self.input);
+                pos += 1;
             }
             else if b == b'.' && !has_dot && !has_exponent && !is_date {
-                let next_pos = state.position + 1;
-                if next_pos < bytes.len() && DIGIT[bytes[next_pos] as usize] {
-                    has_dot = true; state.advance(self.input);
+                let next_pos = pos + 1;
+                if next_pos < len && DIGIT[bytes[next_pos] as usize] {
+                    has_dot = true; pos += 1;
                 } else { break; }
             }
             else if (b == b'e' || b == b'E') && !has_exponent && !is_date {
                 has_exponent = true;
-                state.advance(self.input);
-                if !state.is_at_end() {
-                    let nb = bytes[state.position];
-                    if nb == b'+' || nb == b'-' { state.advance(self.input); }
+                pos += 1;
+                if pos < len {
+                    let nb = bytes[pos];
+                    if nb == b'+' || nb == b'-' { pos += 1; }
                 }
             }
             else if b == b'-' && dash_count < 2 && !is_negative {
-                dash_count += 1; is_date = true; state.advance(self.input);
+                dash_count += 1; is_date = true; pos += 1;
             }
             else if b == b'T' && is_date {
-                is_timestamp = true; state.advance(self.input);
+                is_timestamp = true; pos += 1;
             }
             else if b == b':' && is_timestamp {
-                if in_timezone_offset && colon_count >= 2 { state.advance(self.input); }
-                else if colon_count < 2 { colon_count += 1; state.advance(self.input); }
+                if in_timezone_offset && colon_count >= 2 { pos += 1; }
+                else if colon_count < 2 { colon_count += 1; pos += 1; }
                 else { break; }
             }
             else if b == b'.' && is_timestamp {
-                state.advance(self.input);
+                pos += 1;
             }
             else if b == b'Z' && is_timestamp {
-                state.advance(self.input); break;
+                pos += 1; break;
             }
             else if (b == b'+' || b == b'-') && is_timestamp {
-                let scanned = state.slice(self.input, start_pos, state.position - start_pos);
-                if scanned.contains('T') {
-                    in_timezone_offset = true; state.advance(self.input);
+                if bytes[start_pos..pos].contains(&b'T') {
+                    in_timezone_offset = true; pos += 1;
                 } else { break; }
             }
             else { break; }
         }
+        state.position = pos;
+        state.column  += pos - start_pos;
 
-        // Extract raw slice, then strip underscores if any were present
-        let raw = state.slice(self.input, start_pos, state.position - start_pos);
-        let number_string: String = if has_underscore {
-            raw.chars().filter(|&c| c != '_').collect()
+        // Extract the raw slice. It is copied only when underscores have to be stripped, or when
+        // it becomes the text of a date or timestamp token; a plain number is parsed in place.
+        let raw = self.slice_at(start_pos, pos - start_pos);
+        let stripped: String;
+        let number_string: &str = if has_underscore {
+            stripped = raw.chars().filter(|&c| c != '_').collect();
+            &stripped
         } else {
-            raw.to_string()
+            raw
         };
 
         if is_timestamp {
             return Ok(Some(Token::new(
-                TokenType::Timestamp(number_string), start_line, start_column, self.current_section,
+                TokenType::Timestamp(number_string.to_string()), start_line, start_column, self.current_section,
             )));
         }
         if is_date {
             return Ok(Some(Token::new(
-                TokenType::Date(number_string), start_line, start_column, self.current_section,
+                TokenType::Date(number_string.to_string()), start_line, start_column, self.current_section,
             )));
         }
 
-        self.create_numeric_token(&number_string, has_dot, has_exponent, state, start_line, start_column)
+        self.create_numeric_token(number_string, has_dot, has_exponent, state, start_line, start_column)
     }
 
     fn create_numeric_token(
@@ -1122,7 +1358,10 @@ impl<'src> Tokenizer<'src> {
                     Err(_) => return self.handle_invalid_number(number_string, start_line, start_column),
                 }
             } else {
-                match number_string.parse::<f64>() {
+                match parse_plain_decimal(number_string)
+                    .map(Ok)
+                    .unwrap_or_else(|| number_string.parse::<f64>())
+                {
                     Ok(v)  => TokenType::Double(v),
                     Err(_) => return self.handle_invalid_number(number_string, start_line, start_column),
                 }
@@ -1208,7 +1447,7 @@ impl<'src> Tokenizer<'src> {
 
         // Length of the hex digit run (L already consumed and excluded).
         let hex_digit_len = state.position - hex_start - if has_long_suffix { 1 } else { 0 };
-        let raw = state.slice(self.input, hex_start, hex_digit_len);
+        let raw = self.slice_at(hex_start, hex_digit_len);
 
         // Strip underscores (L/l were already excluded by the length calculation,
         // but we filter them defensively in case of any edge case).
@@ -1336,7 +1575,7 @@ impl<'src> Tokenizer<'src> {
 
         // Extract raw and strip underscores
         let bin_digit_len = state.position - bin_start - if has_long_suffix { 1 } else { 0 };
-        let raw      = state.slice(self.input, bin_start, bin_digit_len);
+        let raw      = self.slice_at(bin_start, bin_digit_len);
         let clean: String = raw.chars().filter(|&c| c != '_' && c != 'L' && c != 'l').collect();
 
         if has_long_suffix {
@@ -1392,16 +1631,15 @@ impl<'src> Tokenizer<'src> {
         let start_column = state.column;
         let start_line   = state.line;
         let start_pos    = state.position;
-        state.advance(self.input); // '#'
         let bytes = self.input;
-        while !state.is_at_end()
-            && (bytes[state.position] as u32) < 256
-            && HEX_DIGIT[bytes[state.position] as usize]
-            && (state.position - start_pos) < 9
-        {
-            state.advance(self.input);
+        // `#` and the hex digits are never a newline: move the position once at the end.
+        let mut pos = start_pos + 1; // past '#'
+        while pos < bytes.len() && HEX_DIGIT[bytes[pos] as usize] && (pos - start_pos) < 9 {
+            pos += 1;
         }
-        let hex_value = state.slice(self.input, start_pos, state.position - start_pos).to_string();
+        state.column  += pos - start_pos;
+        state.position = pos;
+        let hex_value = self.slice_at(start_pos, pos - start_pos).to_string();
         Token::new(TokenType::HexColor(hex_value), start_line, start_column, self.current_section)
     }
 
@@ -1474,31 +1712,32 @@ impl<'src> Tokenizer<'src> {
         let start_line   = state.line;
         let start_pos    = state.position;
         let bytes        = self.input;
+        let len          = bytes.len();
 
-        loop {
-            if state.is_at_end() { break; }
-            let b = bytes[state.position];
-
-            if (b as u32) < 256 && IDENT_CONT[b as usize] {
-                state.advance(self.input);
+        // The identifier bytes are never a newline, so the column moves by the length and the
+        // line not at all: the position is kept in a local and written back once.
+        let in_expression_ctx = matches!(self.current_section, SectionId::QuickFuncs);
+        let mut pos = start_pos;
+        while pos < len {
+            let b = bytes[pos];
+            if IDENT_CONT[b as usize] {
+                pos += 1;
             } else if b == b'-' {
-                let next_pos           = state.position + 1;
-                let in_expression_ctx  = matches!(self.current_section, SectionId::QuickFuncs);
-                let valid_continuation = next_pos < bytes.len()
-                    && (bytes[next_pos] as u32) < 256
-                    && super::char_tables::ALPHA_UNDERSCORE[bytes[next_pos] as usize];
-
-                if !in_expression_ctx && valid_continuation { state.advance(self.input); }
+                let next_pos           = pos + 1;
+                let valid_continuation = next_pos < len && ALPHA_UNDERSCORE[bytes[next_pos] as usize];
+                if !in_expression_ctx && valid_continuation { pos += 1; }
                 else { break; }
             } else {
                 break;
             }
         }
+        state.position = pos;
+        state.column  += pos - start_pos;
 
-        let identifier = state.slice(self.input, start_pos, state.position - start_pos);
+        let identifier = self.slice_at(start_pos, pos - start_pos);
 
-        if let Some(ctor) = KEYWORDS.get(identifier) {
-            return Token::new(ctor(), start_line, start_column, self.current_section);
+        if let Some(keyword) = keyword_token(identifier) {
+            return Token::new(keyword, start_line, start_column, self.current_section);
         }
         Token::new(
             TokenType::Identifier(identifier.to_string()),
@@ -1638,6 +1877,14 @@ impl<'src> Tokenizer<'src> {
     fn get_sections_from_tokens(&self) -> Vec<String> {
         let mut sections: Vec<String> = Vec::new();
         for token in &self.token_pool {
+            // Only these token types can name a section; skip the rest without the call.
+            if !matches!(
+                token.token_type,
+                TokenType::SectionConfig | TokenType::SectionDLM | TokenType::SectionEnums
+                    | TokenType::SectionImports | TokenType::SectionQuickFuncs
+                    | TokenType::SectionData | TokenType::SectionSecurity
+                    | TokenType::SectionRaw | TokenType::SectionSchema | TokenType::Keyword(_)
+            ) { continue; }
             if let Some(s) = token.token_type.get_section_context() {
                 let owned = s.to_string();
                 if !sections.contains(&owned) { sections.push(owned); }
@@ -1706,3 +1953,55 @@ pub struct StaticCallInfo {
     pub section:      SectionId,
     pub token_index:  usize,
     }
+
+#[cfg(test)]
+mod decimal_fast_path_tests {
+    use super::parse_plain_decimal;
+
+    /// The fast path must return exactly what `str::parse::<f64>` returns, bit for bit, whenever it
+    /// returns anything at all.
+    fn check(text: &str) {
+        if let Some(fast) = parse_plain_decimal(text) {
+            let std: f64 = text.parse().expect(text);
+            assert_eq!(fast.to_bits(), std.to_bits(), "{}", text);
+        }
+    }
+
+    #[test]
+    fn matches_the_standard_parser_on_boundaries() {
+        for text in [
+            "0.0", "-0.0", "0.5", "1.5", "-1.5", "3.14", "007.5", "9007199254740992.0",
+            "9007199254740993.0", "900719925474099.2", "0.1", "0.2", "0.3", "1.0000000000000000000001",
+            "0.0000000000000000000001", "0.00000000000000000000001", "123456789012345678.9",
+            "12345678901234567890.1", "4.35", "4.349999999999999", "0.30000000000000004",
+            "1.7976931348623157", "2.2250738585072014", "100000000000000000000.5",
+        ] {
+            check(text);
+        }
+        assert!(parse_plain_decimal("1.5e3").is_none());
+        assert!(parse_plain_decimal("1_000.5").is_none());
+        assert!(parse_plain_decimal("1.2.3").is_none());
+        assert!(parse_plain_decimal("").is_none());
+        assert!(parse_plain_decimal("-").is_none());
+        assert!(parse_plain_decimal("9007199254740993.0").is_none());
+    }
+
+    #[test]
+    fn matches_the_standard_parser_on_two_million_generated_decimals() {
+        let mut x: u64 = 0x2545F4914F6CDD1D;
+        let mut next = || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x };
+        for _ in 0..2_000_000 {
+            let int_digits  = 1 + (next() % 9) as usize;
+            let frac_digits = 1 + (next() % 24) as usize;
+            let mut text = String::new();
+            if next() % 5 == 0 { text.push('-'); }
+            for i in 0..int_digits {
+                let d = if i == 0 && int_digits > 1 { 1 + next() % 9 } else { next() % 10 };
+                text.push((b'0' + d as u8) as char);
+            }
+            text.push('.');
+            for _ in 0..frac_digits { text.push((b'0' + (next() % 10) as u8) as char); }
+            check(&text);
+        }
+    }
+}

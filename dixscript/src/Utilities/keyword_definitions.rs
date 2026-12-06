@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/utilities.md, section "Utilities/keyword_definitions.rs"
+// ============================================================================
 
 
 // Context-aware keyword management for DixScript v1.0.0.
@@ -24,9 +28,11 @@
 //
 // ## Sharing with the lexer's PHF
 //
-// The lexer has its own `phf::Map<&'static str, fn() -> TokenType>` for
-// tokenisation.  These two maps cannot be merged: different value types,
-// different purpose.  Both use PHF; neither depends on the other.
+// The lexer does not use a map for its own reserved words: `keyword_token` in
+// `Compiler/Core/Tokenizer/lexer.rs` is a `match` on length and then text (it
+// replaced a `phf::Map<&'static str, fn() -> TokenType>`, because hashing
+// every identifier with SipHash was about 7 percent of the lexer).  The maps
+// here are looked up outside the lexer, and neither depends on the other.
 
 use phf::{phf_map, Map};
 

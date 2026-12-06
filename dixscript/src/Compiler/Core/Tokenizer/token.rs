@@ -76,7 +76,7 @@ impl fmt::Display for SectionId {
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenType {
     // ── Keywords ─────────────────────────────────────────────────────────────
-    /// Reserved word matched by the KEYWORDS phf map.
+    /// Reserved word matched by `keyword_token` in the lexer.
     /// e.g. `if`, `return`, `from_cloud`, `true` (Bool), etc.
     /// Note: `true`/`false` produce `Bool(bool)`, not `Keyword`.
     Keyword(&'static str),

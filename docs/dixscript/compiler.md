@@ -30,8 +30,9 @@ etc.) and now `@RAW`.
   change than it is: the scanning code already worked byte-wise
   internally (`self.input.as_bytes()` everywhere, and the `peek`/`advance`
   helpers already did a raw `byte as char` cast, not real UTF-8 decoding)
-  — only `TokenizerState::slice` ever did real UTF-8 validation, and it
-  still does, on `&[u8]` input instead of `&str`. `new`/
+  and only the cutting of a text span ever did real UTF-8 validation (it was
+  `TokenizerState::slice`, it is `Tokenizer::slice_at` now), and it still
+  does on `&[u8]` input. `new`/
   `new_with_error_manager` stay as `&str`-taking wrappers over new
   `_from_bytes` cores, so none of the roughly twenty other call sites
   (benches, mdix-lsp, mdix-cli, the import resolver, the QuickFuncs
@@ -39,7 +40,10 @@ etc.) and now `@RAW`.
 - This is what makes `@RAW` able to hold real binary payloads: the bytes
   between a `content -> { ---tag--- … ---tag--- }` block's delimiters
   never pass through `str::from_utf8` at all. Every other token still
-  does, exactly as before.
+  does, with one change: a tokenizer built from `&str` knows its whole input is
+  valid, so `slice_at` only checks that a span starts and ends on a char
+  boundary (a span of valid text is valid exactly then, and a bad cut still
+  gives the empty text it always gave).
 - `scan_raw_content_block` finds the opening `---tag`, scans for the
   matching closing delimiter with `memchr::memmem::find` (same approach
   the existing multi-line-comment scanner already used), and requires an
@@ -47,6 +51,34 @@ etc.) and now `@RAW`.
   skipped rather than mistaken for the closer. Triggered only when the
   last two tokens pushed were `content` `->`, so `meta_data -> {` and
   `using -> {` in the same section are tokenized completely normally.
+
+- **The speed pass.** The lexer output is unchanged token for token (see
+  `tests/lexer_golden.rs`); only the cost changed.
+  - `scan_token` starts with a first-byte dispatch (`START_CLASS`, a 256-entry table).
+    Letters and `_` go straight to the identifier scan (or to a `b:(`, `t:(` or `r:(`
+    constructor), `1` to `9` straight to the numeric scan, and ordinary punctuation straight to a
+    `Symbol`. The bytes that some test of the old chain looks at (`/ @ " ' \` $ 0 - #`, the first
+    byte of every operator, and `{`) still walk the chain in its old order. About half the tokens
+    of a typical file are punctuation and a quarter are identifiers, and none of them used to skip
+    the operator test.
+  - The reserved words are `keyword_token`, a `match` on length and then text. The `phf` map it
+    replaced hashed every identifier with SipHash-1-3.
+  - `skip_whitespace` answers "no whitespace" and "one space" before any setup, scans runs of up to
+    16 bytes with a plain loop, and only longer runs take the SSE2/NEON path and a `memchr` count.
+  - Identifier, numeric and hex color scans keep the position in a local and write line and column
+    once (none of their bytes is a newline). A number is parsed in place from the source slice; it
+    is copied only to strip underscores or to become the text of a date or timestamp.
+  - A plain decimal (`[-]digits.digits`, at most 2^53 as an integer, at most 19 digits) is
+    computed as one correctly rounded division (`parse_plain_decimal`), which is the result
+    `str::parse::<f64>` reaches by a longer route; anything else still uses `str::parse`.
+  - `update_section_context` and the section list of the metadata look at nine token types
+    instead of calling `get_section_context` and comparing strings for every token.
+  - The token vector is sized for about one token per 6 bytes (one per 7 is typical), which avoids
+    the regrow and copy that a one-per-10 estimate paid on a large file.
+  - Not done, and why: a token text type that stores short identifiers inline. With every
+    identifier given an empty `String` as a bound experiment, the lexer went from 23.9M to 18.0M
+    instructions, about 2 percent of a full compile, for a change to the public token type, an
+    `unsafe` feature and some hundreds of edits in `mdix-lsp`.
 
 **Benchmarks:** see `benches/raw_section_benchmark.rs` for content-scan
 throughput across payload sizes.
@@ -2709,6 +2741,40 @@ cloning version returned. 9 tests.
   last, parentheses inside the section, unclosed before another section, unclosed at the end, no
   opening parenthesis, and an empty source.
 
+### `tests/lexer_golden.rs`
+
+**What it does:** Pins the whole output of the lexer with hashes recorded from the lexer before the speed pass. 1 test.
+
+**Decisions:**
+- **What is hashed.** For each input: every token with its line, column and section, the metadata,
+  the prefixed-constructor and static-call lists, and the lexical errors (type, message, line,
+  column, suggestion, source line, indicator, severity), under both error strategies, through
+  `Tokenizer::new` (text) and `new_from_bytes`. The two entry points must agree on every valid UTF-8
+  input, and the test asserts that along the way.
+- **Inputs.** 43 hand-written edge cases (every token family, malformed forms, invalid UTF-8),
+  every one-byte input, every pair of a byte and `x`, every two-byte and three-byte string over a
+  40-byte alphabet (also after `@QUICKFUNCS(` and `@RAW(content -> `), 20,000 random strings, and
+  `elements_database.mdix`, `Configuration.mdix` and `ComplexFull.mdix`. 53 hashes in all.
+- **Recording.** The hashes were taken by running this file against the original `lexer.rs`.
+  `LEXER_GOLDEN_RECORD=1` prints them again for a change of output that is meant.
+
+### `tests/lexer_fast_paths.rs`
+
+**What it does:** States what each fast path of the lexer must do, against references that do not share its code. 7 tests.
+
+**Decisions:**
+- **Whitespace.** 16,400 random runs of 0 to 40 bytes over space, tab, carriage return and newline
+  are put before a token, and the token's line and column must equal those from the plainest rule
+  (a newline starts a line, every other byte is a column); the same for a run that ends the input.
+  Runs of 16 bytes and more cross from the short loop to the vector path.
+- **Keywords.** The 36 words, copied from the old `phf` map, must each be a keyword (`true` and
+  `false` a `Bool`), and the word with a byte added, a byte removed, upper-cased or its last letter
+  changed must not be.
+- **Text spans.** The same source with multi-byte characters gives the same tokens from text and
+  from bytes, and a string literal whose bytes are not valid UTF-8 has the empty text.
+- **Positions.** A source built from known pieces (identifiers, numbers, punctuation, a color, a
+  dash identifier, tabs, `\r\n`) gives each token the position the pieces before it imply.
+
 ### `tests/value_resolution_scaling.rs`
 
 **What it does:** Compiles a generated source of 400 resolved calls and one of 1,600 and
@@ -4276,3 +4342,40 @@ requires the larger to take less than 7 times as long.
   because passing the loader's manager would change what a silent loader prints and what the
   shared manager records. A disabled `ErrorManager::log_*` call still takes the manager's lock;
   that was not measured on its own. CI, the seven sibling crates and wasm were not re-run.
+
+### Fixes and Problems: the lexer speed pass
+
+- **What it was.** The release profile of tokenizing `elements_database.mdix` (445 KB, 63,970
+  tokens; callgrind, symbols kept): 40.9M instructions in total. Self cost of the scan loop 13.6M;
+  `malloc` and `free` 7.2M; `from_utf8` 3.2M (every identifier and number slice was validated
+  again); whitespace 4.1M; the `phf` lookup 2.9M (SipHash on every identifier); `get_section_context`
+  1.3M (twice per token); `f64` parsing 1.4M. Half of the tokens are punctuation, 27 percent are
+  identifiers, 16 percent are decimals.
+- **What changed.** See the `lexer.rs` section for the list: first-byte dispatch, `keyword_token`,
+  `slice_at`, the whitespace short paths, bulk position updates, in-place number parsing,
+  `parse_plain_decimal`, the section-context match and the token vector estimate. The public API is
+  unchanged. A bound experiment (identifiers given empty text) showed that allocation is the
+  largest part of what is left (about 5.9M of 23.9M), and that a small-text token type would recover
+  about 2 percent of a full compile; it was not built.
+- **Measured.** Tokenizing the file, release, callgrind: 40,861,206 to 23,907,474 instructions
+  (-41.5 percent). Wall-clock for the same call, minimum of 80 runs, three alternating runs of the
+  old and the new binary: 3.38, 3.32 and 3.28 ms before, 2.10, 2.31 and 2.05 ms after (about -37
+  percent). The full `compile_to_document` of the same file: 294,104,604 to 278,724,107
+  instructions (-5.2 percent for this step; -36.1 percent since the start of the speed pass).
+- **How it was checked.** `tests/lexer_golden.rs` and `tests/lexer_fast_paths.rs` are new, and both
+  were run against the original `lexer.rs` first (they pass there, so what they expect does not
+  depend on the new code). Before them, the token streams of 1,190 inputs (the 84 corpus files, edge
+  cases and mutations of the corpus files: truncations, deletions, inserted and replaced bytes,
+  duplicated spans, invalid UTF-8) were hashed under both strategies and both entry points (4,290
+  hashes) and compared with the original: identical. So were 3.06 million generated inputs (every string of up to
+  4 bytes over a 40-byte alphabet, up to 3 after `@QUICKFUNCS(` and `@RAW(content -> `, and 300,000
+  random ones). `parse_plain_decimal` is compared bit for bit with `str::parse` on 2 million
+  generated decimals. 24 bugs were injected into the new code (dispatch classes, the constructor
+  test, the symbol range, identifier dashes and columns, two keywords, three whitespace paths, the
+  slice, number columns, underscores, dates, the hex color limit, the decimal bounds and sign, two
+  section-context spots): 23 are caught; the one that survived guarded something that cannot
+  happen (a fraction digit count above 22 after at most 19 digits were read), so the guard was
+  removed and the lookup uses `get`.
+- **What is not measured.** CI, wasm and the LSP; wall-clock on the machine that runs your
+  benchmarks (the numbers above are from a shared 1-vCPU box). `benches/lexer_throughput.rs` was
+  not run.

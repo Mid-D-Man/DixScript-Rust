@@ -286,6 +286,13 @@ Breaking release.
   changes together: 436.2M to 294.1M (-32.6 percent). Release wall-clock on a noisy machine,
   `compile_to_document`, minimum of 60 runs, three alternating runs: 53.1, 53.8 and 53.7 ms
   before, 42.1, 45.3 and 46.1 ms after (about -17 percent).
+- **The lexer is about 40 percent cheaper.** First-byte dispatch, a `match` for the reserved words
+  instead of a `phf` lookup, no second UTF-8 validation of text spans for `&str` input, short
+  paths in `skip_whitespace`, positions updated once per identifier or number, numbers parsed in
+  place, an exact one-division path for plain decimals, and a cheaper section-context update. The
+  token stream is unchanged. Tokenizing `elements_database.mdix` (release, callgrind): 40.9M to
+  23.9M instructions (-41.5 percent); wall-clock 3.3 ms to 2.1 ms. The full compile of the same
+  file: 294.1M to 278.7M.
 
 ### Changed
 

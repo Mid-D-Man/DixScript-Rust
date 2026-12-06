@@ -48,8 +48,10 @@ Kept on purpose, with the reason, so nobody re-litigates it:
   `mdix-ffi` (`mdix_get_json`), `mdix-wasm` (`getJson`), `mdix-lua`
   (`get_json`), `mdix-python` and `mdix-java`.
 - `serde_json`, `toml` — real *parsing* for JSON/TOML import, not just writing.
-- `phf`, `memchr` — lexer hot path; hand-rolling risks a throughput regression
+- `memchr`: lexer hot path; hand-rolling risks a throughput regression
   the bench suite would only catch after the fact.
+- `phf`: the keyword and builtin sets of `Utilities/keyword_definitions.rs`. The lexer's own
+  reserved-word table is a plain `match` since the speed pass and no longer uses it.
 - `sha2`, `aes-gcm`, `chacha20poly1305`, `argon2` — cryptographic primitives.
   Never hand-rolled regardless of size.
 - `rand` — the crypto path (key/salt/nonce via `OsRng`) requires it, and the
@@ -431,6 +433,17 @@ used `url` for: `CloudFileCache` names a cached download `<cache>/<hash16>/<segm
 Test-only (`#[cfg(test)]`). A deterministic xorshift64 so the differential tests
 replay identically on every machine. Not used by anything at runtime;
 `Uuid::new_v4` uses the OS entropy source.
+
+### `Utilities/keyword_definitions.rs`
+
+**What it does:** Context-aware keyword sets (`phf` maps in the binary's read-only data) that semantic analysis and error reporting look words up in.
+
+**Decisions:**
+- The lexer's own reserved words are not in these maps. They used to be a second `phf::Map` inside
+  `lexer.rs`; they are now `keyword_token`, a `match` on length and then text, because `phf` hashes
+  every key with SipHash-1-3 and that was about 7 percent of the lexer for a lookup that almost always
+  ends in "not a keyword". The comment in this file that described the lexer's map was stale and is
+  rewritten.
 
 ## Verification summary
 

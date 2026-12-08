@@ -1,0 +1,37 @@
+// Brought to u by MidManStudio
+// The game modes the host of a session can choose between, in the order the lobby cycles through them (the first is the one a game starts with).
+// A mode says how the players are split into teams and what happens to a player who is out. Players hurt each other, but never their own team: in a mode of
+// one team nobody can hurt anybody, in a mode where everybody is alone everybody can. Notes on writing this file are in docs/config.md; what a mode does in a
+// game is in docs/modes.md.
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "MidManStudio"
+  features -> "data"
+)
+
+@DATA(
+  config_version<int> = 1
+
+  // Every mode (plain ASCII only):
+  //   id, name        the id is how the game and the server's command line name it; the name is what the lobby and the HUD show
+  //   teams           0 = every player is alone (free for all); 1 to 4 = the players are dealt to that many teams, each new player to the team with the
+  //                   fewest players in it (the lowest on a tie). One team: they are on the same side, against the creatures
+  //   downed          1 = a player at 0 health is DOWNED: they crawl and bleed out (vitals.mdix) and a teammate can bring them back; 0 = they are out at once
+  //   respawn_secs    0 = a player who is out stays out (the audience, watching the others); above 0 they come back after this long, at the start, with full
+  //                   health and nothing in their hands but their fists
+  modes::
+    {
+      id = "team",
+      name = "TEAM",
+      teams = 1,
+      downed = 1,
+      respawn_secs = 0.0f
+    },
+    {
+      id = "ffa",
+      name = "FREE FOR ALL",
+      teams = 0,
+      downed = 0,
+      respawn_secs = 5.0f
+    }
+)

@@ -53,6 +53,8 @@
 #include "lobby/session_ui.h"
 #include "hud/cheat_panel.h"
 #include "lobby/play_hands.h"
+#include "lobby/play_fx.h"
+#include "lobby/touch_view.h"
 #include "lobby/play_ui.h"
 #include "security/tower_gindema.h"
 #include "net/net_session.h"
@@ -255,7 +257,7 @@ static void LobbyFrame(void)
             HostedGameName(gameName, sizeof gameName);
             uint32_t seed = (uint32_t)netNow * 2654435761u;
             if (seed == 0) seed = 1;
-            if (NetSession_Host(&g_session, NET_TRANSPORT_UDP, gameName, who, seed, netNow)) { BeginNetPlay(); g_screen = SCREEN_NET; }
+            if (NetSession_HostMode(&g_session, NET_TRANSPORT_UDP, gameName, who, seed, g_lobby.mode, netNow)) { BeginNetPlay(); g_screen = SCREEN_NET; }
             else { Lobby_SetNotice(&g_lobby, g_session.error); NetSession_Leave(&g_session); }
             break;
         }
@@ -316,6 +318,7 @@ static void NetWalkFrame(void)
     if (!g_walkBegun) {                                   // the first frame of the walk: the lights of the session's floor
         PlayUI_Begin(&g_session);
         PlayHands_Init(&g_hands);                         // the hands start as hands, as the server starts every player
+        PlayFx_Reset();                                   // no tracers and no hit marker from an earlier game
         CheatPanel_Reset();                               // and the cheat panel starts shut
         g_netLightingDirty = true;
         g_walkBegun = true;
@@ -328,10 +331,13 @@ static void NetWalkFrame(void)
     ictx.aimMode = TC_DEFAULT_AIM_MODE;
     ictx.slideAvailable = NetPlay_SlideShown(me);
     ictx.diveAvailable = NetPlay_DiveShown(me);
-    {   // USE exists when there is something to use it on: a weapon within reach on the floor, or a downed teammate within reach to heal (hold it)
-        uint8_t downedId;
-        ictx.useAvailable = NetClient_ItemInReach(&g_session.client, PICKUP_REACH, NULL) || NetClient_NearestDowned(&g_session.client, GetTime() * 1000.0, VitalsConfig_Get()->reviveRange, &downedId);
-        ictx.swapAvailable = Arsenal_OwnedCount(&g_hands.arsenal) > 1;                                  // more than one weapon held: SWAP exists
+    {   // USE, SWAP and RELOAD exist when there is something to use them on: the one answer the HUD draws from (lobby/touch_view.h)
+        HudView tv = { 0 };
+        SessionTouchView_Fill(&g_session.client, GetTime() * 1000.0, &tv);
+        ictx.useAvailable = tv.useShown;
+        ictx.swapAvailable = tv.weaponsOwned > 1;
+        ictx.reloadAvailable = tv.reloadShown;
+        ictx.dropAvailable = tv.dropShown;
     }
     { const UiRect lv = SessionUI_Leave(); ictx.blocked[ictx.blockedCount++] = lv; }
     if (g_session.client.cheats) ictx.blockedCount += CheatPanel_Blocked(&ictx.blocked[ictx.blockedCount], TC_MAX_BLOCKED - ictx.blockedCount);      // the cheat button, and the panel while it is open
@@ -339,8 +345,19 @@ static void NetWalkFrame(void)
     Input_Update(&ictx, &in);
     NetPlay_Input(&g_netPlay, &in, MAX_LOOK_PX);          // the view turns now; the commands go out at the tick
     const bool standing = me->health.isAlive && g_session.client.vit.status == NETV_ALIVE;       // not downed, not in the audience (docs/vitals.md)
-    PlayHands_Sync(&g_hands, g_session.client.gear.w0, g_session.client.gear.w1, g_session.client.gear.cur, g_session.client.gear.mag, g_session.client.gear.cond);   // what the server says is held
-    if (PlayHands_Update(&g_hands, dt, in.fire, standing)) AudioEvents_Melee(false);   // the player's own fists: shown at once; the server judges the blow (net_server.c, RunHands)
+    PlayHands_Sync(&g_hands, g_session.client.gear.w0, g_session.client.gear.w1, g_session.client.gear.cur, g_session.client.gear.mag, g_session.client.gear.cond, g_session.client.gear.ammo);   // what the server says is held
+    const WeaponDef *shotDef = NULL;                                                              // a shot of the player's own this frame: its tracers are flown once the camera is known
+    float shotSpread = 0.0f;
+    {   // the player's own hands and guns: shown at once; the server judges the blow and the shot (net_server.c, RunHands)
+        ArsenalEvents hev;
+        const float spreadBefore = Arsenal_SpreadDeg(&g_hands.arsenal);                           // the spread a shot uses is the gun's from before it heated
+        if (PlayHands_Update(&g_hands, dt, in.fire, in.reload, standing, &hev)) AudioEvents_Melee(false);
+        if (hev.shot && hev.def) { AudioEvents_Shot((int)hev.def->id); shotDef = hev.def; shotSpread = spreadBefore; }
+        if (hev.dryFire) AudioEvents_DryFire();
+        if (hev.reloadStart) AudioEvents_Reload(0);
+        if (hev.reloadRound) AudioEvents_Reload(1);
+        if (hev.reloadDone && hev.def) AudioEvents_Reload(hev.def->reloadPerRound ? 3 : 2);
+    }
     {
         static bool prevFire = false;                                                          // the audience: a tap of fire watches the next player
         if (g_session.client.vit.status == NETV_AUDIENCE && in.fire && !prevFire) NetPlay_SpectateNext(&g_netPlay, &g_session.client);
@@ -372,6 +389,18 @@ static void NetWalkFrame(void)
         AudioEvents_Movement(dt, PlayerSpeed(me), me->isGrounded, me->velocityY, me->sprinting, me->sliding, me->exhausted, me->health.isAlive);
     }
     Lighting_UpdateAround((float)GetTime(), cam.position.x, cam.position.z);
+    {   // tracers and the hit marker (docs/net_shots.md): the player's own shot at once, other players' from the server, the creatures' bodies for them to end on
+        if (shotDef) PlayFx_SpawnOwn(shotDef, &cam, &g_session.client.map, shotSpread);
+        NetFxShot fx[8];
+        const int nfx = NetClient_TakeFx(&g_session.client, fx, 8);
+        for (int i = 0; i < nfx; ++i) PlayFx_SpawnRemote(&fx[i]);
+        uint8_t hc, kc; bool killed;
+        NetClient_HitCounts(&g_session.client, &hc, &kc);
+        if (PlayFx_NoteHits(hc, kc, &killed)) AudioEvents_HitMarker(killed);                      // the server says an attack of theirs hurt a creature
+        NetMonsterView views[NET_MAX_MONSTERS];
+        PlayFx_SetBodies(views, NetClient_MonsterViews(&g_session.client, nowMs, views, NET_MAX_MONSTERS), g_session.client.map.seed, cam.position);
+        PlayFx_Step(dt, &g_session.client.map);
+    }
     BeginDrawing();
         ClearBackground(BLACK);
         Highp_Begin();
@@ -379,6 +408,7 @@ static void NetWalkFrame(void)
             ViewClip_Apply(&cam, WORLD_NEAR, WORLD_FAR);
             PlayUI_Draw3D(&g_session, &cam, nowMs);
             Highp_FlashlightOff();
+            DrawProjectilesSystem(cam.position);                                                  // the tracers: light that adds to what is behind it, after everything opaque
             if (standing) {                                   // the hands, over everything else in the 3D view, as in single play (not downed, not in the audience)
                 const AimFrame aim = Aim_FromCamera(&cam);
                 Viewmodel_Draw(&g_hands.arsenal, &aim, PlayHands_Walk01(PlayerSpeed(me), PLAYER_WALK_SPEED, me->isGrounded), (float)GetTime(), Lighting_AtPoint(me->position));
@@ -386,6 +416,11 @@ static void NetWalkFrame(void)
         EndMode3D();
         PlayUI_DrawTags(&g_session, &cam, nowMs);
         PlayUI_DrawOverlay(&g_session, Input_Scheme() == INPUT_SCHEME_KEYBOARD, g_leaveArmed > 0.0f);
+        {   // the hit marker: white for a hit, red for a kill
+            float hitM, killM;
+            PlayFx_Marker(dt, &hitM, &killM);
+            ScreenFx_DrawHitMarker(screenWidth, screenHeight, hitM, killM);
+        }
         Highp_End();
     EndDrawing();
 }
@@ -622,7 +657,7 @@ static void Frame(void)
             hv.alive = g_sim.player.health.isAlive; hv.sprinting = g_sim.player.sprinting; hv.sliding = g_sim.player.sliding; hv.exhausted = g_sim.player.exhausted;
             hv.hp = g_sim.player.health.hp; hv.maxHp = g_sim.player.health.maxHp;
             hv.stamina01 = g_sim.player.stamina / PLAYER_STAMINA_MAX;
-            hv.stim01 = g_sim.player.stimLeft / PLAYER_STIM_SECS;
+            hv.stim01 = g_sim.player.stimTotal > 0.0f ? g_sim.player.stimLeft / g_sim.player.stimTotal : 0.0f;
             hv.exhaustRecover01 = STAMINA_EXHAUST_RECOVER / PLAYER_STAMINA_MAX;
             hv.tooTiredToSlide = g_sim.player.stamina < STAMINA_SLIDE_COST;
             const WeaponDef *held = Weapon_Def(g_sim.arsenal.current);
@@ -702,6 +737,8 @@ int main(void)
     Characters_Register();            // and characters.mdix, the roster
     Swarm_Register();                 // and swarm.mdix, the worm swarm
     Vitals_Register();                // and vitals.mdix, how much a player in a session can take and how they come back
+    Items_Register();                 // and items.mdix, every item's name, text and numbers
+    Modes_Register();                 // and modes.mdix, the game modes a host can choose between
     GameConfig_Init();                // weapon and projectile numbers: the baked copy now, the .mdix files once the wasm is up
     CharSelect_Init(&g_charSel, Characters_Count());
     Lobby_Init(&g_lobby);                          // the game starts on the lobby

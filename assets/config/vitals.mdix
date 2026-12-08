@@ -1,0 +1,36 @@
+// How much a player in a session can take and how they come back: the health that regenerates, the extra health that does not, being downed, and being
+// healed by a teammate. Every number is a first guess to be tuned on the phones. What each does is in docs/vitals.md; notes on writing this file are in docs/config.md.
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "MidManStudio"
+  features -> "data"
+)
+
+@DATA(
+  config_version<int> = 1
+
+  //   max_health      the health that comes back by itself: it is never shown on the HUD (the screen's red edge and flash say how hurt you are)
+  //   max_extra       the most extra health a player can carry; the extra health takes damage FIRST, never regenerates, and is only given back by something
+  //                   like a medkit. It shows on the HUD only while there is some
+  //   start_extra     the extra health a player starts a floor with
+  //   regen_delay     seconds after the last hit before the health starts to come back
+  //   regen_rate      health a second while it does (it comes back to full)
+  //   bleed_secs      a player at 0 health is DOWNED and has this long before they are out of the match (the audience)
+  //   revive_secs     a teammate within revive_range who holds USE this long brings a downed player back up (it counts down while nobody is healing them)
+  //   revive_health   the share of max_health a revived player comes back with
+  //   revive_range    metres from the downed player a healer must be
+  //   body_radius     how wide a player is to the shot or the blow of another player: a cylinder standing on the floor, in metres
+  //   body_height     and how tall (the figure the others see is about 0.75 m, so a little more than that)
+  vitals:
+    max_health    = 100.0f,
+    max_extra     = 50.0f,
+    start_extra   = 0.0f,
+    regen_delay   = 6.0f,
+    regen_rate    = 12.0f,
+    bleed_secs    = 30.0f,
+    revive_secs   = 3.0f,
+    revive_health = 0.35f,
+    revive_range  = 2.0f,
+    body_radius   = 0.30f,
+    body_height   = 0.80f
+)

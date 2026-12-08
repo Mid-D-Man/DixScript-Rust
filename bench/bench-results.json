@@ -1,7 +1,7 @@
 {
-  "build": "52",
+  "build": "53",
   "branch": "master",
-  "commit": "d5dbcd7a",
+  "commit": "19766117",
   "date": "",
   "summary": {
     "total": 9,
@@ -16,90 +16,90 @@
           "group": "lexer_performance",
           "name": "small_10kb",
           "full_name": "lexer_throughput/lexer_performance/small_10kb",
-          "lower_ns": 47707.0,
-          "mean_ns": 47728.0,
-          "upper_ns": 47750.0,
-          "std_ns": 10.75
+          "lower_ns": 32134.0,
+          "mean_ns": 32476.0,
+          "upper_ns": 32866.0,
+          "std_ns": 183.0
         },
         {
           "suite": "lexer_throughput",
           "group": "lexer_performance",
           "name": "medium_100kb",
           "full_name": "lexer_throughput/lexer_performance/medium_100kb",
-          "lower_ns": 559570.0,
-          "mean_ns": 559820.0,
-          "upper_ns": 560070.0,
-          "std_ns": 125.0
+          "lower_ns": 378690.0,
+          "mean_ns": 380990.0,
+          "upper_ns": 383600.0,
+          "std_ns": 1227.5
         },
         {
           "suite": "lexer_throughput",
           "group": "lexer_performance",
           "name": "large_1mb",
           "full_name": "lexer_throughput/lexer_performance/large_1mb",
-          "lower_ns": 5787900.0,
-          "mean_ns": 5797300.0,
-          "upper_ns": 5809800.0,
-          "std_ns": 5475.0
+          "lower_ns": 3768700.0,
+          "mean_ns": 3787600.0,
+          "upper_ns": 3809500.0,
+          "std_ns": 10200.0
         },
         {
           "suite": "lexer_throughput",
           "group": "lexer_performance",
           "name": "string_heavy",
           "full_name": "lexer_throughput/lexer_performance/string_heavy",
-          "lower_ns": 392370.0,
-          "mean_ns": 392760.0,
-          "upper_ns": 393310.0,
-          "std_ns": 235.0
+          "lower_ns": 266270.0,
+          "mean_ns": 267320.0,
+          "upper_ns": 268390.0,
+          "std_ns": 530.0
         },
         {
           "suite": "lexer_throughput",
           "group": "lexer_performance",
           "name": "comment_heavy",
           "full_name": "lexer_throughput/lexer_performance/comment_heavy",
-          "lower_ns": 393690.0,
-          "mean_ns": 393920.0,
-          "upper_ns": 394200.0,
-          "std_ns": 127.5
+          "lower_ns": 264090.0,
+          "mean_ns": 265270.0,
+          "upper_ns": 266550.0,
+          "std_ns": 615.0
         },
         {
           "suite": "lexer_throughput",
           "group": "lexer_performance",
           "name": "quickfuncs_heavy",
           "full_name": "lexer_throughput/lexer_performance/quickfuncs_heavy",
-          "lower_ns": 421710.0,
-          "mean_ns": 422750.0,
-          "upper_ns": 424090.0,
-          "std_ns": 595.0
+          "lower_ns": 282190.0,
+          "mean_ns": 283090.0,
+          "upper_ns": 284050.0,
+          "std_ns": 465.0
         },
         {
           "suite": "lexer_throughput",
           "group": "lexer_performance",
           "name": "whitespace_heavy_simd",
           "full_name": "lexer_throughput/lexer_performance/whitespace_heavy_simd",
-          "lower_ns": 235280.0,
-          "mean_ns": 235370.0,
-          "upper_ns": 235480.0,
-          "std_ns": 50.0
+          "lower_ns": 160360.0,
+          "mean_ns": 161600.0,
+          "upper_ns": 162940.0,
+          "std_ns": 645.0
         },
         {
           "suite": "lexer_throughput",
           "group": "lexer_performance/error_strategy",
           "name": "strategy_halt",
           "full_name": "lexer_throughput/lexer_performance/error_strategy/strategy_halt",
-          "lower_ns": 553270.0,
-          "mean_ns": 553920.0,
-          "upper_ns": 554770.0,
-          "std_ns": 375.0
+          "lower_ns": 391540.0,
+          "mean_ns": 394640.0,
+          "upper_ns": 398460.0,
+          "std_ns": 1730.0
         },
         {
           "suite": "lexer_throughput",
           "group": "lexer_performance/error_strategy",
           "name": "strategy_continue",
           "full_name": "lexer_throughput/lexer_performance/error_strategy/strategy_continue",
-          "lower_ns": 554020.0,
-          "mean_ns": 555150.0,
-          "upper_ns": 557150.0,
-          "std_ns": 782.5
+          "lower_ns": 388160.0,
+          "mean_ns": 390030.0,
+          "upper_ns": 392360.0,
+          "std_ns": 1050.0
         }
       ]
     }

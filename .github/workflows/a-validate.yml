@@ -46,6 +46,13 @@ jobs:
       - name: Run tests
         run: cargo test -p dixscript
 
+      # `fast-lexer` stores short token text inside the token (one small `unsafe`
+      # block in TokenText::as_str). It is off by default, so nothing above builds
+      # it; this runs the whole suite against it. Output must be identical, which
+      # tests/lexer_golden.rs checks hash for hash.
+      - name: Run tests (fast-lexer feature)
+        run: cargo test -p dixscript --features fast-lexer
+
   msrv:
     name: MSRV (Rust 1.75)
     runs-on: ubuntu-latest
@@ -63,6 +70,9 @@ jobs:
 
       - name: Run tests on the MSRV toolchain
         run: cargo test -p dixscript
+
+      - name: Type check the fast-lexer feature on the MSRV toolchain
+        run: cargo check -p dixscript --all-targets --features fast-lexer
 
   build-minimal:
     name: Build (no default features)

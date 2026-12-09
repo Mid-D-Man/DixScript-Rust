@@ -304,7 +304,7 @@ impl<'a> ImportsSectionParser<'a> {
     fn parse_identifier(&mut self, missing_msg: &str) -> Option<String> {
         match &self.current().token_type {
             TokenType::Identifier(id) => {
-                let name = id.clone();
+                let name = id.to_string();
                 self.advance();
                 Some(name)
             }
@@ -319,12 +319,12 @@ impl<'a> ImportsSectionParser<'a> {
     fn parse_string_literal(&mut self) -> Option<String> {
         match &self.current().token_type {
             TokenType::String(s) => {
-                let v = s.clone();
+                let v = s.to_string();
                 self.advance();
                 Some(v)
             }
             TokenType::StringSingle(s) => {
-                let v = s.clone();
+                let v = s.to_string();
                 self.advance();
                 Some(v)
             }

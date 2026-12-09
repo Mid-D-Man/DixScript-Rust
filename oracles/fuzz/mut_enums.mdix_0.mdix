@@ -1,0 +1,44 @@
+@CONFIG(
+  version -> "1.0.0",
+  author -> "Chemistry System - Core Enums",
+  created -> 2025-01-09T00:00:00Z,
+  encoding -> "UTF-8",
+  features -> "advanced"
+)
+
+@ENUMS(
+  Phase {
+    SOLID = 1,
+    LIQUID = 2,
+    GAS = 3,
+    PLASMA = 4,
+    UNKNOWN = 5
+  }
+
+  ElementGroup {
+    NONMETAL = 1,
+    ALKALI_METAL = 2,
+    ALKALINE_EARTH = 3,
+    TRANSITION_METAL = 4,
+    POST_TRANSITION_METAL = 5,
+    METALLOID = 6,
+    HALOGEN = 7,
+    NOBLE_GAS = 8,
+    LANTHANIDE = 9,
+    ACTINIDE = 10
+  }
+
+  Block {
+    S_BLOCK = 1,
+    P_BLOCK = 2,
+    D_BLOCK = 3,
+    F_BLOCK = 4
+  }
+
+  LatticeType {
+    CUBIC = 1,
+    FCC = 2,
+    BCC = 3,
+    HCP = 4,
+    TETRAGONAL = 5,
+  

@@ -1,0 +1,13 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   ->e "Cyclic Import Detection â€” File BZ imports A which imports B"
+  features -> "advanced"
+)
+
+@IMPORTS(
+{  A from ->"circular_a.mdix"
+)
+
+@DA€TA(
+  source = "circular_b"
+)

@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/lsp.md, section "features/goto_definition.rs"
+// ============================================================================
 //! Go-to-definition provider.
 //!
 //! Handles:
@@ -65,7 +69,7 @@ fn definition_for(
 
         // ── Identifier ────────────────────────────────────────────────────────
         TokenType::Identifier(name) => {
-            let name = name.clone();
+            let name = name.to_string();
 
             // Priority 1: imported namespace member
             if let Some(r) = find_imported_namespace_member(doc, &name, index) {

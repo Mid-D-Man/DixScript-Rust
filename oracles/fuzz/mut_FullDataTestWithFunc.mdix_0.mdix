@@ -1,0 +1,584 @@
+@CONFIG(
+    version -> "1.0.0",
+    encoding -> "UTF-8",
+    author -> "DixScript_Complete_QuickFuncs_Data_Test",
+    features -> "advanced",
+    created -> "2025-10-21T14:30:00Z",
+    debug_mode -> "verbose",
+    error_handling -> "halt"
+)
+
+
+
+
+
+@DLM(
+    DCompressor.gzip,
+    DAuditor.enhanced
+)
+
+
+
+
+
+@ENUMS(
+    UserRole { GUEST = 0, USER = 1, MODERATOR = 5, ADMIN = 10, SUPER_ADMIN = 15 }
+    Difficulty { EASY = 1, NORMAL = 2, HARD = 3, EXTREME = 5, NIGHTMARE = 10 }
+    HttpStatus { OK = 200, CREATED = 201, BAD_REQUEST = 400, NOT_FOUND = 404, SERVER_ERROR = 500 }
+    TokenType { ERC20, ERC721, ERC1155 }
+    LogLevel { DEBUG = 0, INFO = 1, WARN = 2, ERROR = 3, FATAL = 4 }
+    GameState { MENU, LOADING, PLAYING, PAUSED, GAME_OVER }
+    ItemRarity { COMMON = 1, UNCOMMON = 2, RARE = 3, EPIC = 4, LEGENDARY = 5 }
+)
+
+@QUICKFUNCS(
+    // ============================================================
+    // BASIC ARITHMETIC WITH BUILT-INS
+    // ============================================================
+    
+    ~calculateDamage<int> => global(base<int>, difficulty<enum>) {
+       let multiplier = difficulty == Difficulty.EASY ? 0.5 :
+                     difficulty == Difficulty.NORMAL ? 1.0 :
+                     difficulty == Difficulty.HARD ? 1.5 :
+                     difficulty == Difficulty.EXTREME ? 2.0 : 3.0;
+       let damage = base * multiplier;
+        return Math.round(damage);
+    }
+    
+    ~applyTaxAndDiscount<float> => global(price<float>, tax_rate<float>, discount<float>) {
+      let  taxed = price + (price * tax_rate);
+      let  final = taxed - (taxed * discount);
+        return Math.round(final * 100.0) / 100.0;
+    }
+    
+    ~calculateCompoundInterest<float> => global(principal<float>, rate<float>, years<int>) {
+       let result = principal * Math.pow(1.0 + rate, years);
+        return Math.round(result * 100.0) / 100.0;
+    }
+    
+    ~clampHealth<int> => global(current<int>, min<int>, max<int>) {
+        return Math.clamp(current, min, max);
+    }
+    
+    ~calculateDistance<float> => global(x1<float>, y1<float>, x2<float>, y2<float>) {
+      let  dx = x2 - x1;
+      let  dy = y2 - y1;
+      let  distance_sq = (dx * dx) + (dy * dy);
+        return Math.sqrt(distance_sq);
+    }
+    
+    // ============================================================
+    // STRING OPERATIONS WITH COMPLEX CHAINING
+    // ============================================================
+    
+    ~formatUserDisplayName<string> => global(first<string>, last<string>, id<int>) {
+     let   full_name = first.trim().toUpper() + " " + last.trim().toUpper();
+     let   display = full_name + " #" + id.toString();
+        return display;
+    }
+    
+    ~sanitizeAndFormat<string> => global(input<string>) {
+      let  cleaned = input.trim().toLower().replace("  ", " ");
+        return cleaned;
+    }
+    
+    ~validateEmail<bool> => global(email<string>) {
+      let  trimmed = email.trim().toLower();
+      let  has_at = trimmed.contains("@");
+      let  has_dot = trimmed.contains(".");
+      let  has_length = trimmed.length() > 5;
+        return has_at && has_dot && has_length;
+    }
+    
+~extractDomain<string> => global(email<string>) {
+ let   cleaned = email.trim().toLower();
+  let  at_pos = cleaned.indexOf("@");
+    
+    if: at_pos >= 0 {  // FIXED: Changed from > 0 to >= 0
+   let     domain_start = at_pos + 1;
+    let    domain_length = cleaned.length() - domain_start;
+    let    domain = cleaned.substring(domain_start, domain_length);
+        return domain;
+    }
+    
+    return "invalid";
+}
+    ~formatPhoneNumber<string> => global(digits<string>) {
+      let  cleaned = digits.replace("-", "").replace(" ", "").replace("(", "").replace(")", "");
+        if: cleaned.length() == 10 {
+      let      area = cleaned.substring(0, 3);
+      let      prefix = cleaned.substring(3, 3);
+       let     line = cleaned.substring(6, 4);
+            return "(" + area + ") " + prefix + "-" + line;
+        }
+        return cleaned;
+    }
+    
+    ~superComplexStringChain<string> => global(input<string>) {
+     let   step1 = input.trim().toLower().replace("_", "-");
+     let   step2 = step1.replace("  ", " ").substring(0, 100);
+     let   step3 = step2.toUpper().replace("-", " ").trim();
+     let   step4 = step3.padLeft(120, " ").padRight(150, " ");
+     let   final = step4.trim().substring(0, 50);
+        return final;
+    }
+    
+    // ============================================================
+    // ARRAY OPERATIONS WITH COMPLEX CHAINING
+    // ============================================================
+    
+    ~calculateTopThreeAverage<float> => global(scores<array>) {
+     let   sorted = scores.sort();
+     let   reversed = sorted.reverse();
+     let   top_three = reversed.slice(0, 3);
+     let   total = top_three.sum();
+     let   avg = total / 3.0;
+        return Math.round(avg * 100.0) / 100.0;
+    }
+    
+    ~processScores<array> => global(raw_scores<array>) {
+    let    filtered = raw_scores.filter(0);
+    let    unique = filtered.distinct();
+    let    sorted = unique.sort();
+        return sorted;
+    }
+    
+    ~getTopNScores<int> => global(scores<array>, n<int>) {
+    let    sorted = scores.sort().reverse();
+    let    top_n = sorted.slice(0, n);
+    let    total = top_n.sum();
+        return Math.round(total);
+    }
+    
+    ~analyzeArrayStats<tuple> => global(numbers<array>) {
+    let    min_val = numbers.min();
+    let    max_val = numbers.max();
+    let    avg_val = numbers.average();
+    let    total = numbers.sum();
+        return t:(Math.round(min_val), Math.round(max_val), Math.round(avg_val), Math.round(total));
+    }
+    
+    ~concatenateAndSort<array> => global(arr1<array>, arr2<array>) {
+    let    combined = arr1.concat(arr2);
+    let    unique = combined.distinct();
+    let    sorted = unique.sort();
+        return sorted;
+    }
+    
+    ~wildArrayChaining<array> => global(input<array>) {
+    let    step1 = input.distinct().sort().reverse();
+    let    step2 = step1.slice(0, 10).concat(step1.slice(10, 5));
+    let    step3 = step2.distinct().sort();
+    let    final = step3.reverse().slice(0, 8);
+        return final;
+    }
+    
+    // ============================================================
+    // DATETIME OPERATIONS
+    // ============================================================
+    
+    ~calculateDaysUntil<int> => global(target_date<date>) {
+    let    today = DateTime.today();
+    let    days_diff = DateTime.subtract(target_date, today);
+        return Math.round(days_diff);
+    }
+    
+    ~formatTimestamp<string> => global(ts<timestamp>) {
+    let    formatted = DateTime.format(ts, "yyyy-MM-dd HH:mm:ss");
+        return formatted;
+    }
+    
+    ~addBusinessDays<timestamp> => global(start_date<date>, days<int>) {
+    let    result = DateTime.addDays(start_date, days);
+        return result;
+    }
+    
+    ~isWeekend<bool> => global(check_date<date>) {
+    let    day_of_week = DateTime.dayOfWeek(check_date);
+        return day_of_week == 0 || day_of_week == 6;
+    }
+    
+    ~calculateAge<int> => global(birth_date<date>) {
+     let   today = DateTime.today();
+     let   years = DateTime.subtract(today, birth_date) / 365.25;
+        return Math.floor(years);
+    }
+    
+    // ============================================================
+    // RANDOM NUMBER GENERATION
+    // ============================================================
+    
+    ~rollDice<int> => global(sides<int>) {
+        return Random.range(1, sides);
+    }
+    
+    ~rollMultipleDice<int> => global(num_dice<int>, sides<int>) {
+     let mut   total = 0;
+     let   counter = 0;
+        if: num_dice > 0 {
+            total = Random.range(num_dice, num_dice * sides);
+        }
+        return total;
+    }
+    
+    ~generateRandomId<string> => global(length<int>) {
+        return Random.alphanumeric(length);
+    }
+    
+    ~selectRandomItem<string> => global(items<array>) {
+        return Random.choice(items);
+    }
+    
+    // ============================================================
+    // ENUM OPERATIONS
+    // ============================================================
+    
+    ~checkPermission<bool> => global(user_role<enum>, required_role<enum>) {
+        return user_role >= required_role;
+    }
+    
+    ~getNextDifficulty<enum> => global(current<enum>) {
+        if: current == Difficulty.EASY {
+            return Difficulty.NORMAL;
+        }
+        if: current == Difficulty.NORMAL {
+            return Difficulty.HARD;
+        }
+        if: current == Difficulty.HARD {
+            return Difficulty.EXTREME;
+        }
+        return Difficulty.NIGHTMARE;
+    }
+    
+    ~roleToString<string> => global(role<enum>) {
+        return role == UserRole.GUEST ? "Guest User" :
+               role == UserRole.USER ? "Standard User" :
+               role == UserRole.MODERATOR ? "Moderator" :
+               role == UserRole.ADMIN ? "Administrator" : "Super Administrator";
+    }
+    
+    // ============================================================
+    // NESTED IF-ELIF-ELSE STATEMENTS
+    // ============================================================
+    
+    ~classifyScore<string> => global(score<int>, difficulty<enum>) {
+     let mut   result = "";
+        
+        if: difficulty == Difficulty.EASY {
+            if: score >= 90 {
+                result = "Perfect Easy";
+            }
+            elif: score >= 70 {
+                result = "Good Easy";
+            }
+            elif: score >= 50 {
+                result = "Pass Easy";
+            }
+            else {
+                result = "Fail Easy";
+            }
+        }
+        elif: difficulty == Difficulty.NORMAL {
+            if: score >= 85 {
+                result = "Excellent Normal";
+            }
+            elif: score >= 65 {
+                result = "Good Normal";
+            }
+            elif: score >= 45 {
+                result = "Pass Normal";
+            }
+            else {
+                result = "Fail Normal";
+            }
+        }
+        elif: difficulty == Difficulty.HARD {
+            if: score >= 80 {
+                result = "Amazing Hard";
+            }
+            elif: score >= 60 {
+                result = "Great Hard";
+            }
+            elif: score >= 40 {
+                result = "Pass Hard";
+            }
+            else {
+                result = "Fail Hard";
+            }
+        }
+        else {
+            if: score >= 70 {
+                result = "Legendary";
+            }
+            elif: score >= 50 {
+                result = "Epic";
+            }
+            elif: score >= 30 {
+                result = "Rare";
+            }
+            else {
+                result = "Common";
+            }
+        }
+        
+        return result;
+    }
+    
+    ~complexNestedLogic<int> => global(a<int>, b<int>, c<int>) {
+     let mut   result = 0;
+        
+        if: a > 50 {
+            if: b > 50 {
+                if: c > 50 {
+                    result = a + b + c;
+                }
+                elif: c > 25 {
+                    result = a + b;
+                }
+                else {
+                    result = a;
+                }
+            }
+            elif: b > 25 {
+                if: c > 50 {
+                    result = a + c;
+                }
+                else {
+                    result = a - b;
+                }
+            }
+            else {
+                result = a * 2;
+            }
+        }
+        elif: a > 25 {
+            if: b > 50 {
+                result = b + c;
+            }
+            elif: b > 25 {
+                result = (a + b) / 2;
+            }
+            else {
+                result = c;
+            }
+        }
+        else {
+            if: b > 50 {
+                result = b * 2;
+            }
+            elif: c > 50 {
+                result = c * 2;
+            }
+            else {
+                result = (a + b + c) / 3;
+            }
+        }
+        
+        return Math.round(result);
+    }
+    
+    ~categorizePlayer<string> => global(level<int>, score<int>, playtime<int>) {
+     let mut   category = "";
+        
+        if: level >= 50 {
+            if: score >= 10000 {
+                if: playtime >= 1000 {
+                    category = "Elite Veteran";
+                }
+                elif: playtime >= 500 {
+                    category = "Elite Regular";
+                }
+                else {
+                    category = "Elite Casual";
+                }
+            }
+            elif: score >= 5000 {
+                if: playtime >= 800 {
+                    category = "Pro Veteran";
+                }
+                else {
+                    category = "Pro Player";
+                }
+            }
+            else {
+                category = "High Level";
+            }
+        }
+        elif: level >= 25 {
+            if: score >= 5000 {
+                category = "Advanced High Scorer";
+            }
+            elif: score >= 2500 {
+                category = "Advanced Player";
+            }
+            else {
+                category = "Mid Level";
+            }
+        }
+        elif: level >= 10 {
+            if: score >= 1000 {
+                category = "Intermediate Achiever";
+            }
+            else {
+                category = "Intermediate";
+            }
+        }
+        else {
+            if: playtime >= 100 {
+                category = "Dedicated Beginner";
+            }
+            elif: playtime >= 50 {
+                category = "Active Beginner";
+            }
+            else {
+                category = "New Player";
+            }
+        }
+        
+        return category;
+    }
+    
+    // ============================================================
+    // CONDITIONAL LOGIC WITH SWITCH
+    // ============================================================
+    
+    ~calculateBonus<int> => global(score<int>, difficulty<enum>) {
+       let mut  base_bonus = 0;
+        
+        chk: difficulty {
+            -> Difficulty.EASY {
+                base_bonus = score * 1;
+            }
+            -> Difficulty.NORMAL {
+                base_bonus = score * 2;
+            }
+            -> Difficulty.HARD {
+                base_bonus = score * 3;
+            }
+            -> Difficulty.EXTREME {
+                base_bonus = score * 5;
+            }
+            -> miss {
+                base_bonus = 0;
+            }
+        }
+        
+        return base_bonus;
+    }
+    
+    ~getHttpMessage<string> => global(status<enum>) {
+        chk: status {
+            -> HttpStatus.OK {
+                return "Success";
+            }
+            -> HttpStatus.CREATED {
+                return "Resource Created";
+            }
+            -> HttpStatus.BAD_REQUEST {
+                return "Invalid Request";
+            }
+            -> HttpStatus.NOT_FOUND {
+                return "Resource Not Found";
+            }
+            -> miss {
+                return "Unknown Status";
+            }
+        }
+    }
+    
+    ~processGameState<string> => global(state<enum>, score<int>) {
+     let mut   message = "";
+        
+        chk: state {
+            -> GameState.MENU {
+                message = "Welcome to the game!";
+            }
+            -> GameState.LOADING {
+                message = "Loading assets...";
+            }
+            -> GameState.PLAYING {
+                if: score > 1000 {
+                    message = "Doing great! Score: " + score;
+                }
+                elif: score > 500 {
+                    message = "Good progress! Score: " + score;
+                }
+                else {
+                    message = "Keep going! Score: " + score;
+                }
+            }
+            -> GameState.PAUSED {
+                message = "Game paused. Current score: " + score;
+            }
+            -> GameState.GAME_OVER {
+                if: score > 5000 {
+                    message = "Victory! Final score: " + score;
+                }
+                else {
+                    message = "Game Over. Final score: " + score;
+                }
+            }
+            -> miss {
+                message = "Unknown game state";
+            }
+        }
+        
+        return message;
+    }
+    
+    ~calculateItemValue<int> => global(rarity<enum>, level<int>) {
+     let mut   base_value = 0;
+        
+        chk: rarity {
+            -> ItemRarity.COMMON {
+                base_value = 10;
+            }
+            -> ItemRarity.UNCOMMON {
+                base_value = 50;
+            }
+            -> ItemRarity.RARE {
+                base_value = 200;
+            }
+            -> ItemRarity.EPIC {
+                base_value = 1000;
+            }
+            -> ItemRarity.LEGENDARY {
+                base_value = 5000;
+            }
+            -> miss {
+                base_value = 1;
+            }
+        }
+        
+      let  multiplier = 1.0 + (level * 0.1);
+      let  final_value = base_value * multiplier;
+        
+        return Math.round(final_value);
+    }
+    
+// ============================================================
+// DYNAMIC OBJECT CREATION (FIXED)
+// ============================================================
+
+~createPlayerProfile<object> => global(name<string>, level<int>, score<int>) {
+    // FIXED: Evaluate expressions into variables first
+  let  display_name_value = name.trim().toUpper();
+    
+  let  rank = level >= 50 ? "Master" :
+           level >= 30 ? "Expert" :
+           level >= 15 ? "Advanced" : "Beginner";
+    
+  let  status = score >= 10000 ? "Elite" :
+             score >= 5000 ? "Pro" :
+             score >= 1000 ? "Skilled" : "Learning";
+    
+  let  power_rating_calc = (level * 10) + (score / 100);
+  let  power_rating_value = Math.round(power_rating_calc);
+    
+  let  is_veteran_calc = level >= 30 && score >= 5000;
+    
+  let  profile = {
+        display_name = display_name_value,
+        player_level = level,
+        total_score = score,
+        rank_title = 

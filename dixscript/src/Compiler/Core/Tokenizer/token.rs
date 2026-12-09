@@ -4,6 +4,8 @@
 // ============================================================================
 use std::fmt;
 
+use super::token_text::TokenText;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SectionId {
     #[default]
@@ -89,7 +91,7 @@ pub enum TokenType {
     BitwiseOp(&'static str),           // ^  &  |  <<  >>  >_<  ~?  &=  |=  ^=  <<=  >>=
 
     // ── Literals ──────────────────────────────────────────────────────────────
-    Identifier(String),
+    Identifier(TokenText),
     Integer(i32),
     /// 64-bit integer literal.
     /// Emitted for: `L`/`l`-suffixed decimals, hex, or binary; plain decimals
@@ -98,9 +100,9 @@ pub enum TokenType {
     Float(f32),          // decimal with `.` + `f`/`F` suffix, or integer + `f`/`F`
     Double(f64),         // decimal with `.` and no suffix
     ScientificNotation(f64),  // decimal with `e`/`E` exponent, no `f` suffix
-    String(String),           // "…"
-    StringSingle(String),     // '…'
-    InterpolatedString(String), // $"…" or $'…'  (only inside advanced sections)
+    String(TokenText),           // "…"
+    StringSingle(TokenText),     // '…'
+    InterpolatedString(TokenText), // $"…" or $'…'  (only inside advanced sections)
     Bool(bool),               // keyword `true` / `false`
 
     // ── Single-character symbols ──────────────────────────────────────────────
@@ -155,7 +157,7 @@ pub enum TokenType {
     RawContent { tag: String, start: usize, end: usize },
 
     // ── Diagnostic / structural ───────────────────────────────────────────────
-    Comment(String),
+    Comment(TokenText),
     Error(String),
     EndOfFile,
 }
@@ -309,16 +311,16 @@ impl Token {
             TokenType::ComparisonOp(co)        => co.to_string(),
             TokenType::LogicalOp(lo)           => lo.to_string(),
             TokenType::BitwiseOp(bo)           => bo.to_string(),
-            TokenType::Identifier(i)           => i.clone(),
+            TokenType::Identifier(i)           => i.to_string(),
             TokenType::Integer(i)              => i.to_string(),
             TokenType::Long(l)                 => format!("{}L", l),
             TokenType::Float(f)                => f.to_string(),
             TokenType::Double(d)               => d.to_string(),
             TokenType::ScientificNotation(sn)  => format!("{:e}", sn),
-            TokenType::String(s)               => s.clone(),
-            TokenType::StringSingle(ss)        => ss.clone(),
+            TokenType::String(s)               => s.to_string(),
+            TokenType::StringSingle(ss)        => ss.to_string(),
             TokenType::Bool(b)                 => b.to_string().to_lowercase(),
-            TokenType::InterpolatedString(ist) => ist.clone(),
+            TokenType::InterpolatedString(ist) => ist.to_string(),
             TokenType::Symbol(s)               => s.to_string(),
             TokenType::HexColor(hc)            => hc.clone(),
             TokenType::Date(d)                 => d.clone(),
@@ -329,7 +331,7 @@ impl Token {
             TokenType::BlobConstructor(bc)     => format!("b:{}", bc),
             TokenType::TupleConstructor(tc)    => format!("t:{}", tc),
             TokenType::RegexConstructor(rc)    => format!("r:{}", rc),
-            TokenType::Comment(c)              => c.clone(),
+            TokenType::Comment(c)              => c.to_string(),
             TokenType::Error(e)                => e.clone(),
             TokenType::EndOfFile               => "EOF".to_string(),
             _ => self.token_type.to_string(),

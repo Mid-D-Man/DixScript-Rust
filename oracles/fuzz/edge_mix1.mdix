@@ -1,0 +1,10 @@
+@DATA(
+  name = "Test",
+  count = 42,
+  ratio = 3.14,
+  flag = true,
+  nothing = null,
+  list = [1, 2, 3],
+  when = 2024-06-01,
+  color = #FF00AA
+)

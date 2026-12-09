@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/lsp.md, section "features/hover.rs"
+// ============================================================================
 //! Hover provider.
 //!
 //! ## Changes from previous version
@@ -279,7 +283,7 @@ fn infer_close_paren_dix_type(
     }
 
     let func_name = match &tokens.get(name_idx)?.token_type {
-        TokenType::Identifier(n) => n.clone(),
+        TokenType::Identifier(n) => n.to_string(),
         _ => return None,
     };
 
@@ -530,11 +534,11 @@ fn hover_imported_enum_field_at(
     let dot1     = doc.tokens.get(token_index - 1)?;
     if !matches!(dot1.token_type, TokenType::Symbol('.')) { return None; }
     let enum_tok = doc.tokens.get(token_index - 2)?;
-    let enum_name = match &enum_tok.token_type { TokenType::Identifier(n) => n.clone(), _ => return None };
+    let enum_name = match &enum_tok.token_type { TokenType::Identifier(n) => n.to_string(), _ => return None };
     let dot2     = doc.tokens.get(token_index - 3)?;
     if !matches!(dot2.token_type, TokenType::Symbol('.')) { return None; }
     let ns_tok   = doc.tokens.get(token_index - 4)?;
-    let namespace_name = match &ns_tok.token_type { TokenType::Identifier(n) => n.clone(), _ => return None };
+    let namespace_name = match &ns_tok.token_type { TokenType::Identifier(n) => n.to_string(), _ => return None };
 
     let st     = doc.semantic_result.as_ref()?.symbol_table.as_ref()?;
     let ns     = st.try_get_namespace(&namespace_name)?;
@@ -1740,7 +1744,7 @@ fn token_value_len(token: &Token) -> usize {
 fn find_adjacent_string(tokens: &[Token], start_index: usize) -> Option<String> {
     for token in tokens.iter().skip(start_index + 1).take(5) {
         match &token.token_type {
-            TokenType::String(s) | TokenType::StringSingle(s) => return Some(s.clone()),
+            TokenType::String(s) | TokenType::StringSingle(s) => return Some(s.to_string()),
             TokenType::SectionData | TokenType::EndOfFile      => break,
             _ => {}
         }
@@ -1758,7 +1762,7 @@ fn extract_doc_comment_for_func(tokens: &[Token], func_def_line: usize) -> Optio
             if let TokenType::Comment(c) = &t.token_type {
                 let newlines = c.chars().filter(|&ch| ch == '\n').count();
                 let end_line = t.line + newlines;
-                if end_line < func_def_line { return Some((t.line, end_line, c.clone())); }
+                if end_line < func_def_line { return Some((t.line, end_line, c.to_string())); }
             }
             None
         })

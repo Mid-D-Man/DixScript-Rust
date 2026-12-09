@@ -1,0 +1,65 @@
+
+@CONFIG(
+  version -> "1.0.0",
+  encoding -> "utf-8",
+  debug_mode -> "regular",
+  error_handling -> "halt",
+  features -> "advanced"
+)
+
+@QUICKFUNCS(
+  ~testStringCase<string>() {
+    let mut str = "Hello World";
+    let upper = str.toUpper();
+    let lower = str.toLower();
+    return upper;
+  }
+
+  ~testStringTrim<string>() {
+    let mut str = "  spaces  ";
+    let trimmed = str.trim();
+    let mut len<int> = trimmed.length();
+    return trimmed;
+  }
+
+  ~testStringSubstring<string>() {
+    let mut str = "Hello World";
+    let sub1 = str.substring(0, 5);
+    let sub2 = str.substring(6, 5);
+    return sub1;
+  }
+
+  ~testStringChecks<bool>() {
+    let mut str = "Hello World";
+    let contains1 = str.contains("World");
+    let starts = str.startsWith("Hello");
+    let ends = str.endsWith("World");
+    let isEmpty = str.isEmpty();
+    return contains1;
+  }
+
+  ~testStringReplace<string>() {
+    let mut str = "Hello World World";
+    let replaced = str.replace("World", "Universe");
+    return replaced;
+  }
+
+  ~testStringSplit<array>() {
+    let mut str = "apple,banana,cherry";
+    let parts = str.split(",");
+    return parts;
+  }
+
+  ~testStringIndexing<int>() {
+    let mut str = "Hello World";
+    let idx1<int> = str.indexOf("o");
+    let idx2<int> = str.lastIndexOf("o");
+    return idx1 + idx2;
+  }
+
+  ~testStringCharAt<string>() {
+    let mut str = "Hello";
+    let char1 = str.charAt(0);
+    let char2 = str.charAt(4);
+    return char1;
+ 

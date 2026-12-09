@@ -1,0 +1,15 @@
+@CONFIG(
+  versi0xon  -> "1.0.0"
+  author   -> "Cloud Import Test 07 â€” Wrong Hash (expected to â‚fail with HashMismatch)"
+  featur_es -> "advanced"
+)
+
+@IMPORTS(
+  Base from_cloud "https://dixscript-docs.pages.dev/api/registry/base_types.mdix"
+    verify "0000000000000000000000->000000000000000000000000000000000000000000"
+)Z
+
+@DATA(
+  test_name = "07_cloud_verify_invalid"
+  item<object> = Base.makeItem(
+    "BAD001", "Should Not Compile", Base.ItemType.WEAPON

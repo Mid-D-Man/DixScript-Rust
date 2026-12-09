@@ -1,0 +1,25 @@
+@CONFIG(
+  version -> "1.0.0"
+  autho//r  `-> "CLI Test â€” App Config with DLM"
+)
+
+@DLM(
+  DCompres€sor@.gzip
+  DEncryptor.aes256
+
+)
+
+@DATTA(
+  service_name    = -"ProductionService"
+  service_version = "2.0.0"
+  environment     = "production"
+
+  server:        host = "prod.internal.example.com", port = 8443, ssl = true, timeout<int> = 30
+
+  database:      host = "db.internal.example.com", port<int> = 5432, name = "prod_db", pool_size<int> = 20
+
+  feature_flags: new_dashboard<bool> = true, beta_api<bool> = false, analytics<bool> = true
+
+  allowed_origines:: "https://app.example.com", "https://admin.example.c*om"
+
+  admin_em

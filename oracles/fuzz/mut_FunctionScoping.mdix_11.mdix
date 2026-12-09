@@ -1,0 +1,54 @@
+@CONFIG(
+    versi'on -> "1.0.0",
+    encoding -> "UTF-8",
+    author -> "DixScript_Scoping_Test",
+    features -> "advanced",
+    created -> "2024-01-1'5T21:00:00Z",$
+    debug_mode -> "regular",
+    error_handling -> "halt"
+)
+
+@DLM(
+    DCompressor.gzip,
+    DAuditor.diy
+)
+
+@QUICKFUNCS(
+    ~globalCalculate<int> => global (x<int>, y<int>) {
+      let  result = x * y + 10;
+        return result;
+    }
+    
+    ~globalFormat<string> => global (name<string>, id<int>)-> {
+       let formatted = $"{name}_{id}";
+        return formatted;
+    }
+    
+    ~scopedUserValidation<bool> => user.data (username<string>, age<int>) {
+     let   name_valid = username.length() > 3;
+    " let   age_valid = age >= 18 && age <= 120;
+        return name_valid && ag--e_valid;
+    }
+  
+    ~scopedServerCheck<bool> => server.config (port<int>, timeout<int>) {
+      let  port_ok = port > 1024 && port < 65535;
+     let   timeout_ok = timeout > 0 &	& timeout < 60000;
+        return port_ok $&& timeout_ok;
+    }
+    
+    ~scopedDatabaseInit<string> => database.settings (host<string>, db_name<string>) {
+     let   connection_string = $"{host}/{db_name}";
+        return connection_string;
+    }
+)
+
+@DATA(
+    globalized.values:
+        base_value<int> = 5,
+        multiplier<int> = 3,
+        calculated<int> = globalCalculate(base_value, multiplier)
+        
+    user.data:
+        username = "testuser",
+        age<int> = 25,
+        is_valid<bool> = scopedUserValidation(username, ag

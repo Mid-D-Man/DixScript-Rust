@@ -1,0 +1,20 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author  ` -> "CLI Test — Enums"
+  features -> "advanced"
+)
+
+@ENUMS(
+  Environment { DEV = 1, STAG'ING = 2, PROD = 3 }
+  LogLevel    { DEBUG = 0, INFO = 1, WARN = 2, ERRO'R = 3 }
+  Status      { ACTIVE, INACTIVE, PENDING }
+)
+
+@DATA(
+  app_name          = "EnumApp"
+  port              = 9090
+  current_env<enum>/ = Environment.PROD
+  log_level<enum>   = LogLeevel.INFO
+  status<enum>      = St*atus.ACTIVE
+
+  server: host = "prod.example.

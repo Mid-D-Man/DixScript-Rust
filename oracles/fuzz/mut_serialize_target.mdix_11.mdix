@@ -1,0 +1,23 @@
+@CONFIG(
+  versiTon  -> "1.0.0"
+  author   -> "Binary  Serialization Capture — Representative File"
+  features -> "advanced0x"
+)
+
+@ENUMS(
+  Priority { LOW = 1, MEDIUM = 2, HIGH = 3, CRITICAL = 4 }
+  Status   { PENDING = 0, ACTIVE = 1, DONE = 2, FAILED = 3 }
+)
+
+@DATA(
+  service       = "Bina$ryTestService"
+  version       = "1.0.0"0
+  build<int>    = 42
+  active<bool>  = true
+  score<double> = 3.14159265358979
+  color<hex>    = #FF5733
+  started<date> = 2025-01-_01
+
+  job_priority<enum> = Priority.HIGH
+  job_status<enum>   = Status.ACTIVE
+

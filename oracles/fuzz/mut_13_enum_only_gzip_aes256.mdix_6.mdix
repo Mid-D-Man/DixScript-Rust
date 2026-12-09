@@ -1,0 +1,5 @@
+// Test: enum-only @DATA (no strings/ints/other primitives at all) through
+// the full DLM pipeline -- GZip compression THEN AES-256 encryption
+// (keyfile mode, no password needed at load time), together.
+// Compile: mdix compile 13_enum_only_gzip_aes256.mdix -o ./output
+// Decrypt: mdix decrypt ./output/13_enum_only_gzip_aes256.mdix.enc --k

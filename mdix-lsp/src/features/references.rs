@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/lsp.md, section "features/references.rs"
+// ============================================================================
 //! Find-all-references provider.
 //!
 //! Returns every location in the document where the symbol under the cursor
@@ -48,7 +52,7 @@ fn provide_inner(
 
     let locations: Vec<Location> = match &token.token_type {
         TokenType::Identifier(name) => {
-            let name     = name.clone();
+            let name     = name.to_string();
             let is_param = is_parameter(doc, &name, token.section);
             collect_identifier_locations(&doc.tokens, &name, is_param, uri)
         }

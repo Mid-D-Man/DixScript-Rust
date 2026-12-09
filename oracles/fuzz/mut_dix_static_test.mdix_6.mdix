@@ -1,0 +1,18 @@
+@CONFIG(
+    version -> "1.0.0",
+    encoding -> "utf-8",
+    debug_mode -> "regular",
+    error_handling -> "halt",
+    features -> "advanced"
+)
+
+@QUICKFUNCS(
+    ~testDixFormat<string>() {
+        let msg1 = Dix.Format("Hello {0}!", "World");
+        let msg2 = Dix.Format("Count: {0}, Price: {1}", 42, 19.99);
+        let msg3 = Dix.Format("{0} + {1} = {2}", 10, 20, 30);
+        return msg1;
+    }
+     ~testDixFormatMulti<tuple>() {
+            let msg1 = Dix.Format("Hello {0}!", "World");
+           

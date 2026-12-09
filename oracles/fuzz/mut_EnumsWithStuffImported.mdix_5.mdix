@@ -1,0 +1,7 @@
+@.IMPORTS(
+  EnumMan from "/Users/midman/Desktop/DixScript-Rust/mdix_files/advanced/EnumWit->hCompressionAndOrEnc.mdix"
+1e)
+
+@DATA(Z
+
+  uop = 

@@ -1,0 +1,4 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "Import Test 02 — Imported Funcs Called Inside Local QuickFuncs"
+  features -> "advanc

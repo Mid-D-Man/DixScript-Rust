@@ -1,0 +1,46 @@
+@CONFIG(
+    version -> "1.0.0",
+    encoding -> "utf-8",
+    debug_mode -> "regular",
+    error_handling -> "halt",
+    features -> "advanced"
+)
+
+@QUICKFUNCS(
+    ~testGuidCreation<string>() {
+        let guid1 = Guid.new();
+        let guid2 = Guid.new();
+        let empty = Guid.empty();
+        return guid1;
+    }
+
+    ~testGuidParsing<string>() {
+        let validGuid = "550e8400-e29b-41d4-a716-446655440000";
+        let parsed = Guid.parse(validGuid);
+        let tryParsed = Guid.tryParse(validGuid);
+        return parsed;
+    }
+
+    ~testGuidValidation<bool>() {
+        let valid = "550e8400-e29b-41d4-a716-446655440000";
+        let invalid = "not-a-guid";
+        let isValid1 = Guid.validate(valid);
+        let isValid2 = Guid.validate(invalid);
+        return isValid1;
+    }
+
+    ~testGuidFormatting<string>() {
+        let guid = Guid.parse("550e8400-e29b-41d4-a716-446655440000");
+        let formatN = Guid.format(guid, "N");
+        let formatD = Guid.format(guid, "D");
+        let formatB = Guid.format(guid, "B");
+        let formatP = Guid.format(guid, "P");
+        return formatD;
+    }
+
+    ~testGuidBytes<array>() {
+        let guid = Guid.new();
+        let bytes = Guid.toBytes(guid);
+        let reconstructed = Guid.fromBytes(bytes);
+        return bytes;
+    }

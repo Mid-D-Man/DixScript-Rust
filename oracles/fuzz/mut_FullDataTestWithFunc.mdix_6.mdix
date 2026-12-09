@@ -1,0 +1,117 @@
+@CONFIG(
+    version -> "1.0.0",
+    encoding -> "UTF-8",
+    author -> "DixScript_Complete_QuickFuncs_Data_Test",
+    features -> "advanced",
+    created -> "2025-10-21T14:30:00Z",
+    debug_mode -> "verbose",
+    error_handling -> "halt"
+)
+
+
+
+
+
+@DLM(
+    DCompressor.gzip,
+    DAuditor.enhanced
+)
+
+
+
+
+
+@ENUMS(
+    UserRole { GUEST = 0, USER = 1, MODERATOR = 5, ADMIN = 10, SUPER_ADMIN = 15 }
+    Difficulty { EASY = 1, NORMAL = 2, HARD = 3, EXTREME = 5, NIGHTMARE = 10 }
+    HttpStatus { OK = 200, CREATED = 201, BAD_REQUEST = 400, NOT_FOUND = 404, SERVER_ERROR = 500 }
+    TokenType { ERC20, ERC721, ERC1155 }
+    LogLevel { DEBUG = 0, INFO = 1, WARN = 2, ERROR = 3, FATAL = 4 }
+    GameState { MENU, LOADING, PLAYING, PAUSED, GAME_OVER }
+    ItemRarity { COMMON = 1, UNCOMMON = 2, RARE = 3, EPIC = 4, LEGENDARY = 5 }
+)
+
+@QUICKFUNCS(
+    // ============================================================
+    // BASIC ARITHMETIC WITH BUILT-INS
+    // ============================================================
+    
+    ~calculateDamage<int> => global(base<int>, difficulty<enum>) {
+       let multiplier = difficulty == Difficulty.EASY ? 0.5 :
+                     difficulty == Difficulty.NORMAL ? 1.0 :
+                     difficulty == Difficulty.HARD ? 1.5 :
+                     difficulty == Difficulty.EXTREME ? 2.0 : 3.0;
+       let damage = base * multiplier;
+        return Math.round(damage);
+    }
+    
+    ~applyTaxAndDiscount<float> => global(price<float>, tax_rate<float>, discount<float>) {
+      let  taxed = price + (price * tax_rate);
+      let  final = taxed - (taxed * discount);
+        return Math.round(final * 100.0) / 100.0;
+    }
+    
+    ~calculateCompoundInterest<float> => global(principal<float>, rate<float>, years<int>) {
+       let result = principal * Math.pow(1.0 + rate, years);
+        return Math.round(result * 100.0) / 100.0;
+    }
+    
+    ~clampHealth<int> => global(current<int>, min<int>, max<int>) {
+        return Math.clamp(current, min, max);
+    }
+    
+    ~calculateDistance<float> => global(x1<float>, y1<float>, x2<float>, y2<float>) {
+      let  dx = x2 - x1;
+      let  dy = y2 - y1;
+      let  distance_sq = (dx * dx) + (dy * dy);
+        return Math.sqrt(distance_sq);
+    }
+    
+    // ============================================================
+    // STRING OPERATIONS WITH COMPLEX CHAINING
+    // ============================================================
+    
+    ~formatUserDisplayName<string> => global(first<string>, last<string>, id<int>) {
+     let   full_name = first.trim().toUpper() + " " + last.trim().toUpper();
+     let   display = full_name + " #" + id.toString();
+        return display;
+    }
+    
+    ~sanitizeAndFormat<string> => global(input<string>) {
+      let  cleaned = input.trim().toLower().replace("  ", " ");
+        return cleaned;
+    }
+    
+    ~validateEmail<bool> => global(email<string>) {
+      let  trimmed = email.trim().toLower();
+      let  has_at = trimmed.contains("@");
+      let  has_dot = trimmed.contains(".");
+      let  has_length = trimmed.length() > 5;
+        return has_at && has_dot && has_length;
+    }
+    
+~extractDomain<string> => global(email<string>) {
+ let   cleaned = email.trim().toLower();
+  let  at_pos = cleaned.indexOf("@");
+    
+    if: at_pos >= 0 {  // FIXED: Changed from > 0 to >= 0
+   let     domain_start = at_pos + 1;
+    let    domain_length = cleaned.length() - domain_start;
+    let    domain = cleaned.substring(domain_start, domain_length);
+        return domain;
+    }
+    
+    return "invalid";
+}
+    ~formatPhoneNumber<string> => global(digits<string>) {
+      let  cleaned = digits.replace("-", "").replace(" ", "").replace("(", "").replace(")", "");
+        if: cleaned.length() == 10 {
+      let      area = cleaned.substring(0, 3);
+      let      prefix = cleaned.substring(3, 3);
+       let     line = cleaned.substring(6, 4);
+            return "(" + area + ") " + prefix + "-" + line;
+        }
+        return cleaned;
+    }
+    
+    ~superComplexStringChain<strin

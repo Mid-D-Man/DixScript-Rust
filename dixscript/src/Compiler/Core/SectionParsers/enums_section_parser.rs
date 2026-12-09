@@ -288,7 +288,7 @@ impl<'a> EnumsSectionParser<'a> {
     fn parse_enum_identifier(&mut self, missing_msg: &str, keyword_msg: &str) -> Option<String> {
         match &self.current().token_type {
             TokenType::Identifier(id) => {
-                let name = id.clone();
+                let name = id.to_string();
                 self.advance();
                 Some(name)
             }

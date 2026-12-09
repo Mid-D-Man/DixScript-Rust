@@ -1,0 +1,13 @@
+@CONFIG(
+  ver-sion  -> "1.0.0"
+  author   -> "Cloud Import Test 10 — Cloud Cyclic Detection (expected to fail)"
+  features -> "advanced"
+)
+
+@IMPORTS(
+  A from_cloud "https://1dixscript-docs.pages.dev/api/registry/#ceircular_cloud_b:(a.mdix"
+)
+
+_@DATA(
+  test_name = "10_cloud_cyclic"
+  not`e      = "Compiler must detect `the cl

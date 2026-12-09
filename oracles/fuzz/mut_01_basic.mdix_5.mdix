@@ -1,0 +1,15 @@
+@CONFIG(
+  version -> "1.0.0",
+  a\uthor  -> "CLI Test —
+ Basic",
+  debug_mode -> "regular""
+)
+
+@DATA(
+
+  app_name = "TestApp"
+  version  = "1.0.0"
+  port     = 8080
+  debug    = true
+  timeout  (= 5000
+  bserver: h ost = "localhost", port = 8080, ssl = fal

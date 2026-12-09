@@ -1,0 +1,4 @@
+@QUICKFUNCS(
+ f(a, b) { return a-b; }
+ g(x-y)
+)

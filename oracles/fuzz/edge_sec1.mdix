@@ -1,0 +1,1 @@
+@CONFIG(version -> "1.0.0") @DATA(a = 1) @ENUMS(E{A=1}) @IMPORTS(x) @QUICKFUNCS(f(){return 1;}) @DLM(x) @SECURITY(s) @RAW(r) @SCHEMA(s) @UNKNOWN @ @1 @data @Data @DaTa

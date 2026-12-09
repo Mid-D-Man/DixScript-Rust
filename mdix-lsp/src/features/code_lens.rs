@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/lsp.md, section "features/code_lens.rs"
+// ============================================================================
 use std::panic;
 
 use tower_lsp::lsp_types::{CodeLens, Command, Position, Range};
@@ -221,7 +225,7 @@ fn find_constructor_content(tokens: &[Token], constructor_idx: usize) -> Option<
     }
 
     match tokens.get(open_idx + 1).map(|t| &t.token_type) {
-        Some(TokenType::String(s)) | Some(TokenType::StringSingle(s)) => Some(s.clone()),
+        Some(TokenType::String(s)) | Some(TokenType::StringSingle(s)) => Some(s.to_string()),
         Some(TokenType::Symbol(')')) => Some(String::new()), // b:()/r:() — empty
         _ => None,
     }

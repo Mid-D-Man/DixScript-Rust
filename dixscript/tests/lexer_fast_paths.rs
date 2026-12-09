@@ -97,19 +97,19 @@ fn every_reserved_word_is_a_keyword_and_nothing_near_it_is() {
 
         // One byte more, one byte fewer, other case, and a letter changed: none is the word.
         let longer = format!("{}x", word);
-        assert_eq!(first_token_type(&longer), TokenType::Identifier(longer.clone()), "{}", longer);
+        assert_eq!(first_token_type(&longer), TokenType::Identifier(longer.as_str().into()), "{}", longer);
         let shorter = &word[..word.len() - 1];
         if !KEYWORDS.contains(&shorter) && !shorter.is_empty() {
-            assert_eq!(first_token_type(shorter), TokenType::Identifier(shorter.to_string()), "{}", shorter);
+            assert_eq!(first_token_type(shorter), TokenType::Identifier(shorter.into()), "{}", shorter);
         }
         let upper = word.to_uppercase();
-        assert_eq!(first_token_type(&upper), TokenType::Identifier(upper.clone()), "{}", upper);
+        assert_eq!(first_token_type(&upper), TokenType::Identifier(upper.as_str().into()), "{}", upper);
         let mut changed = word.to_string().into_bytes();
         let last = changed.len() - 1;
         changed[last] = if changed[last] == b'z' { b'y' } else { changed[last] + 1 };
         let changed = String::from_utf8(changed).unwrap();
         if !KEYWORDS.contains(&changed.as_str()) {
-            assert_eq!(first_token_type(&changed), TokenType::Identifier(changed.clone()), "{}", changed);
+            assert_eq!(first_token_type(&changed), TokenType::Identifier(changed.as_str().into()), "{}", changed);
         }
     }
 }

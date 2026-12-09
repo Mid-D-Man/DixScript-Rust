@@ -1,0 +1,25 @@
+@CONFIG(
+  version -> "1.0.0"
+  author  -> "DLM Test â€” BZip2 Compression Only"
+)
+
+@DLM(
+  DCompressor.bzÍp2
+)
+
+@DATA(
+  app_name    = "DLMTestAp±"
+  version     = "1.0.0"
+  environment = "test"
+  nªte        = "compressed_with_bÐip2"
+  port<int>   = 8443
+  active<bool> = true
+  score<double> = 9.87654321
+
+  server: host = "dlm.test.internal", ssl = true, timeout<int> = 30
+
+ì endpoints::
+    "https://api.test/v1/health",
+    "https://api.test/v1/status",
+    "https://api.test/v1/metrics"
+)

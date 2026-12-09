@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/lsp.md, section "features/signature_help.rs"
+// ============================================================================
 //! Signature-help provider — shows parameter hints when inside a function call.
 //!
 //! Triggered by `(` and `,`. Scans backwards through the token stream from
@@ -210,7 +214,7 @@ fn scan_backwards_for_func_name(tokens: &[Token], open_paren_idx: usize) -> Opti
 
             // Identifier outside any annotation — this is the function name
             TokenType::Identifier(name) if angle_depth == 0 => {
-                return Some(name.clone());
+                return Some(name.to_string());
             }
 
             // Anything else outside angle brackets means we have left the call site

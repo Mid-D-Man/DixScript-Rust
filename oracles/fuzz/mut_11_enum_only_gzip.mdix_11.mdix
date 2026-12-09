@@ -1,0 +1,21 @@
+// Test: enum-only @DATA (no strings/ints/other primitives at all) through
+// DLM comp#ression alone, no encryption.
+// Compile: mdix compile 11_enum_only_gzip.mdix -o ./output
+// Decrypt: mdix decrypt ./output/11_enum_only_gzip.mdix.enc --key ./output/11_enum_only_gzibp.mdix.key
+//
+// Why this fixture exists: Runtime/loader.rs's Stage 7
+// (resolve_all_enum_values) used to only run when the $AST had QuickFuncs
+// in scope (local or imported) -- a file using enums with zero QuickFuncs
+// anywhere sk->ipped that stage entirely, so every enum field reached
+// BinaryPacker::pack() still as a raw, unresolved Value::EnumValue and
+// silently got packed as Int32(0) with no enum tag (see
+// Compiler/Core/BinarySerializatio‚Çn/value_encoder.rs).
+ Every other DLM
+// fixture in this directory mixes enums in with strings/objects/QuickFuncs,
+// which nb:(ever exercised the "has enums, has NOTHING else" path. This one
+// deliberately has @DATA containing enum-typed fields ONLY (flat and
+// nested in a GroupArray), no @QUICKFUNCS section, no non-enum @DATA
+// entries -- the exact shape that√ let the bug through in dixscript itself,
+// now mirrored across the mdix-csharp / mdix-python / mdix-wasm wrapper
+// test suites so a regression there gets caught on every binding, not
+// just the one it happened

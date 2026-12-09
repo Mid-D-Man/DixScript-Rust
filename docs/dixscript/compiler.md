@@ -20,6 +20,51 @@ etc.) and now `@RAW`.
   `get_section_context` entry. `RawContent` is a new kind of token: instead
   of holding parsed text, it holds byte offsets into the tokenizer's own
   input, so the payload is never copied or UTF-8-validated at lex time.
+- **Text is a `TokenText`, not a `String`.** `Identifier`, `String`,
+  `StringSingle`, `InterpolatedString` and `Comment` carry a `TokenText`; the
+  rare text variants (`HexColor`, `Date`, `Timestamp`, the three constructor
+  tokens, `Error`) stay `String`. A `TokenText` derefs to `str`, compares with
+  `str`, `&str` and `String`, and prints the same in `Debug`, so most code that
+  read the `String` reads the `TokenText` unchanged; code that needs an owned
+  `String` calls `.to_string()` (an inherent method) or `.into_string()`. This
+  is a breaking change of a public enum, made in the unreleased 2.0.0.
+
+### `Compiler/Core/Tokenizer/token_text.rs`
+
+**What it does:** `TokenText`, the text a token carries: a read-only string that derefs to `str`.
+
+**Decisions:**
+- **Two layouts behind one feature.** By default a `TokenText` is a `String` inside: the same cost as
+  before and no `unsafe`. With the `fast-lexer` feature, text of up to 22 bytes is stored inside the
+  value (it is 24 bytes either way, the size of a `String`), and longer text on the heap as a
+  `Box<str>`. 96 percent of the identifiers of the chemistry file are 22 bytes or shorter, so the lexer
+  makes no allocation for them, a clone of a short token is a 24-byte copy, and dropping a stream of
+  tokens frees nothing for them.
+- **The `unsafe` is one block.** `TokenText::as_str` builds the `&str` of an inline value with
+  `from_utf8_unchecked`. Its invariant is written above it: the only constructor of the inline
+  variant copies the bytes of a `&str`, `len` is at most the capacity because that constructor
+  chooses the layout by length, and nothing mutates either afterwards. A multi-byte character that
+  straddles the capacity is never cut: the whole text goes to the heap.
+- **Same observable behaviour as `String`.** `Debug` prints what a `String` prints (quotes and
+  escapes), so the token dumps and the hashes of `tests/lexer_golden.rs` are the same under both
+  layouts. `Hash`, `Ord` and `Eq` go through the text. `PartialEq` exists against `str`, `&str` and
+  `String` in both directions.
+- **Why a feature and not the default.** The crate has no other `unsafe` outside the SIMD whitespace
+  finder, and `fast-lexer` adds a layout with a hand-checked invariant. It is off by default, CI runs
+  the whole suite with and without it (`a-validate.yml`), and turning it on changes no output.
+- **Tests.** Unit tests in the file: it behaves like the `String` it replaces on text of every
+  length class (empty, short, exactly at the capacity, longer, multi-byte), orders and hashes like
+  `str`, never calls different text equal, and under `fast-lexer` the layout switches at 22 and 23
+  bytes and the value is 24 bytes.
+
+### `Compiler/Core/Tokenizer/mod.rs`
+
+**What it does:** Declares the tokenizer's modules and re-exports `Tokenizer`, `Token`, `TokenType`,
+`TokenText` and the config-token splitter.
+
+**Decisions:**
+- `token_text` is a new module and `TokenText` is re-exported next to `TokenType`, so code that
+  builds a token (tests, the language server) imports it from the same place.
 
 ### `Compiler/Core/Tokenizer/lexer.rs`
 
@@ -75,10 +120,12 @@ etc.) and now `@RAW`.
     instead of calling `get_section_context` and comparing strings for every token.
   - The token vector is sized for about one token per 6 bytes (one per 7 is typical), which avoids
     the regrow and copy that a one-per-10 estimate paid on a large file.
-  - Not done, and why: a token text type that stores short identifiers inline. With every
-    identifier given an empty `String` as a bound experiment, the lexer went from 23.9M to 18.0M
-    instructions, about 2 percent of a full compile, for a change to the public token type, an
-    `unsafe` feature and some hundreds of edits in `mdix-lsp`.
+  - Token text is a `TokenText` (see `token_text.rs`). A string literal without escapes is copied once,
+    from the source into the token, with no intermediate `String`; only a string with escapes builds
+    one. With the `fast-lexer` feature the lexer makes no allocation for text of up to 22 bytes. A
+    bound experiment (identifiers given empty text) had put the most that removing the identifier
+    allocations could save at 5.9M of 23.9M instructions; the measured saving is in the entry
+    "Fixes and Problems: the lexer allocates less, and is compared with logos".
 
 **Benchmarks:** see `benches/raw_section_benchmark.rs` for content-scan
 throughput across payload sizes.
@@ -2757,6 +2804,8 @@ cloning version returned. 9 tests.
   `elements_database.mdix`, `Configuration.mdix` and `ComplexFull.mdix`. 53 hashes in all.
 - **Recording.** The hashes were taken by running this file against the original `lexer.rs`.
   `LEXER_GOLDEN_RECORD=1` prints them again for a change of output that is meant.
+- **Both layouts of the token text.** The same hashes hold with and without `--features fast-lexer`:
+  `TokenText` prints exactly like the `String` it replaced, and the CI job runs this file under both.
 
 ### `tests/lexer_fast_paths.rs`
 
@@ -2774,6 +2823,69 @@ cloning version returned. 9 tests.
   from bytes, and a string literal whose bytes are not valid UTF-8 has the empty text.
 - **Positions.** A source built from known pieces (identifiers, numbers, punctuation, a color, a
   dash identifier, tabs, `\r\n`) gives each token the position the pieces before it imply.
+
+### `tests/lexer_logos_parity.rs`
+
+**What it does:** Checks that the `logos` lexer of the benchmark finds the same tokens as DixScript's lexer. 2 tests.
+
+**Decisions:**
+- **Why it exists.** A throughput comparison is only worth reading if both lexers do the same work. The
+  test fails when they stop finding the same tokens in the same order on any input of
+  `benches/lexer_vs_logos.rs`: the seven synthetic inputs of `lexer_throughput` and, when `mdix_files`
+  is present, `elements_database.mdix`. The bench workflow runs it first.
+- **Compared by family, in order.** A number of any form is a number, every operator and symbol is
+  punctuation, a backtick string is a string (as in the hand-written lexer), and so on, because
+  DixScript's tokens carry line and column and `logos` tokens carry a byte span. A mismatch panics
+  with the three tokens before and after the first difference.
+- **Small cases.** Seven hand-written strings (numbers, dates, strings, words, operators, comments,
+  colors) pin the families the generated inputs do not reach.
+
+### `benches/lexer_vs_logos.rs`
+
+**What it does:** Lexer throughput of DixScript against `logos`, in bytes per second, on every input of `benches/support/lexer_inputs.rs`.
+
+**Decisions:**
+- **Three numbers per input.** `dixscript` is `Tokenizer::new(..).tokenize()`, which builds line, column
+  and owned text for every token. `logos_spans` iterates a `logos` lexer and keeps nothing: how `logos`
+  is normally used, and the fastest a generated lexer gets. `logos_owned` collects a kind, a start and
+  an owned copy of the text of every token that has text, which is closer to what DixScript builds
+  (it still tracks no line or column).
+- **Run it:** `cargo bench -p dixscript --bench lexer_vs_logos` (`-- --quick` for a fast pass; add
+  `--features fast-lexer` for the inline-text build). At the start of a run it writes
+  `lexer_vs_logos_meta.json` next to the Criterion output (bytes and token counts per input), and
+  `scripts/lexer_throughput_summary.py` turns the Criterion output into MB/s and tokens/s tables with
+  the DixScript / logos ratios.
+- **Workflow.** `.github/workflows/lexer-throughput.yml` (manual) runs the parity test, the bench, the
+  existing `lexer_throughput` bench when asked, and writes the tables to the run summary and an
+  artifact. `lexer_vs_logos` is also a target of `scripts/run_benches.py` and a choice of the bench
+  publisher.
+- **logos is a dev-dependency, version 0.15.** logos 0.16 needs Rust 1.80 and the MSRV job runs 1.75;
+  0.15.1 declares 1.74 and builds on 1.75 (checked). Only this file and the parity test name the crate.
+  Adding it added four packages to `Cargo.lock` (`logos`, `logos-derive`, `logos-codegen`, `beef`) and
+  changed nothing else in it.
+
+### `benches/support/lexer_inputs.rs`
+
+**What it does:** The inputs of the lexer benchmarks: the five generators of `lexer_throughput.rs`, copied unchanged, and the real chemistry file.
+
+**Decisions:**
+- The generators are copied, not shared, so `lexer_throughput.rs` is untouched and a number from either
+  bench is measured on the same bytes. Included with `#[path]` by the bench and the parity test.
+
+### `benches/support/logos_lexer.rs`
+
+**What it does:** A `logos` lexer for DixScript's token families.
+
+**Decisions:**
+- **Same families as the hand-written lexer.** Comments (line, and block by a callback that scans to
+  `*/`), section names, the three string forms, hex colors, dates and timestamps, hex, binary, float
+  and integer literals with their suffixes, the 36 reserved words, identifiers with inner dashes, and
+  every operator. Reserved words are `#[token]`s, so `logos` resolves them inside its automaton, which
+  is what its speed is built on.
+- **What it leaves out.** Line and column, the text of a token, lexical errors with suggestions, and
+  the section-dependent rules (`$"..."` only in `@QUICKFUNCS`, dashes in identifiers only outside it).
+  The benchmark inputs do not depend on those, which the parity test checks.
+- `owned_tokens` adds the text copies that the hand-written lexer makes, for the `logos_owned` number.
 
 ### `tests/value_resolution_scaling.rs`
 
@@ -4356,7 +4468,8 @@ requires the larger to take less than 7 times as long.
   `parse_plain_decimal`, the section-context match and the token vector estimate. The public API is
   unchanged. A bound experiment (identifiers given empty text) showed that allocation is the
   largest part of what is left (about 5.9M of 23.9M), and that a small-text token type would recover
-  about 2 percent of a full compile; it was not built.
+  about 2 percent of a full compile. That token type was built in the next drop: see "Fixes and
+  Problems: the lexer allocates less, and is compared with logos".
 - **Measured.** Tokenizing the file, release, callgrind: 40,861,206 to 23,907,474 instructions
   (-41.5 percent). Wall-clock for the same call, minimum of 80 runs, three alternating runs of the
   old and the new binary: 3.38, 3.32 and 3.28 ms before, 2.10, 2.31 and 2.05 ms after (about -37
@@ -4379,3 +4492,48 @@ requires the larger to take less than 7 times as long.
 - **What is not measured.** CI, wasm and the LSP; wall-clock on the machine that runs your
   benchmarks (the numbers above are from a shared 1-vCPU box). `benches/lexer_throughput.rs` was
   not run.
+
+### Fixes and Problems: the lexer allocates less, and is compared with logos
+
+- **What it was.** After the first lexer pass, `malloc`, `free` and the drop of the token vector were
+  28 percent of tokenizing `elements_database.mdix` (6.6M of 23.9M instructions, release, callgrind):
+  every identifier, string and comment token owned a `String`. A new benchmark (`lexer_vs_logos`) put
+  the lexer next to a `logos` lexer for the same tokens (token counts equal on every input): `logos`
+  with spans only ran 3.5 to 4.5 times faster, and `logos` made to copy the text of identifiers,
+  strings and numbers as DixScript does ran at about the same speed (0.69 to 1.02 of its MB/s).
+  The gap was the allocation and the token building, not the scanning.
+- **What changed.** `TokenText` replaces `String` in `Identifier`, `String`, `StringSingle`,
+  `InterpolatedString` and `Comment` (see its section). Without a feature it is a `String` inside.
+  The new `fast-lexer` feature (off by default) keeps text of up to 22 bytes inside the token. A
+  string literal without escapes is copied once instead of twice. In `dixscript/src` 131 uses
+  were read, 38 `.clone()` calls became `.to_string()` and one `.into_string()`; in `mdix-lsp` 27
+  lines changed (`docs/dixscript/lsp.md`). `logos` 0.15 is a dev-dependency (four packages added to
+  `Cargo.lock`), with `benches/lexer_vs_logos.rs`, `tests/lexer_logos_parity.rs`,
+  `scripts/lexer_throughput_summary.py` and the workflow `.github/workflows/lexer-throughput.yml`;
+  `a-validate.yml` runs the test suite with `fast-lexer` too and type-checks it on 1.75.
+- **Measured.** Tokenizing the file, release, callgrind: 23,907,436 instructions before; 23,970,625
+  with the new type and no feature (+0.26 percent, the cost of the wrapper); 19,121,945 with
+  `fast-lexer` (-20.2 percent). The full `compile_to_document`: 278,523,640 without the feature and
+  271,813,855 with it (-2.4 percent; the parsers clone tokens too). `lexer_vs_logos`, Criterion on the
+  shared 1-vCPU box, back-to-back runs, MB/s of DixScript (default build / `fast-lexer`): 10 KB
+  input 155 / 189, 100 KB 153 / 175, 1 MB 147 / 179, `elements_database` 158 / 190, whitespace
+  heavy 152 / 233, quickfuncs heavy 77 / 92, comment heavy 271 / 304, string heavy 354 / 347 (long
+  strings leave the inline layout). Against `logos` with spans only DixScript runs at 0.22 to 0.29
+  of its speed in the default build and 0.27 to 0.40 with `fast-lexer`; against `logos` with owned
+  text, 0.69 to 1.02 and 0.72 to 1.12. The absolute figures move by 5 to 10 percent between runs on
+  this machine; the ratios move less.
+- **How it was checked.** `tests/lexer_golden.rs`, `tests/lexer_fast_paths.rs` and
+  `tests/lexer_logos_parity.rs` pass with and without `fast-lexer`; the golden hashes are the ones
+  recorded from the original lexer, so the token stream did not move. The unit tests of `TokenText`
+  were attacked with 12 injected bugs (inline threshold, a lost text on conversion, equality on
+  length only against `TokenText`, `&str` and `String`, `Debug`, `Hash`, `Ord`, `into_string`,
+  `to_string`, `Default`) in both layouts: three survived the first test set (equality on length
+  only, `== &str` always true, `Default` not empty), tests were added for them, and all are caught
+  now. `cargo check -p mdix-lsp --all-targets`, `mdix-java` and `mdix-lua` pass on Rust 1.100;
+  `mdix-lsp` could not be checked on 1.75 (it needs `time` 0.3.47).
+- **What is left and not measured.** The scan loop itself is about 8M of the 19M instructions, and
+  whitespace skipping and identifier scanning another 4.5M; `logos` with spans stays 2.5 to 3.7 times
+  faster, because it builds no line, column or text. A token that holds a span instead of text would
+  close more of that gap, at the price of a source reference in every consumer of the tokens. CI, wasm
+  and the `fast-lexer` build on a machine other than this one were not run; `benches/lexer_throughput.rs`
+  was not run.

@@ -1,0 +1,11 @@
+@CONFIG(
+  version -> "1.0.0",
+  author -> "GameStudio",
+  features -> "advanced",
+  error_handling -> "halt"
+)
+
+@ENUMS(
+  Difficulty { EASY, NORMAL, HARD, EXTREME, NIGHTMARE }
+  Rarity { COMMON, UNCOMMON, RARE, EPIC, LEGENDARY }
+  Shop

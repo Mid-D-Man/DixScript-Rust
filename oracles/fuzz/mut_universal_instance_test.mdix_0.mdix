@@ -1,0 +1,67 @@
+@CONFIG(
+    version -> "1.0.0",
+    encoding -> "utf-8",
+    debug_mode -> "regular",
+    error_handling -> "halt",
+    features -> "advanced"
+)
+
+@QUICKFUNCS(
+    ~testUniversalToString<string>() {
+        let mut intVal<int> = 42;
+        let mut strVal = "hello";
+        let mut boolVal = true;
+        let str1 = intVal.toString();
+        let str2 = strVal.toString();
+        let str3 = boolVal.toString();
+        return str1;
+    }
+
+    ~testUniversalType<string>() {
+        let mut intVal<int> = 42;
+        let mut strVal = "hello";
+        let mut arrVal = [1, 2, 3];
+        let type1 = intVal.type();
+        let type2 = strVal.type();
+        let type3 = arrVal.type();
+        return type1;
+    }
+
+    ~testUniversalNullChecks<bool>() {
+        let mut val<int> = 42;
+        let isNull1 = val.isNull();
+        let isNotNull1 = val.isNotNull();
+        return isNotNull1;
+    }
+
+    ~testUniversalEquals<bool>() {
+        let mut val1<int> = 42;
+        let val2<int> = 42;
+        let val3<int> = 43;
+        let eq1 = val1.equals(val2);
+        let eq2 = val1.equals(val3);
+        let neq1 = val1.notEquals(val3);
+        return eq1;
+    }
+
+    ~testUniversalHashCode<int>() {
+        let mut val<int> = 42;
+        let hash<int> = val.hashCode();
+        return hash;
+    }
+
+    ~testUniversalClone<int>() {
+        let mut original<int> = 42;
+        let cloned = original.clone();
+        return cloned;
+    }
+
+    ~testUniversalToBytes<array>() {
+        let mut val<int> = 42;
+        let bytes = val.toBytes();
+        return bytes;
+    }
+
+    ~testUniversalSize<int>() {
+        let mut val = "hello world";
+     

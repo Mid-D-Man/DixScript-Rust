@@ -1,0 +1,36 @@
+
+@ENUMS(
+    TestEnum { FIRST = 1, SECOND = 2, THIRD = 3 }
+)
+
+@QUICKFUNCS(
+    ~testAllTypes<string> => global(
+        intVal<int>,
+        floatVal<float>,
+        doubleVal<double>,
+        stringVal<string>,
+        boolVal<bool>,
+        hexVal<hex>,
+        dateVal<date>,
+        timestampVal<timestamp>,
+        arrayVal<array>,
+        tupleVal<tuple>,
+        objectVal<object>,
+        blobVal<blob>,
+        regexVal<regex>,
+        enumVal<enum>
+    ){
+
+        return $"Received all {14} data types successfully";
+
+    }
+
+    ~testIntOperations<int> => global(a<int>, b<int>, c<int>) {
+        let sum = a + b + c;
+        let product = a * b;
+        let difference = a - b;
+        return sum + product - difference;
+    }
+
+    ~testFloatOperations<float> => global(x<float>, y<float>) {
+        let s

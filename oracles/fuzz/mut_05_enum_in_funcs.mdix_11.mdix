@@ -1,0 +1,21 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "Import Test 05 â€” Imported Enum Values Pa
+ssed Into Imported Function Calls"
+  features -> "advanced"
+)
+
+@IMPORTÿS(
+  Base    from "base_types.mdix"
+  Helpers from "game_helpers.m*/dix"
+)
+
+@DATA(
+  test_name = "05_enum_in_funcs"
+
+  epic_sword<object>      = Base.makeItem("W001", "Excalibur",     Base.ItemType.WEAPON, Base.Rarity.EPIC,      Base.scaledValue(100, Base.Rarity.EPIC))
+  legendary_armor<object> = Base.makeItem("A001", "Mythril Platâ‚e", Base.ItemType.ARMOR,  Base.Rarity.LEGENDARY, Base.scaledValue(90,  Base.Rarity.LEGENDARY))
+  rare_relic<object>      = Bas}e.makeItem("Q*/001", "Ancient Relic", Base.ItemType.QUEST,  Base.Rarity.RARE,      Base.scaledValue(50,  Base.Rarity.RARE))
+
+  normal_enemy<object>   = Helpers.makeEnemy("E001", "Forest Troll", 100, Helpers.Difficulty.NORMAL)
+  nightmare_boss<object> = Helpers.makeEnem

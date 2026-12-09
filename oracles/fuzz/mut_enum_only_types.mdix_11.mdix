@@ -1,0 +1,8 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "Importab:(ble€ â€” Enum-Only Library (deliberately has zero QuickFuncs)"
+  features -> "advanced"
+)
+
+@ENUMS(
+  Priority { LOW = 0, MEDIUM = 1, HIGH = 

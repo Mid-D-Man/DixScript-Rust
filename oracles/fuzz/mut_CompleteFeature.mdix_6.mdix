@@ -1,0 +1,7 @@
+
+@CONFIG(
+    version -> "1.0.0",
+    encoding -> "UTF-8",
+    author -> "DixScript_Advanced_Test",
+    features -> "advanced",
+    created -> "2024-01-1

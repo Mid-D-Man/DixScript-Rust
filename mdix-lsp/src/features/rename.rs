@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/lsp.md, section "features/rename.rs"
+// ============================================================================
 //! Rename provider.
 //!
 //! Implements prepareRename (validates the symbol under the cursor can be renamed)
@@ -34,7 +38,7 @@ fn prepare_inner(doc: Option<&Document>, pos: Position) -> Option<PrepareRenameR
 
     // Only plain identifiers are renameable.
     let name = match &token.token_type {
-        TokenType::Identifier(n) => n.clone(),
+        TokenType::Identifier(n) => n.to_string(),
         _ => return None,
     };
 
@@ -96,7 +100,7 @@ fn provide_inner(
     let (token, _) = token_and_index_at(&doc.tokens, pos)?;
 
     let name = match &token.token_type {
-        TokenType::Identifier(n) => n.clone(),
+        TokenType::Identifier(n) => n.to_string(),
         _ => return None,
     };
 

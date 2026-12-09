@@ -1,0 +1,4 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "Importable — Enum-Only Library (deliberately has zero QuickFuncs)"
+  features -> "advanced"

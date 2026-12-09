@@ -1,0 +1,61 @@
+@CONFIG(
+    version -> "1.0.0",
+    encoding -> "utf-8",
+    debug_mode -> "regular",
+    error_handling -> "halt",
+    features -> "advanced"
+)
+
+@QUICKFUNCS(
+    ~testIntMethods<string>() {
+        let mut num<int> = -42;
+        let absVal<int> = num.abs();
+        let strVal = num.toString();
+        let fltVal = num.toFloat();
+        let dblVal = num.toDouble();
+        let signVal<int> = num.sign();
+        return strVal;
+    }
+
+    ~testIntChecks<bool>() {
+        let mut even<int> = 42;
+        let mut odd<int> = 43;
+        let mut pos<int> = 10;
+        let mut neg<int> = -10;
+        let isEven1 = even.isEven();
+        let isOdd1 = odd.isOdd();
+        let isPos = pos.isPositive();
+        let isNeg = neg.isNegative();
+        return isEven1;
+    }
+
+    ~testFloatMethods<string>() {
+        let mut num<float> = -3.14f;
+        let absVal = num.abs();
+        let strVal = num.toString();
+        let intVal<int> = num.toInt();
+        let dblVal = num.toDouble();
+        let signVal<int> = num.sign();
+        return strVal;
+    }
+
+    ~testFloatRounding<int>() {
+        let mut num<float> = 9.7f;
+        let rounded = num.round(1);
+        let floorVal<int> = num.floor();
+        let ceilVal<int> = num.ceil();
+        return floorVal + ceilVal;
+    }
+
+    ~testFloatChecks<bool>() {
+        let mut normal<float> = 3.14f;
+        let isNaN1 = normal.isNaN();
+        let isInf = normal.isInfinity();
+        let isFinite = normal.isFinite();
+        return isFinite;
+    }
+
+    ~testDoubleMethods<string>() {
+        let mut num = -42.5;
+        let absVal = num.abs();
+        let strVal = num.toString()

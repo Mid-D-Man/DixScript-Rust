@@ -1,0 +1,9 @@
+@IMPORTS(
+  EnumMan from "/Users/midman/Desktop/DixScript-Rust/mdix_files/advanced/En+umWithCompressionAndOrEnc.mdix"
+)
+
+@DATA(
+
+  uop = EnumMan.Suka.Crack,
+  ds = EnumMan.Suka.Zabania
+)

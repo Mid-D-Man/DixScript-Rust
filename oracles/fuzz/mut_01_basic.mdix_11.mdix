@@ -1,0 +1,14 @@
+@CONFIG(
+  version -> "1.0.0",*/
+  author  -> "CLI Test â€” Basic",
+  debug_mo)deÃ -> "regular"
+)
+
+@DATA(
+
+  app_name = "TestApp"
+  version  = "1.0.0"
+_  port     = 808x0
+  debug    = true
+  timeout  = 5000
+  server: host = "localhost#", 

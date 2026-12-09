@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/lsp.md, section "features/call_hierarchy.rs"
+// ============================================================================
 //! Call hierarchy provider for QuickFuncs.
 //!
 //! prepare        — identify the QuickFunc under cursor (works on definition
@@ -50,13 +54,13 @@ fn prepare_inner(doc: Option<&Document>, pos: Position) -> Option<Vec<CallHierar
 
     let func_name: String = match &token.token_type {
         // Case 1 & 3: plain identifier
-        TokenType::Identifier(n) => n.clone(),
+        TokenType::Identifier(n) => n.to_string(),
 
         // Case 2: tilde prefix — grab the next identifier
         TokenType::Symbol('~') => {
             doc.tokens.get(index + 1).and_then(|next| {
                 if let TokenType::Identifier(n) = &next.token_type {
-                    Some(n.clone())
+                    Some(n.to_string())
                 } else {
                     None
                 }
@@ -200,7 +204,7 @@ fn outgoing_inner(
             {
                 let line = t.line.saturating_sub(1) as u32;
                 let col  = t.column.saturating_sub(1) as u32;
-                calls.entry(callee.clone()).or_default().push(Range::new(
+                calls.entry(callee.to_string()).or_default().push(Range::new(
                     Position::new(line, col),
                     Position::new(line, col + callee.len() as u32),
                 ));
@@ -381,7 +385,7 @@ mod tests {
         let make = |tt: TokenType| Token::new(tt, 1, 1, SectionId::None);
 
         let tokens = vec![
-            make(TokenType::Identifier("f".to_string())),    // 0
+            make(TokenType::Identifier("f".into())),    // 0
             make(TokenType::Symbol('<')),                      // 1
             make(TokenType::Keyword("object")),               // 2
             make(TokenType::Symbol('>')),                      // 3
@@ -396,7 +400,7 @@ mod tests {
         let make = |tt: TokenType| Token::new(tt, 1, 1, SectionId::None);
 
         let tokens = vec![
-            make(TokenType::Identifier("f".to_string())),
+            make(TokenType::Identifier("f".into())),
             make(TokenType::Symbol('(')),
         ];
         assert!(is_call_site_forward(&tokens, 0));
@@ -408,7 +412,7 @@ mod tests {
         let make = |tt: TokenType| Token::new(tt, 1, 1, SectionId::None);
 
         let tokens = vec![
-            make(TokenType::Identifier("x".to_string())),
+            make(TokenType::Identifier("x".into())),
             make(TokenType::Symbol('=')),
             make(TokenType::Integer(5)),
         ];

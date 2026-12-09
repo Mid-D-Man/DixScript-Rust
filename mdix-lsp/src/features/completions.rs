@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/lsp.md, section "features/completions.rs"
+// ============================================================================
 //! Completion provider.
 
 use std::collections::HashMap;
@@ -1001,13 +1005,13 @@ fn func_name_from_paren_close(tokens: &[Token], close_idx: usize) -> Option<Stri
                                 if j > 0 { j -= 1; }
                             }
                             TokenType::Identifier(name) => {
-                                return Some(name.clone());
+                                return Some(name.to_string());
                             }
                             _ => break,
                         }
                     }
                     if let TokenType::Identifier(name) = &tokens[j].token_type {
-                        return Some(name.clone());
+                        return Some(name.to_string());
                     }
                     return None;
                 }
@@ -1871,7 +1875,7 @@ fn imported_enum_value_completions(
         return vec![];
     }
     let ns_alias = match &ns_token.token_type {
-        TokenType::Identifier(name) => name.clone(),
+        TokenType::Identifier(name) => name.to_string(),
         _ => return vec![],
     };
 
@@ -2428,7 +2432,7 @@ mod context_gating_tests {
         let tokens = vec![
             tok(TokenType::SectionData, 1, 1),
             tok(TokenType::Symbol('('), 1, 6),
-            tok(TokenType::Identifier("x".to_string()), 2, 3),
+            tok(TokenType::Identifier("x".into()), 2, 3),
             tok(TokenType::Symbol(')'), 3, 1),
         ];
 
@@ -2441,7 +2445,7 @@ mod context_gating_tests {
         // @Foo(   (not a section name, so the tokenizer does not attribute it to a section)
         let tokens = vec![
             tok(TokenType::Symbol('@'), 1, 1),
-            tok(TokenType::Identifier("Foo".to_string()), 1, 2),
+            tok(TokenType::Identifier("Foo".into()), 1, 2),
             tok(TokenType::Symbol('('), 1, 5),
         ];
 

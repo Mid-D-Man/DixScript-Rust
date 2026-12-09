@@ -1,0 +1,12 @@
+// Test: AES-256 keyfile mode (most common production use case)
+// Compile: mdix compile security_01_keyfile_aes256.mdix -o ./output
+// Decrypt: mdix decrypt ./output/security_01_keyfile_aes256.mdix.enc --key ./output/security_01_keyfile_aes256.mdix.key
+
+@CONFIG(
+  version -> "1.0.0"
+  author  -> "MidManStudio Security Test"
+)
+
+@ENUMS(
+  Environment  { DEV = 1, STAGING = 2, PROD = 3 }
+  AccessLevel  { GUEST = 0, USER = 1, ADMI

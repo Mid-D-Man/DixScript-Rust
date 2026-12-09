@@ -1,0 +1,7 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "CLI Test — Game Config"
+  features -> "advanced"
+)
+
+@ENUM

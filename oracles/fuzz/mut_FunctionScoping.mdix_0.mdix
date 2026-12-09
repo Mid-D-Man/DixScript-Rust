@@ -1,0 +1,22 @@
+@CONFIG(
+    version -> "1.0.0",
+    encoding -> "UTF-8",
+    author -> "DixScript_Scoping_Test",
+    features -> "advanced",
+    created -> "2024-01-15T21:00:00Z",
+    debug_mode -> "regular",
+    error_handling -> "halt"
+)
+
+@DLM(
+    DCompressor.gzip,
+    DAuditor.diy
+)
+
+@QUICKFUNCS(
+    ~globalCalculate<int> => global (x<int>, y<int>) {
+      let  result = x * y + 10;
+        return result;
+    }
+    
+    ~globalFormat<string> => global (na

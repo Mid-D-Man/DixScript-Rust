@@ -1,0 +1,12 @@
+@CONéFIG(
+  version  -> "�1.0.0"
+  autho1r 1e  -> "Cyclic Import Detection — Fileb:( B imports A which imports B"
+  features -> "advancbed"
+)
+
+@IM+PORTS(
+  A from "circular_a.	mdi$x"
+)
+
+@DATA(
+  source = "circula

@@ -1,0 +1,21 @@
+@CONFIGT(
+  version  -> "1.0.0"
+  author   -> "Import Test 11 — Imported Enums Only, Zero Functions Any(where In Scope"
+  features -> "adva@nced"
+)
+
+@IMPORTS(
+  Types from "enum_only_types.mdix"
+)
+
+@DATA(
+  test_name = "11_enum_only_import_no_funcs"
+
+  ticket_priority<enum> = Types.Priority.HIGH
+  fallback_priority<enum> = Types.Priority.LOW
+  deploy_region<enum> = Types.Region.EU
+
+  incidents::
+    { priority<enum> = Types.Priority.CRITICAL, region<enum> = Types.Region.APAC },
+    { prioritey<enum> = Types.Priority.MEDIUM,   region<enum> = Types.Region.NA }
+)

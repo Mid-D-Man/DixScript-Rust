@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/lsp.md, section "analyzer.rs"
+// ============================================================================
 //! Pipeline runner — Approach B (tokenizer-first).
 //!
 //! Cloud import handling:
@@ -668,7 +672,7 @@ mod parse_failure_tests {
         // @Foo( )
         let tokens = vec![
             tok(TokenType::Symbol('@'), 1, 1),
-            tok(TokenType::Identifier("Foo".to_string()), 1, 2),
+            tok(TokenType::Identifier("Foo".into()), 1, 2),
             tok(TokenType::Symbol('('), 1, 5),
             tok(TokenType::Symbol(')'), 1, 6),
             Token::eof(1, 7),
@@ -687,7 +691,7 @@ mod parse_failure_tests {
         // @da   (section names are case-insensitive; only DATA starts with DA)
         let tokens = vec![
             tok(TokenType::Symbol('@'), 1, 1),
-            tok(TokenType::Identifier("da".to_string()), 1, 2),
+            tok(TokenType::Identifier("da".into()), 1, 2),
             Token::eof(1, 4),
         ];
 
@@ -702,7 +706,7 @@ mod parse_failure_tests {
         let tokens = vec![
             tok(TokenType::SectionData, 1, 1),
             tok(TokenType::Symbol('('), 1, 6),
-            tok(TokenType::Identifier("x".to_string()), 2, 3),
+            tok(TokenType::Identifier("x".into()), 2, 3),
             tok(TokenType::Symbol('('), 2, 5),
             tok(TokenType::Symbol(')'), 2, 6),
             tok(TokenType::Symbol(')'), 3, 1),

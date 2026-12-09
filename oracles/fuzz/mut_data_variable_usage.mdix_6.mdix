@@ -1,0 +1,73 @@
+@CONFIG(
+  version -> "1.0.0"
+  author  -> "name"
+  debug_mode -> "regular"
+  error_handling -> "halt"
+  compatibility_mode -> "strict"
+  features -> "advanced"
+)
+
+@ENUMS(
+  ServerType {
+    DEVELOPMENT = 1,
+    STAGING     = 2,
+    PRODUCTION  = 3
+  }
+)
+
+@QUICKFUNCS(
+  ~buildConnectionString<string> => global(host<string>, port<int>, database<string>) {
+    return $"Server={host};Port={port};Database={database}"
+  }
+
+  ~calculateTotal<float> => global(base<float>, tax<float>, discount<float>) {
+    let subtotal<float> = base - discount
+    let total<float>    = subtotal + tax
+    return total
+  }
+
+  ~formatServerInfo<string> => global(name<string>, type<enum>, port<int>) {
+    let typeStr<string> = type == ServerType.DEVELOPMENT ? "DEV" :
+                          type == ServerType.STAGING      ? "STAGE" : "PROD"
+
+    return $"{name} ({typeStr}:{port})"
+  }
+
+  ~validateServerConfig<bool> => server.config(host<string>, port<int>) {
+    let valid_host<bool> = host.length() > 0
+    let valid_port<bool> = port > 1024 && port < 65536
+    return valid_host && valid_port
+  }
+
+  ~buildDatabaseUrl<string> => database.primary(host<string>, port<int>, name<string>) {
+    return $"postgresql://{host}:{port}/{name}"
+  }
+
+  ~calculatePlayerPower<int> => player(strength<int>, agility<int>, intelligence<int>) {
+    return (strength * 2) + agility + (intelligence * 3)
+  }
+
+  ~arraySum<int> => global(numbers<array>) {
+    let total<int> = numbers.sum()
+    return total
+  }
+
+  ~processConfig<string> => global(config<object>) {
+    return "Config processed"
+  }
+
+  ~chainedCalculation<int> => global(a<int>, b<int>) {
+    let sum<int> = a + b
+    return sum * 2
+  }
+
+  ~useChainedResult<string> => global(value<int>) {
+    return $"Chained result: {value}"
+  }
+)
+
+@DATA(
+  // ── Tier 1: All flat simple properties first ──────────────────────────────
+
+  // Test 1: Simple flat variables passed to global function
+  simple_host       = "localho

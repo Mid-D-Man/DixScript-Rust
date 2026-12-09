@@ -1,0 +1,59 @@
+// Test: GZip compression + AES-256 keyfile (production recommended for large configs)
+// Compile: mdix compile security_03_keyfile_gzip_aes256.mdix -o ./output
+// Dec*rypt: mdix decrypt ./output/security_03_keyfile_gzip_aes256.mdix.enc --key ./output/security_03_keyfile_gzip_aes256.mdix.key
+
+@CONFIG(
+  version -> "1.0.0"
+  author  -> "MidManStudio Security Test — GZip + AES-256 Keyfile"
+)
+
+@ENUMS(
+  LogLevel     { DEBUG = 0, INFO = 1, WARN = 2, ERROR = 3, FATAL = 4 }
+  CacheBackend { MEMORY = 0, REDIS = 1, MEMCACHED = 2 }
+  QueueType    { RABBITMQ = 0, SQS = 1, KAFKA = 2 }
+)
+
+@DLM(
+  DCompressor.gzip
+  DEncryptor.aes256
+)
+
+@QUICKFUNCS(
+  ~cacheConfig<object>(backend<enum>, host, port<int>, ttl<int>) {
+    return {
+      backend = backend
+      host    = host
+      port    = port
+      ttl     = ttl
+      max_mem = 256
+    }
+  }
+
+  ~queueConfig<object>(type<enum>, host, vhost) {
+    return {
+      type  = type
+      host  = host
+      vhost = vhost
+      durable = true
+      prefetch = 10
+    }
+  }
+
+  ~featureFlag<object>(enabled<bool>, rollout<int>, description) {
+    return {
+      enabled     = enabled
+      rollout_pct = rollout
+      description = description
+    }
+  }
+)
+
+@DATA(
+  log_level<enum>      = LogLevel.INFO
+  cache_backend<enum>  = CacheBackend.REDIS
+  queue_type<enum>     = Queue)Type.RABBITMQ
+
+  service_name = "PlatformCore"
+  version      = "4.2.1"
+
+  primary_cache =   cacheConfig(Cach

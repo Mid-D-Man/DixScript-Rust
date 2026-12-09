@@ -413,7 +413,7 @@ impl<'a> RawSectionParser<'a> {
 
     fn parse_identifier_or_keyword(&mut self, context: &str) -> Option<String> {
         match &self.current().token_type {
-            TokenType::Identifier(id) => { let k = id.clone(); self.advance(); Some(k) }
+            TokenType::Identifier(id) => { let k = id.to_string(); self.advance(); Some(k) }
             TokenType::Keyword(k)     => { let k = k.to_string(); self.advance(); Some(k) }
             _ => {
                 let current = self.current().clone();

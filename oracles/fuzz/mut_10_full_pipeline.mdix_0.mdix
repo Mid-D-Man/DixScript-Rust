@@ -1,0 +1,14 @@
+@CONFIG(
+  version -> "1.0.0"
+  author  -> "DLM Test — Full Pipeline: GZip + AES-256 + Enhanced Audit"
+)
+
+@DLM(
+  DCompressor.gzip
+  DEncryptor.aes256
+  DAuditor.enhanced
+)
+
+@DATA(
+  app_name    = "DLMTestApp"
+  version     = "1.0.

@@ -40,6 +40,7 @@
 
 use memchr::memchr;
 use super::token::{Token, TokenType, SectionId};
+use super::token_text::TokenText;
 use super::char_tables::{ALPHA_UNDERSCORE, DIGIT, HEX_DIGIT, IDENT_CONT, IDENT_START, WHITESPACE};
 use super::platform;
 use crate::ErrorManager::{ErrorManager, LexicalErrorType, DebugConfig};
@@ -738,13 +739,13 @@ impl<'src> Tokenizer<'src> {
         let comment_start = state.position;
         let bytes = self.input;
         if let Some(offset) = memchr(b'\n', &bytes[state.position..]) {
-            let content = self.slice_at(comment_start, offset).to_string();
+            let content = TokenText::new(self.slice_at(comment_start, offset));
             state.position += offset + 1;
             state.line += 1;
             state.column = 1;
             return Token::new(TokenType::Comment(content), start_line, start_column, self.current_section);
         }
-        let content = self.slice_at(comment_start, bytes.len() - comment_start).to_string();
+        let content = TokenText::new(self.slice_at(comment_start, bytes.len() - comment_start));
         state.position = bytes.len();
         Token::new(TokenType::Comment(content), start_line, start_column, self.current_section)
     }
@@ -761,7 +762,7 @@ impl<'src> Tokenizer<'src> {
             let end_abs       = state.position + offset;
             let comment_bytes = &bytes[comment_start..end_abs];
             let newline_count = memchr::memchr_iter(b'\n', comment_bytes).count();
-            let content       = self.slice_at(comment_start, end_abs - comment_start).to_string();
+            let content       = TokenText::new(self.slice_at(comment_start, end_abs - comment_start));
 
             if newline_count > 0 {
                 state.line += newline_count;
@@ -785,7 +786,7 @@ impl<'src> Tokenizer<'src> {
         if self.should_terminate() {
             return Err(format!("Unterminated multi-line comment at line {}, col {}", start_line, start_column));
         }
-        let partial = self.slice_at(comment_start, bytes.len() - comment_start).to_string();
+        let partial = TokenText::new(self.slice_at(comment_start, bytes.len() - comment_start));
         state.position = bytes.len();
         Ok(Some(Token::new(
             TokenType::Comment(partial), start_line, start_column, self.current_section,
@@ -1008,6 +1009,7 @@ impl<'src> Tokenizer<'src> {
         let bytes        = self.input;
         let search_start = state.position;
         let mut pos      = search_start;
+        // Only a string with escapes needs a buffer; a plain one is copied once, from the source.
         let mut content  = String::new();
         let mut has_escapes = false;
 
@@ -1018,11 +1020,12 @@ impl<'src> Tokenizer<'src> {
                 let found_char = bytes[found_pos];
 
                 if found_char == quote {
-                    if !has_escapes {
-                        content = self.slice_at(search_start, found_pos - search_start).to_string();
+                    let content = if !has_escapes {
+                        TokenText::new(self.slice_at(search_start, found_pos - search_start))
                     } else {
                         content.push_str(self.slice_at(pos, found_pos - pos));
-                    }
+                        TokenText::from(content)
+                    };
                     state.position = found_pos + 1;
                     state.column  += found_pos + 1 - search_start;
 
@@ -1059,7 +1062,7 @@ impl<'src> Tokenizer<'src> {
         if self.should_terminate() {
             return Err(format!("Unterminated string at line {}, col {}", start_line, start_column));
         }
-        let partial    = self.slice_at(search_start, bytes.len() - search_start).to_string();
+        let partial    = TokenText::new(self.slice_at(search_start, bytes.len() - search_start));
         state.position = bytes.len();
         let token_type = if quote == b'\'' { TokenType::StringSingle(partial) } else { TokenType::String(partial) };
         Ok(Some(Token::new(token_type, start_line, start_column, self.current_section)))
@@ -1099,7 +1102,7 @@ impl<'src> Tokenizer<'src> {
             let end_abs       = state.position + offset;
             let content_bytes = &bytes[content_start..end_abs];
             let newline_count = memchr::memchr_iter(b'\n', content_bytes).count();
-            let content        = self.slice_at(content_start, end_abs - content_start).to_string();
+            let content        = TokenText::new(self.slice_at(content_start, end_abs - content_start));
 
             if newline_count > 0 {
                 state.line += newline_count;
@@ -1123,7 +1126,7 @@ impl<'src> Tokenizer<'src> {
         if self.should_terminate() {
             return Err(format!("Unterminated raw string at line {}, col {}", start_line, start_column));
         }
-        let partial = self.slice_at(content_start, bytes.len() - content_start).to_string();
+        let partial = TokenText::new(self.slice_at(content_start, bytes.len() - content_start));
         state.position = bytes.len();
         Ok(Some(Token::new(TokenType::String(partial), start_line, start_column, self.current_section)))
     }
@@ -1166,7 +1169,7 @@ impl<'src> Tokenizer<'src> {
             }
         }
         Ok(Some(Token::new(
-            TokenType::InterpolatedString(content), start_line, start_column, self.current_section,
+            TokenType::InterpolatedString(TokenText::from(content)), start_line, start_column, self.current_section,
         )))
     }
 
@@ -1740,7 +1743,7 @@ impl<'src> Tokenizer<'src> {
             return Token::new(keyword, start_line, start_column, self.current_section);
         }
         Token::new(
-            TokenType::Identifier(identifier.to_string()),
+            TokenType::Identifier(TokenText::new(identifier)),
             start_line, start_column, self.current_section,
         )
     }
@@ -1833,10 +1836,10 @@ impl<'src> Tokenizer<'src> {
             if !is_dot { continue; }
             if let TokenType::Identifier(method_name) = &self.token_pool[i + 2].token_type {
                 let object_name = if let TokenType::Identifier(n) = &self.token_pool[i].token_type {
-                    n.clone()
+                    n.to_string()
                 } else { continue };
                 self.static_calls_found.push(StaticCallInfo {
-                    object_name, method_name: method_name.clone(),
+                    object_name, method_name: method_name.to_string(),
                     line: self.token_pool[i].line, column: self.token_pool[i].column,
                     section: t1_section, token_index: i,
                 });

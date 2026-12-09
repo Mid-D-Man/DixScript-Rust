@@ -1,0 +1,28 @@
+
+@CONFIG(
+    version -> "1.0.0",
+    encoding -> "UTF-8",
+    author -> "DixScript_ErrorHandling_Test",
+    features -> "basic",
+    created -> "2024-01-15T23:00:00Z",
+    debug_mode -> "verbose",
+    error_handling -> "recover",
+    compatibility_mode -> "best_effort"
+)
+
+
+@DLM(
+    DCompressor.gzip,
+    DAuditor.enhanced
+)
+
+
+@DATA(
+    error_config:
+        mode = "recove r",
+        retry_count<int> = 3,
+        timeout<int> = 5000
+        
+    test_cases:
+        valid_data = "correct",
+        boundary_value<int> = 21

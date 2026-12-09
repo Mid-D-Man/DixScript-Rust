@@ -1,0 +1,26 @@
+@CONFIG(
+  version -> "1.0.0",
+  author -> "Chemistry System - Physics Calculations",
+  created -> 2025-01-09T00:00:00Z,
+  encoding -> "UTF-8",
+  features -> "advanced"
+)
+
+@QUICKFUNCS(
+  ~kelvinToCelsius<float>(kelvin<float>) {
+    return kelvin - 273.15
+  }
+
+  ~celsiusToKelvin<float>(celsius<float>) {
+    return celsius + 273.15
+  }
+
+  ~eVToKJPerMol<float>(ev<float>) {
+    return ev * 96.4853
+  }
+
+  ~angstromToMeter<float>(angstrom<float>) {
+    return angstrom * 1.0e-10
+  }
+
+  ~pi

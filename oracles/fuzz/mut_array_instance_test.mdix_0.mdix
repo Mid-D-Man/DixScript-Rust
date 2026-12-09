@@ -1,0 +1,46 @@
+@CONFIG(
+    version -> "1.0.0",
+    encoding -> "utf-8",
+    debug_mode -> "regular",
+    error_handling -> "halt",
+    features -> "advanced"
+)
+
+@QUICKFUNCS(
+    ~testArrayLength<int>() {
+        let mut arr = [1, 2, 3, 4, 5];
+        let mut len<int> = arr.length();
+        return len;
+    }
+
+    ~testArrayContains<bool>() {
+        let mut arr = [10, 20, 30, 40];
+        let has30 = arr.contains(30);
+        let has50 = arr.contains(50);
+        return has30;
+    }
+
+    ~testArrayIndexing<int>() {
+        let mut arr = [10, 20, 30, 20, 40];
+        let idx1<int> = arr.indexOf(20);
+        let idx2<int> = arr.lastIndexOf(20);
+        return idx1 + idx2;
+    }
+
+    ~testArrayGetSet<array>() {
+        let mut arr = [1, 2, 3, 4, 5];
+        let elem = arr.get(2);
+        let newArr = arr.set(2, 99);
+        return newArr;
+    }
+
+    ~testArrayPushPop<array>() {
+        let mut arr = [1, 2, 3];
+        let pushed = arr.push(4);
+        let popped = pushed.pop();
+        return popped;
+    }
+
+    ~testArrayShiftUnshift<array>() {
+        let mut arr = [2, 3, 4];
+        let shifted = arr.shift

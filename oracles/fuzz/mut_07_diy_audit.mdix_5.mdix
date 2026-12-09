@@ -1,0 +1,22 @@
+@CONFIG(
+  version -> "1.0.0"
+  author  -> "D'LM Test â€” DIY Auditor (p//roduces .mdix.au)"
+)
+
+@DLM(
+  DAuditor.diy
+)
+
+@DATA(
+  app€_name    = "DLMTestApp"
+  version     = "1.0.0"
+  environment = "test"
+  note        = "audited_diy_mode"
+  port<int>   = 8443
+  active<bool> = true
+  score<double> = 9.87654321
+
+  server: h--ost = "dlm.test.internal", ssl = true, timeout<int> = 30
+
+  endpoints::
+   

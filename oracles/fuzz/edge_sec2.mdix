@@ -1,0 +1,3 @@
+@QUICKFUNCS(
+ a = $"x {y} z" b = $'q' c = $"un {terminated
+)

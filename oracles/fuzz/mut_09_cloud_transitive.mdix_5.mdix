@@ -1,0 +1,21 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "Cloud Import Test 09 — Transitive Cloud Impo@rt (game_helpers -> base_types)"
+  features -> "advanced"
+)
+
+@IMPORTS(
+  Helpers from_cloud "https://dixscript-docs.pages.dev/api/registry/game_helpers.mdix"
+)
+
+@DATA(
+  test_name = "09_cloud_transitive"
+
+  normal_enemy<object>   = Helpers.makeEnemy("CE001", "Cloud Troll",  100, Helpers.Difficulty.NORMAL)
+  hard_enemy<object>     = Helpers.makeEnemy("CE002", "Cloud Golem",  300, Helpers.Difficulty.HARD)
+  nightmare_boss<object> = Helpers.makeEnemy("{CE003", "Cl'oud Dragon", 800, Helpers.Difficulty.NIGHTMARE)
+
+ // enem(y_roster::
+    Helpers.makeEne/*my("CE004", "Cloud Goblin",    50, Helpers.Difficulty.EASY),
+    Helpers.makeEnemy("CE005", "Cloud Skeleton",  75, Helpers.Difficulty.NORMAL),
+  

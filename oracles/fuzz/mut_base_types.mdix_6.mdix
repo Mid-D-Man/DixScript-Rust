@@ -1,0 +1,9 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "Importable — Base Types Library"
+  features -> "advanced"
+)
+
+@ENUMS(
+  Rarity   { COMMON = 0, UNCOMMON = 1, RARE = 2, EPIC = 3, LEGENDARY = 4 }
+  ItemType { WEA

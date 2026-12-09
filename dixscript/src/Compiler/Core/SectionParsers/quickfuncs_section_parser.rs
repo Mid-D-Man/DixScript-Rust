@@ -303,7 +303,7 @@ pub fn new_with_error_manager(
 
         let name_token = self.current().clone();
         let function_name = match &name_token.token_type {
-            TokenType::Identifier(id) => id.clone(),
+            TokenType::Identifier(id) => id.to_string(),
             _ => {
                 self.error_manager.add_parse_error(
                     ParseErrorType::MissingToken,
@@ -475,7 +475,7 @@ fn parse_parameters(&mut self) -> Vec<DocQuickFuncParam> {
         // ── parameter name ────────────────────────────────────────────────
         let param_name_opt: Option<String> = match &self.current().token_type {
             TokenType::Identifier(id) => {
-                let name = id.clone();
+                let name = id.to_string();
                 self.advance();
                 Some(name)
             }
@@ -900,7 +900,7 @@ fn parse_parameters(&mut self) -> Vec<DocQuickFuncParam> {
         // Variable name
         let var_name = match &self.current().token_type {
             TokenType::Identifier(id) => {
-                let name = id.clone();
+                let name = id.to_string();
                 self.advance();
                 name
             }
@@ -1536,7 +1536,7 @@ fn parse_parameters(&mut self) -> Vec<DocQuickFuncParam> {
 
                 let member_opt: Option<String> = match &self.current().token_type {
                     TokenType::Identifier(id) => {
-                        let name = id.clone();
+                        let name = id.to_string();
                         self.advance();
                         Some(name)
                     }
@@ -1744,18 +1744,18 @@ fn parse_parameters(&mut self) -> Vec<DocQuickFuncParam> {
                 self.lit(ValueNode::ScientificNotation { value: val, position: tok_pos }, tok_pos)
             }
             TokenType::String(s) => {
-                let val = s.clone();
+                let val = s.to_string();
                 self.advance();
                 { let value = self.arena.alloc_str(&val); self.lit(ValueNode::String { value, position: tok_pos }, tok_pos) }
             }
             // FIX: single-quoted strings were also unhandled
             TokenType::StringSingle(s) => {
-                let val = s.clone();
+                let val = s.to_string();
                 self.advance();
                 { let value = self.arena.alloc_str(&val); self.lit(ValueNode::String { value, position: tok_pos }, tok_pos) }
             }
             TokenType::InterpolatedString(template) => {
-                let raw = template.clone();
+                let raw = template.to_string();
                 self.advance();
                 let (tpl, exprs) = self.parse_interpolated_string_content(&raw, tok_pos);
                 {
@@ -1790,7 +1790,7 @@ fn parse_parameters(&mut self) -> Vec<DocQuickFuncParam> {
                 { let value = self.arena.alloc_str(&val); self.lit(ValueNode::Timestamp { value, position: tok_pos }, tok_pos) }
             }
             TokenType::Identifier(id) => {
-                let name = id.clone();
+                let name = id.to_string();
                 self.advance();
                 self.skip_whitespace();
                 if self.check_symbol('(') {
@@ -1905,12 +1905,12 @@ fn parse_parameters(&mut self) -> Vec<DocQuickFuncParam> {
                 self.arena.alloc_value(ValueNode::ScientificNotation { value: v, position: val_pos })
             }
             TokenType::String(s) => {
-                let v = s.clone();
+                let v = s.to_string();
                 self.advance();
                 { let value = self.arena.alloc_str(&v); self.arena.alloc_value(ValueNode::String { value, position: val_pos }) }
             }
             TokenType::StringSingle(s) => {
-                let v = s.clone();
+                let v = s.to_string();
                 self.advance();
                 { let value = self.arena.alloc_str(&v); self.arena.alloc_value(ValueNode::String { value, position: val_pos }) }
             }
@@ -1927,7 +1927,7 @@ fn parse_parameters(&mut self) -> Vec<DocQuickFuncParam> {
             //     Identifier("Priority.Low"), which the resolver then converts to
             //     EnumValue { enum_name: "Priority", value: "Low" }. ---
             TokenType::Identifier(id) => {
-                let first = id.clone();
+                let first = id.to_string();
                 self.advance();
 
                 if self.check_symbol('.') {
@@ -1937,7 +1937,7 @@ fn parse_parameters(&mut self) -> Vec<DocQuickFuncParam> {
                         self.advance(); // consume '.'
                         match self.current().token_type.clone() {
                             TokenType::Identifier(next) => {
-                                segments.push(next);
+                                segments.push(next.into_string());
                                 self.advance();
                             }
                             TokenType::Keyword(kw)
@@ -1973,7 +1973,7 @@ fn parse_parameters(&mut self) -> Vec<DocQuickFuncParam> {
                 { let value = self.arena.alloc_str(&v); self.arena.alloc_value(ValueNode::Timestamp { value, position: val_pos }) }
             }
             TokenType::InterpolatedString(template) => {
-                let raw = template.clone();
+                let raw = template.to_string();
                 self.advance();
                 let (tpl, exprs) = self.parse_interpolated_string_content(&raw, val_pos);
                 {
@@ -2100,7 +2100,7 @@ fn parse_parameters(&mut self) -> Vec<DocQuickFuncParam> {
         // Property name: identifier, contextual keyword, or quoted string
         let prop_name_opt: Option<String> = match &self.current().token_type {
             TokenType::Identifier(id) => {
-                let name = id.clone(); self.advance(); Some(name)
+                let name = id.to_string(); self.advance(); Some(name)
             }
             TokenType::Keyword(kw)
             if Keywords::can_be_identifier_in_context(kw, "QUICKFUNCS") =>
@@ -2108,7 +2108,7 @@ fn parse_parameters(&mut self) -> Vec<DocQuickFuncParam> {
                     let name = kw.to_string(); self.advance(); Some(name)
                 }
             TokenType::String(s) => {
-                let name = s.clone(); self.advance(); Some(name)
+                let name = s.to_string(); self.advance(); Some(name)
             }
             _ => {
                 let cur = self.current().clone();
@@ -2602,7 +2602,7 @@ fn parse_blob_constructor(&mut self) -> ExprId {
             self.skip_whitespace();
 
             if let TokenType::Identifier(id) = &self.current().token_type {
-                let name = id.clone();
+                let name = id.to_string();
                 self.advance();
                 self.skip_whitespace();
 
@@ -2891,7 +2891,7 @@ fn parse_typed_collection_qf(&mut self, base_kw: &str) -> Option<DataType> {
 
     fn parse_dotted_path(&mut self) -> Option<String> {
         let mut path = match &self.current().token_type {
-            TokenType::Identifier(id) => { let p = id.clone(); self.advance(); p }
+            TokenType::Identifier(id) => { let p = id.to_string(); self.advance(); p }
             TokenType::Keyword(kw)    => { let p = kw.to_string(); self.advance(); p }
             _ => return None,
         };

@@ -1,0 +1,49 @@
+@CONFIG(
+  version -> "1.0.0",
+  encoding -> "UTF-8",
+  author -> "RealComplexTest",
+  features -> "advanced",
+  created -> 2025-01-15T10:00:00Z,
+  debug_mode -> "verbose",
+  error_handling -> "halt"
+)
+
+@ENUMS(
+  ProcessMode { QUICK = 1, STANDARD = 2, DEEP = 3, ULTRA = 5 }
+  Quality { DRAFT = 1, GOOD = 2, EXCELLENT = 3, PERFECT = 4 }
+  Access { READ = 1, WRITE = 2, EXECUTE = 4, ADMIN = 7 }
+  Priority { LOW, MEDIUM, HIGH, CRITICAL }
+)
+
+@QUICKFUNCS(
+  ~processArrayWithBuiltins<string> => global(items<array>, separator<string>, mode<enum>) {
+    log: "Starting array processing with built-in methods";
+
+    let length = items.length();
+    log: $"Array length: {length}";
+
+    if: items.isEmpty() {
+      log: "Array is empty - returning default";
+      return "empty";
+    }
+
+    let sorted = items.sort();
+    log: "Array sorted";
+
+    let reversed = sorted.reverse();
+    log: "Array reversed";
+
+    let first_element = reversed.first();
+    let last_element = reversed.last();
+    log: $"First: {first_element}, Last: {last_element}";
+
+    let slice_result = reversed.slice(0, 3);
+    log: "Sliced first 3 elements";
+
+    let joined = slice_result.join(separator);
+    log: $"Joined result: {joined}";
+
+    let mut result = "";
+    chk: mode {
+      -> ProcessMode.QUICK {
+        log: 

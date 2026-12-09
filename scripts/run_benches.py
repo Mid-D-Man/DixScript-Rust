@@ -16,6 +16,7 @@ Exit codes:
   1  unknown target name
 """
 
+import os
 import subprocess
 import sys
 
@@ -23,6 +24,7 @@ BENCH_TARGETS = [
     "format_comparison_benchmark",
     "throughput_benchmark",
     "lexer_throughput",
+    "lexer_vs_logos",
     "config_throughput",
     "general_parser_benchmark",
     "semantics_benchmark",
@@ -66,7 +68,8 @@ def run_bench(target, fh):
     fh.flush()
 
     proc = subprocess.run(
-        ["cargo", "bench", "--bench", target, "--color=never"],
+        # BENCH_FEATURES, when set (the publisher sets it), is added as-is: "--features dixscript/fast-lexer".
+        ["cargo", "bench", "--bench", target, "--color=never"] + os.environ.get("BENCH_FEATURES", "").split(),
         capture_output=True,
         text=True,
     )

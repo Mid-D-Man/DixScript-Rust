@@ -288,7 +288,7 @@ impl<'a> SchemaSectionParser<'a> {
     /// position is unambiguous.
     fn parse_path_segment(&mut self, context: &str) -> Option<String> {
         match &self.current().token_type {
-            TokenType::Identifier(id) => { let s = id.clone(); self.advance(); Some(s) }
+            TokenType::Identifier(id) => { let s = id.to_string(); self.advance(); Some(s) }
             TokenType::Keyword(k)     => { let s = k.to_string(); self.advance(); Some(s) }
             _ => {
                 let current = self.current().clone();
@@ -320,7 +320,7 @@ impl<'a> SchemaSectionParser<'a> {
         }
 
         let method = match &self.current().token_type {
-            TokenType::Identifier(id) => { let m = id.clone(); self.advance(); m }
+            TokenType::Identifier(id) => { let m = id.to_string(); self.advance(); m }
             TokenType::Keyword(k) => {
                 // The lowercase spelling is a lexer keyword. Say so, and say what to write
                 // instead, since this is the mistake people are most likely to make.

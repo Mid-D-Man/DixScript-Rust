@@ -140,6 +140,15 @@ Breaking release.
   writes. `BinarySerializationContext` (`log_debug_with`, `log_info_with`, `log_verbose_with`) and
   `DLMModuleBase` (`log_info_with`, `log_debug_with`, `log_verbose_with`, `log_warning_with`) have
   the same forms with the same gates as their eager ones.
+- **`TokenText` and the `fast-lexer` feature.** `TokenText` is the text a token carries: a read-only
+  string that derefs to `str` and prints like a `String`. With `fast-lexer` (off by default) text of up
+  to 22 bytes is stored inside the token, which removes the allocation for almost every identifier;
+  it contains one small `unsafe` block, documented where it is. Output is identical with and without
+  the feature.
+- **`benches/lexer_vs_logos.rs`, `tests/lexer_logos_parity.rs`, `scripts/lexer_throughput_summary.py` and
+  the workflow `lexer-throughput.yml`.** The lexer's throughput next to a `logos` lexer for the same
+  tokens, a test that keeps the two finding the same tokens, and a manual workflow that writes MB/s and
+  tokens/s tables. `logos` 0.15 is a new dev-dependency (0.16 needs Rust 1.80; 0.15.1 builds on 1.75).
 
 ### Removed
 - `VersionConstraints::with_forward_compat`, `is_valid_value_type`, `is_valid_default_value`,
@@ -293,6 +302,11 @@ Breaking release.
   token stream is unchanged. Tokenizing `elements_database.mdix` (release, callgrind): 40.9M to
   23.9M instructions (-41.5 percent); wall-clock 3.3 ms to 2.1 ms. The full compile of the same
   file: 294.1M to 278.7M.
+- **The lexer is a further 20 percent cheaper with `fast-lexer`.** Tokenizing `elements_database.mdix`
+  (release, callgrind): 23.9M instructions to 19.1M; the default build is unchanged within 0.3
+  percent. On the benchmark inputs the lexer runs at 147 to 158 MB/s by default and 175 to 190 MB/s
+  with `fast-lexer` on the build box (whitespace heavy: 152 to 233). `logos` with spans runs 2.5 to
+  3.7 times faster than the `fast-lexer` build and `logos` copying text at about the same speed.
 
 ### Changed
 
@@ -401,6 +415,10 @@ Breaking release.
 - **`MdixMerger::merge_files` and `merge_files_weighted` no longer write the loader's log lines to
   stderr.** Results and error texts are unchanged; the warnings the loader only logs (for example
   `AST enhancement had N issue(s)`) are not shown during a merge any more.
+- **`TokenType::Identifier`, `String`, `StringSingle`, `InterpolatedString` and `Comment` carry a
+  `TokenText` instead of a `String`** (breaking, in the unreleased 2.0.0). Code that read the text
+  through `str` methods, `==` or `{}` is unchanged; code that needs an owned `String` calls
+  `.to_string()` or `.into_string()`, and a test that builds a token writes `"text".into()`.
 
 ## [1.0.0] — 2026-07-21
 

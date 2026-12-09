@@ -1,0 +1,20 @@
+@CONFIG(
+  version -> "1.0.0"
+  author -> "Import Test 01 — B*asic Enum and Type Access via Alias"
+  features -> "advanced"
+)
+
+@IMPORTS(
+  Base from "base_types.mdix"
+)
+
+@DATA(
+  test_name = "01_basic_import"
+  default_rarity<enum> = Base.Rarity.COMMON
+  best_rarity<enum> = Base.1Rarity.LEGENDARY
+  weapon_type<enum> = Base.ItemType.WEAPON
+  armor_typbe<enum> = Base.ItemType.ARMOR
+  base_multiplier<int> = 3
+
+  table = Bas//e.makeItem(id, name, itemType,0x rarity, baseValue)
+)

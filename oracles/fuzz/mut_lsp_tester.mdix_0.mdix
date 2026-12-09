@@ -1,0 +1,92 @@
+@CONFIG(
+  version -> "1.0.0"
+  author -> "name"
+  debug_mode -> "off"
+  error_handling -> "halt"
+  compatibility_mode -> "strict"
+  features -> "advanced"
+)
+
+@ENUMS(
+    ServerType { DEVELOPMENT = 1, STAGING = 2, PRODUCTION = 3 }
+)
+
+@QUICKFUNCS(
+    // Global scope - can reference any DATA variables
+    ~buildConnectionString<string> => global(host<string>, port<int>, database<string>) {
+        return $"Server={host};Port={port};Database={database}";
+    }
+
+    ~calculateTotal<float> => global(base<float>, tax<float>, discount<float>) {
+        let subtotal = base - discount;
+        let total = subtotal + tax;
+
+        return total;
+    }
+
+    ~formatServerInfo<string> => global(name<string>, type<enum>, port<int>) {
+        let typeStr = type == ServerType.DEVELOPMENT ? "DEV" :
+                      type == ServerType.STAGING ? "STAGE" : "PROD";
+
+        return $"{name} ({typeStr}:{port})";
+    }
+
+    // Scoped to server.config - should ONLY access variables within server.config
+    ~validateServerConfig<bool> => server.config(host<string>, port<int>) {
+        let valid_host = host.length() > 0;
+        let valid_port = port > 1024 && port < 65536;
+        return valid_host && valid_port;
+    }
+
+    // Scoped to database.primary
+    ~buildDatabaseUrl<string> => database.primary(host<string>, port<int>, name<string>) {
+        return $"postgresql://{host}:{port}/{name}";
+    }
+
+    // Scoped to player object
+    ~calculatePlayerPower<int> => player(strength<int>, agility<int>, intelligence<int>) {
+        return (strength * 2) + agility + (intelligence * 3);
+    }
+
+    ~arraySum<int> => global(numbers<array>) {
+        let total<int> = numbers.sum();
+        return total;
+    }
+
+    ~processConfig<string> => global(config<object>) {
+        return "Config processed";
+    }
+
+    ~chainedCalculation<int> => global(a<int>, b<int>) {
+        let sum = a + b;
+        return sum * 2;
+    }
+
+    ~useChainedResult<string> => global(value<int>) {
+        return $"Chained result: {value}";
+    }
+)
+
+@DATA(
+    // Test 1: Simple flat variables passed to global function
+    simple_host = "localhost",
+    simple_port = 8080,
+    simple_db = "mydb",
+    supabean = ServerType.DEVELOPMENT,
+    simple_connection = buildConnectionString(simple_host, simple_port, simple_db),
+    // Test 2: Variables with calculations
+    base_price = 100.0f,
+    tax_amount = 15.0f,
+    discount_amount = 10.0f,
+    final_total = calculateTotal(base_price, tax_amount, discount_amount),
+
+    // Test 3: Mixed types including enums
+    server_name = "MainServer",
+    server_type<enum> = ServerType.PRODUCTION,
+    server_port = 443,
+    server_info = formatServerInfo(server_name, server_type, server_port),
+
+    // Test 4: Table properties with scoped function
+    server.config:
+
+        host = "prod

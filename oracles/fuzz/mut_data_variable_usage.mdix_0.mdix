@@ -1,0 +1,122 @@
+@CONFIG(
+  version -> "1.0.0"
+  author  -> "name"
+  debug_mode -> "regular"
+  error_handling -> "halt"
+  compatibility_mode -> "strict"
+  features -> "advanced"
+)
+
+@ENUMS(
+  ServerType {
+    DEVELOPMENT = 1,
+    STAGING     = 2,
+    PRODUCTION  = 3
+  }
+)
+
+@QUICKFUNCS(
+  ~buildConnectionString<string> => global(host<string>, port<int>, database<string>) {
+    return $"Server={host};Port={port};Database={database}"
+  }
+
+  ~calculateTotal<float> => global(base<float>, tax<float>, discount<float>) {
+    let subtotal<float> = base - discount
+    let total<float>    = subtotal + tax
+    return total
+  }
+
+  ~formatServerInfo<string> => global(name<string>, type<enum>, port<int>) {
+    let typeStr<string> = type == ServerType.DEVELOPMENT ? "DEV" :
+                          type == ServerType.STAGING      ? "STAGE" : "PROD"
+
+    return $"{name} ({typeStr}:{port})"
+  }
+
+  ~validateServerConfig<bool> => server.config(host<string>, port<int>) {
+    let valid_host<bool> = host.length() > 0
+    let valid_port<bool> = port > 1024 && port < 65536
+    return valid_host && valid_port
+  }
+
+  ~buildDatabaseUrl<string> => database.primary(host<string>, port<int>, name<string>) {
+    return $"postgresql://{host}:{port}/{name}"
+  }
+
+  ~calculatePlayerPower<int> => player(strength<int>, agility<int>, intelligence<int>) {
+    return (strength * 2) + agility + (intelligence * 3)
+  }
+
+  ~arraySum<int> => global(numbers<array>) {
+    let total<int> = numbers.sum()
+    return total
+  }
+
+  ~processConfig<string> => global(config<object>) {
+    return "Config processed"
+  }
+
+  ~chainedCalculation<int> => global(a<int>, b<int>) {
+    let sum<int> = a + b
+    return sum * 2
+  }
+
+  ~useChainedResult<string> => global(value<int>) {
+    return $"Chained result: {value}"
+  }
+)
+
+@DATA(
+  // ── Tier 1: All flat simple properties first ──────────────────────────────
+
+  // Test 1: Simple flat variables passed to global function
+  simple_host       = "localhost"
+  simple_port       = 8080
+  simple_db         = "mydb"
+  simple_connection = buildConnectionString(simple_host, simple_port, simple_db)
+
+  // Test 2: Variables with calculations
+  base_price       = 100.0f
+  tax_amount       = 15.0f
+  discount_amount  = 10.0f
+  final_total      = calculateTotal(base_price, tax_amount, discount_amount)
+
+  // Test 3: Mixed types including enums
+  server_name = "MainServer"
+  server_type<enum> = ServerType.PRODUCTION
+  server_port = 443
+  server_info = formatServerInfo(server_name, server_type, server_port)
+
+  // Test 7: Arrays passed to functions
+  number_set   = [10, 20, 30, 40, 50]
+  number_total = arraySum(number_set)
+
+  // Test 8: Objects passed to functions
+  app_config = {
+    name    = "MyApp",
+    version = "1.0.0",
+    debug   = false
+  }
+  config_processed = processConfig(app_config)
+
+  // Test 9: Chained function calls with variable references
+  value_a      = 10
+  value_b      = 20
+  chained_calc = chainedCalculation(value_a, value_b)
+  chained_final = useChainedResult(chained_calc)
+
+  // ── Tier 2: All grouped entries after flat properties ─────────────────────
+
+  // Test 4: Table properties with scoped function
+  server.config:
+    host       = "prod-server.com"
+    port       = 8443
+    ssl_enabled = true
+    is_valid   = validateServerConfig(host, port)
+
+  // Test 5: Another scoped function in different table
+  database.primary:
+    host           = "db.production.com"
+    port           = 5432
+    name           = "production_db"
+    connection_u

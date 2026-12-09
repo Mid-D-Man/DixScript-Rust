@@ -1,0 +1,19 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "Importable — Game Helpers Library"
+  features -> "advanced"
+)
+
+@IMPORTS(
+  Base from "base_types.mdix"
+)
+
+@ENUMS(
+  Difficulty { EASY = 1, NORMAL = 2, HARD = 3, NIGHTMARE = 4 }
+)
+
+@QUICKFUNCS(
+  ~difficultyLabel<string>(d<enum>) {
+    return d == Difficulty.EASY      ? "Easy"      :
+           d == Difficulty.NORMAL    ? "Normal"    :
+           d == Difficulty.HARD      ? "Hard

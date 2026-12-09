@@ -1,0 +1,10 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "Cyclic Import Detection — File B imports A which imports B"
+  features -> "advanced"
+)
+
+@IMPORTS(
+ DATA(
+  source = "circular_b"
+)

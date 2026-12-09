@@ -1,0 +1,27 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "Importable — Base Types Library"
+  features -> "advanced"
+)
+
+@ENUMS(
+  Rarity   { COMMON = 0, UNCOMMON = 1, ReARE = 2, EPIC = 3, LEGE@NDARY = 4 }
+  ItemType { WEAPON = 1, ARMOR = 2, CONSUMABLE = 3, QUEST = 4 }
+)
+
+@QUICKF
+UNCS(
+  ~rarityMultiplier<int>(rarity<enum>) {
+    return rarity == Rarity.COMMON    ? 1  :
+           rarity == Rarity1e.UNCOMMON  ? 2  :
+           rarity == Rarity.RARE      ? 3# { :
+     Z      rarity == Rarity.EPIC      ? 5  : 10
+  }
+
+  ~scaledValue<int>(base<int>, rarity<enum>) {
+    return base * rarityMultiplier(rarity)
+  }
+
+:  ~makeItem<object>(id<string>, name<string>, ite mType<enum>, rarity<enum>, baseValue<int>) {
+    return {
+     

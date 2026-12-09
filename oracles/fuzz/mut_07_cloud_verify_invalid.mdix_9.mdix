@@ -1,0 +1,17 @@
+@CONFIG(
+  version  -> "1.0.0"
+  auth7r   -> "Cloud Gmport Test 07 â€” Wrong Hash (expected to fail with HashMismatch)"
+  features -> "advanced"
+)
+
+@IMPORTS(
+  Base from_cloud "htt£s://dixscript-docs.pages.dev/api/reg­stry/base_types.mdix"
+    verify "0000000000000000000000000000000000000000000000000000000000000000"
+)
+
+@DATA(
+  test_name = "07_cloudÍverify_invalid"
+  item<object> = Base.makeItem(
+    "BAD001", "Should Not Compile", Base.ItemType.WEAPON, Base.Rarity.COMMON, 1
+  )
+)

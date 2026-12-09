@@ -196,7 +196,7 @@ impl ConfigSectionHandler {
             // ── Key ───────────────────────────────────────────────────────────
             let (key, key_pos) = match &tokens[i].token_type {
                 TokenType::Identifier(k) => {
-                    (k.clone(), Position::new(tokens[i].line, tokens[i].column))
+                    (k.to_string(), Position::new(tokens[i].line, tokens[i].column))
                 }
                 other => {
                     warnings.push(format!(
@@ -239,7 +239,7 @@ impl ConfigSectionHandler {
             // ── Value ─────────────────────────────────────────────────────────
             if i >= tokens.len() { break; }
             let value_str = match &tokens[i].token_type {
-                TokenType::String(s) | TokenType::StringSingle(s) => s.clone(),
+                TokenType::String(s) | TokenType::StringSingle(s) => s.to_string(),
                 TokenType::Integer(n)            => n.to_string(),
                 TokenType::Long(l)               => l.to_string(),
                 TokenType::Float(f)              => f.to_string(),
@@ -248,7 +248,7 @@ impl ConfigSectionHandler {
                 TokenType::Bool(b)               => b.to_string(),
                 TokenType::Date(d)               => d.clone(),
                 TokenType::Timestamp(t)          => t.clone(),
-                TokenType::Identifier(s)         => s.clone(),
+                TokenType::Identifier(s)         => s.to_string(),
                 TokenType::Keyword(k)            => k.to_string(),
                 other => {
                     warnings.push(format!(

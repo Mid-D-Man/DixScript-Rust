@@ -1,0 +1,105 @@
+//note this could easily be further reduced maybe even surpass 70 percent reduction but ehm I don't feel like it 
+
+@CONFIG(
+  version -> "1.0.0",
+  features -> "advanced"
+)
+
+@ENUMS(
+  Currency { USD, EUR, GBP, JPY, AUD }
+  Language { EN, ES, FR, DE, JA }
+  PaymentType { CREDIT_CARD, PAYPAL, APPLE_PAY, GOOGLE_PAY, CRYPTO }
+  CardBrand { VISA, MASTERCARD, AMEX, DISCOVER }
+  ShippingClass { STANDARD, EXPEDITED, OVERNIGHT, OVERSIZED }
+  OrderStatus { PENDING, PROCESSING, SHIPPED, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED }
+  AccountType { STANDARD, PREMIUM }
+  AccountStatus { ACTIVE, INACTIVE, SUSPENDED }
+  PanelType { IPS, VA, OLED, TN }
+  DayOfWeek { MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY }
+)
+
+@QUICKFUNCS(
+  ~coords<object>(lat<float>, lon<float>) {
+    return { latitude = lat, longitude = lon };
+  }
+
+  ~address<object>(street<string>, suite<string>, city<string>, state<string>, zip<string>, country<string>, coords<object>) {
+    return {
+      street = street,
+      suite = suite,
+      city = city,
+      state = state,
+      postal_code = zip,
+      country = country,
+      coordinates = coords
+    };
+  }
+
+  ~shipAddr<object>(id<string>, is_def<bool>, label<string>, recipient<string>, street<string>, suite<string>, city<string>, state<string>, zip<string>, country<string>, phone<string>, inst<string>, coords<object>) {
+    return {
+      address_id = id,
+      is_default = is_def,
+      label = label,
+      recipient_name = recipient,
+      street_line_1 = street,
+      street_line_2 = suite,
+      city = city,
+      state = state,
+      postal_code = zip,
+      country = country,
+      phone = phone,
+      delivery_instructions = inst,
+      coordinates = coords
+    };
+  }
+
+  ~phones<object>(main<string>, support<string>, intl<string>) {
+    return { main = main, support = support, international = intl };
+  }
+
+  ~creditCard<object>(id<string>, is_def<bool>, card_type<string>, last_four<string>, exp_month<int>, exp_year<int>, holder<string>, billing_addr_id<string>, verified<bool>, added<string>) {
+    return {
+      payment_method_id = id,
+      is_default = is_def,
+      card_type = card_type,
+      last_four_digits = last_four,
+      expiry_month = exp_month,
+      expiry_year = exp_year,
+      cardholder_name = holder,
+      billing_address_id = billing_addr_id,
+      is_verified = verified,
+      added_date = added
+    };
+  }
+
+  ~paypal<object>(id<string>, email<string>, verified<bool>, added<string>) {
+    return {
+      payment_method_id = id,
+      email = email,
+      is_verified = verified,
+      added_date = added
+    };
+  }
+
+  ~shipMethod<object>(name<string>, base<float>, per_lb<float>, days_min<int>, days_max<int>, free_thresh<float>, track<bool>, insure<bool>, sign<bool>) {
+    return {
+      name = name,
+      base_cost = base,
+      cost_per_pound = per_lb,
+      estimated_days_min = days_min,
+      estimated_days_max = days_max,
+      free_shipping_threshold = free_thresh,
+      tracking_included = track,
+      insurance_included = insure,
+      signature_required = sign
+    };
+  }
+
+  ~intlShip<object>(name<string>, base<float>, per_lb<float>, days_min<int>, days_max<int>, free_thresh<float>, customs<bool>) {
+    return {
+      name = name,
+      base_cost = base,
+      cost_per_pound = per_lb,
+      estimated_days_min = days_min,
+      estimated_days_max = days_max,
+      

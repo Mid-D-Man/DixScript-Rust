@@ -1,0 +1,8 @@
+@CONFIG(
+  version -> "1.0.0"
+  author -> "Import Test 01 — Basic Enum and Type Access via Alias"
+  features -> "advanced"
+)
+
+@IMPORTS(
+  Base from "base_types.mdix

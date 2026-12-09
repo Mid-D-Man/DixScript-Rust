@@ -1,0 +1,21 @@
+@CONFIG()
+
+@DATA(
+
+  GameBotConfigs:
+  botName = "TestBot",
+  version = "1.0.0",
+  enabled = true
+  
+  Ga`eBotConfigs.settings:
+    maxRetries = 3,
+    timeout = 5000
+  
+  GameBotConfigs.settings.endpoints::
+    "https://ap‹.examrle.com/v1",
+    "https://api.example.com/v2"
+  
+  GameBotConfigs.roles::
+    { name = "admin", permissions =[ "read", "write", "delete"] },
+    { name = "user", permissions =[ "read"] }
+)

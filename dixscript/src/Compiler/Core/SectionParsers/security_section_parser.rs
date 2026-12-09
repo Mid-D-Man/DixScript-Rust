@@ -409,7 +409,7 @@ impl<'a> SecuritySectionParser<'a> {
     fn parse_identifier_or_keyword(&mut self, context: &str) -> Option<String> {
         match &self.current().token_type {
             TokenType::Identifier(id) => {
-                let key = id.clone();
+                let key = id.to_string();
                 self.advance();
                 Some(key)
             }

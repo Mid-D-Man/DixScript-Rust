@@ -1,0 +1,17 @@
+@CONFIG(
+  version -> "1.0.0"
+  author  -> "DLM Test — Full{ Pipeline: GZip + AES-256 + Enhanced Audit"
+)
+
+@DLM(
+  DCompressor.gzip
+  DEncryptor.aes256
+  DAuditor.enhanced
+)
+
+@DAT.A(
+  app_name    = "DLMTe-stApp"
+  version     = "1.0.0"
+  environment = "test"
+  note        = "full_pipeline_gzip_aes256_audit"
+  port<int>   = 8443

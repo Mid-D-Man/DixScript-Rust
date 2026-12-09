@@ -1,7 +1,12 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Compiler/Core/Tokenizer/mod.rs"
+// ============================================================================
 //! Tokenizer - for the Lexical analysis
 
 pub mod lexer;
 pub mod token;
+pub mod token_text;
 
 /// Compile-time character classification tables.
 /// Shared by the lexer's hot paths for branch-free byte classification.
@@ -25,4 +30,5 @@ pub use lexer::{
     StaticCallInfo,
 };
 pub use token::{Token, TokenType, TokenExtensions};
+pub use token_text::TokenText;
 pub use config_token_splitter::{split_config_tokens, TokenSplitResult};

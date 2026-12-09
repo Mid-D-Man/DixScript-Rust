@@ -1,0 +1,18 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "Cloud Import Test 06 — Basic Cloud Import, No Verification"
+  features -> "advanced"
+)
+
+@IMPORTS(
+  Base from_cloud "https://dixscript-docs.pages.dev/api/registry/base_types.mdix"
+)
+
+@DATA(
+  test_name            = "06_cloud_basic"
+  default_rarity<enum> = Base.Rarity.COMMON
+  best_rarity<enum>    = Base.Rarity.LEGENDARY
+  weapon_type<enum>    = Base.ItemType.WEAPON
+
+  cloud_item<object> = Base.makeItem(
+    "C001", "Cloud Sword", Base.ItemTyp

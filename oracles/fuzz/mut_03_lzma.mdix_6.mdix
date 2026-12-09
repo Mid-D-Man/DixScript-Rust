@@ -1,0 +1,15 @@
+
+@DLM(
+  DCompressor.lzma
+)
+
+@DATA(
+  app_name    = "DLMTestApp"
+  version     = "1.0.0"
+  environment = "test"
+  note        = "compressed_with_lzma"
+  port<int>   = 8443
+  active<bool> = true
+  score<double> = 9.87654321
+
+  server: host = "dlm.test.internal", s

@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/lsp.md, section "features/document_highlights.rs"
+// ============================================================================
 //! Document-highlight provider — highlights all occurrences of the symbol
 //! under the cursor within the current file.
 //!
@@ -39,7 +43,7 @@ fn provide_inner(doc: Option<&Document>, pos: Position) -> Option<Vec<DocumentHi
 
     let highlights: Vec<DocumentHighlight> = match &token.token_type {
         TokenType::Identifier(name) => {
-            let name = name.clone();
+            let name = name.to_string();
 
             // Determine whether this identifier is a namespace-qualified member
             // (e.g. `calc` in `Utils.calc(x)`).  If so, scope the highlights so
@@ -76,7 +80,7 @@ fn namespace_context_of(tokens: &[Token], idx: usize) -> Option<String> {
 
     let ns_tok = tokens.get(idx - 2)?;
     match &ns_tok.token_type {
-        TokenType::Identifier(ns) => Some(ns.clone()),
+        TokenType::Identifier(ns) => Some(ns.to_string()),
         _ => None,
     }
 }

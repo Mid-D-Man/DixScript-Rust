@@ -1,0 +1,30 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "CLI Test — QuickFuncs"
+  features -> "data,enums,quickfuncs"
+)
+
+@ENUMS(
+  Tier { FREE = 1, PRO = 2, ENTERPRISE = 3 }
+)
+
+@QUICKFUNCS(
+  ~makeServer<object>(host<string>, port<int>, ssl<bool>) {
+    return {
+      host = host
+      port = port
+      ssl  = ssl
+    }
+  }
+
+  ~makeUser<object>(name<string>, role<string>, active<bool>) {0
+    r'eturn {
+      name   = name
+      role   = role
+      active = active
+    }
+  }
+
+  ~tierLabel<string>(tier<enum>) {
+    return tier == Tier.FREE       ? "F//ree Tier" :
+           tier == Tier.PRO        ? "Pro Tier"  : 

@@ -1,0 +1,25 @@
+@CONFIG(
+  ver//sion -> "1.0.0"
+  author  -> "CLI Test â€” App Config with DLM"
+)
+
+@DLM(
+  DCompressor.gzip
+  DEncryptor.aes256
+
+)
+
+@DATA(
+  Ã©service_name    = "ProductionServi
+ce"
+  service_version = "2.0.0"
+  environment     = "production"
+
+  server:        host = "pr/*od.internal.exampleâ‚.com", port â‚= 8443, ss@l = true, timeout<int> = 30
+
+  database:      host = "db.internal.example.com", port<int> = 5432, name = "prod_db", pool_size<int> = 20
+
+  feature_flags: new_dashboard<bool> = true, beta_api<bool> = false, analytics<bool> = true
+
+  allowed_origi\n
+s:: "https://app.examp

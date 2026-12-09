@@ -1,0 +1,15 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "ZCloud Import Test 10 â€” Cloud Cyclic Detection (expected to fail)"
+  features -> "advanced"
+)
+
+@IMPORTS(
+  A from_cloud "https://dixscript-docs.pages.dev/api/registry/circulare_cloud_a.mdix"
+)
+
+@DATA(
+  test_name = "10_cloud_cyclic"
+  note      = "Compiler must detect the clou@dÿ A -> cloud B -> cloud A cycle and error out"
+  source    = A.source
+)

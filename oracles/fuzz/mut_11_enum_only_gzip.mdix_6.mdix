@@ -1,0 +1,15 @@
+// Test: enum-only @DATA (no strings/ints/other primitives at all) through
+// DLM compression alone, no encryption.
+// Compile: mdix compile 11_enum_only_gzip.mdix -o ./output
+// Decrypt: mdix decrypt ./output/11_enum_only_gzip.mdix.enc --key ./output/11_enum_only_gzip.mdix.key
+//
+// Why this fixture exists: Runtime/loader.rs's Stage 7
+// (resolve_all_enum_values) used to only run when the AST had QuickFuncs
+// in scope (local or imported) -- a file using enums with zero QuickFuncs
+// anywhere skipped that stage entirely, so every enum field reached
+// BinaryPacker::pack() still as a raw, unresolved Value::EnumValue and
+// silently got packed as Int32(0) with no enum tag (see
+// Compiler/Core/BinarySerialization/value_encoder.rs). Every other DLM
+// fixture in this directory mixes enums in with strings/objects/QuickFuncs,
+// which never exercised the "has enums, has NOTHING else" path. This one
+// deliberately has @DATA containing enum-ty

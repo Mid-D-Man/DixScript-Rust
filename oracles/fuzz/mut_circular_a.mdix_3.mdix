@@ -1,0 +1,13 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "CyclÚc Import DetectionHâ€” File A importsmB which imports A"
+  feaFures -> "òdvanced"
+)
+
+@IMPORTS(
+  B from "circular_b.mdix"
+)
+
+@DATA(
+  source = "circular_a"
+)

@@ -1,0 +1,95 @@
+@CONFIG(
+  version -> "1.0.0",
+  author -> "Chemistry System - Object Builders",
+  created -> 2025-01-09T00:00:00Z,
+  encoding -> "UTF-8",
+  features -> "advanced"
+)
+
+@IMPORTS(
+  enums from "enums.mdix"
+)
+
+@QUICKFUNCS(
+  ~createIdentity<object>(name<string>, symbol<string>, atomic_num<int>, atomic_weight<float>, group<enum>, period<int>, block<enum>, category<enum>, state<enum>) {
+    return {
+      _name = name,
+      _symbol = symbol,
+      _atomic_number = atomic_num,
+      _atomic_weight = atomic_weight,
+      _group = group,
+      _period = period,
+      _block = block,
+      _category = category,
+      _standard_state = state
+    }
+  }
+
+  ~createNuclearCore<object>(protons<int>, neutrons_stable<int>, spin<float>, magnetic_moment<float>, quadrupole_moment<float>) {
+    return {
+      protons = protons,
+      neutrons_stable = neutrons_stable,
+      nuclear_spin = spin,
+      magnetic_moment_nuclear_magnetons = magnetic_moment,
+      quadrupole_moment_barns = quadrupole_moment
+    }
+  }
+
+  ~createIsotope<object>(mass_num<int>, abundance_percent<float>, half_life_seconds<float>, decay_mode<enum>, decay_energy_mev<float>, neutron_xs_barns<float>) {
+    let is_stable<bool> = decay_mode == enums.DecayMode.STABLE
+
+    return {
+      mass_number = mass_num,
+      natural_abundance_percent = abundance_percent,
+      half_life_seconds = half_life_seconds,
+      is_stable = is_stable,
+      decay_mode = decay_mode,
+      decay_energy_mev = decay_energy_mev,
+      neutron_cross_section_barns = neutron_xs_barns
+    }
+  }
+
+  ~createElectronicConfig<object>(config<string>, valence<int>, electron_affinity<float>, binding_energy<float>, work_function<float>) {
+    return {
+      ground_state_configuration = config,
+      valence_electrons = valence,
+      electron_affinity_kj_mol = electron_affinity,
+      binding_energy_ev = binding_energy,
+      work_function_ev = work_function
+    }
+  }
+
+  ~createQuantumNumbers<object>(n<int>, l<int>, ml<int>, ms<float>) {
+    return {
+      principal_n = n,
+      azimuthal_l = l,
+      magnetic_ml = ml,
+      spin_ms = ms
+    }
+  }
+
+  ~createElectronegativity<object>(pauling<float>, mulliken<float>, allred<float>, sanderson<float>, allen<float>) {
+    let avg<float> = (pauling + mulliken + allred + sanderson + allen) / 5.0
+
+    return {
+      pauling = pauling,
+      mulliken = mulliken,
+      allred_rochow = allred,
+      sanderson = sanderson,
+      allen = allen,
+      average = avg
+    }
+  }
+
+  ~createRadii<object>(atomic<float>, covalent<float>, vdw<float>) {
+    return {
+      atomic_pm = atomic,
+      covalent_pm = covalent,
+      van_der_waals_pm = vdw
+    }
+  }
+
+  ~createIonicRadius<object>(charge<int>, radius_pm<float>, coordination<int>) {
+    return {
+      oxidation_state = charge,
+      radius_pm = radius

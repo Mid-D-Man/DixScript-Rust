@@ -1,0 +1,13 @@
+@CONFIG(
+  version -> "1.0.0"
+  author  -> "CLI Test — App Config with DLM"
+)
+
+@DLM(
+  DCompressor.gzip
+  DEncryptor.aes256
+
+)
+
+@DATA(
+  service_name    = "Pr

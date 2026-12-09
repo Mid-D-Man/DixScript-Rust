@@ -1,0 +1,43 @@
+@CONFIG(
+    version -> "1.0.0",
+    encoding -> "utf-8",
+    debug_mode -> "regular",
+    error_handling -> "halt",
+    features -> "advanced"
+)
+
+@QUICKFUNCS(
+    ~testTupleLength<int>() {
+        let mut tup = t:(10, "hello", true, 3.14);
+        let mut len<int> = tup.length();
+        return len;
+    }
+
+    ~testTupleGet<int>() {
+        let mut tup = t:(10, 20, 30, 40);
+        let elem0 = tup.get(0);
+        let elem2 = tup.get(2);
+        return elem0 + elem2;
+    }
+
+    ~testTupleAccessors<string>() {
+        let mut tup = t:("first", "second", "third", "fourth");
+        let first = tup.first();
+        let second = tup.second();
+        let third = tup.third();
+        let fourth = tup.fourth();
+
+        return first;
+    }
+
+    ~testTupleContains<bool>() {
+        let mut tup = t:(10, 20, 30, 40);
+        let has20 = tup.contains(20);
+        let has50 = tup.contains(50);
+
+        return has20;
+    }
+
+    ~testTupleToArray<array>() {
+        let mut tup = t:(1, 2, 3, 4);
+        let 

@@ -1,0 +1,17 @@
+@CONFIG(
+  version -> "1.0.0"
+  author  -> "DLM Test — GZip Compression Only"
+)
+
+@DLM(
+  DCompressor.gzip
+)
+
+@DATA(
+  app_name    = "DLMTestApp"
+  version     = "1.0.0"
+  environment = "test"
+  note        = "compressed_with_gzip"
+  port<int>   = 8443
+  active<bool> = true
+  score<double> = 

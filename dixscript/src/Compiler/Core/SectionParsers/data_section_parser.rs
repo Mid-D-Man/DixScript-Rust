@@ -492,7 +492,7 @@ fn reset_parse_state(&mut self) {
 
     if self.has_seen_grouped_data {
         let attempted_property_name = match &self.current().token_type {
-            TokenType::Identifier(id) => id.clone(),
+            TokenType::Identifier(id) => id.to_string(),
             TokenType::Keyword(kw) => kw.to_string(),
             _ => "unknown".to_string(),
         };
@@ -1038,7 +1038,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         }
 
         if let TokenType::Identifier(id) = &current_token.token_type {
-            let identifier_name = id.clone();
+            let identifier_name = id.to_string();
             return self.parse_identifier_value(&identifier_name, pos);
         }
 
@@ -1616,7 +1616,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         }
 
         if let TokenType::Identifier(id) = &current_token.token_type {
-            let identifier_name = id.clone();
+            let identifier_name = id.to_string();
             let pattern = IdentifierPatternAnalyzer::analyze_data_pattern(
                 &identifier_name,
                 expr_pos,
@@ -1969,7 +1969,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         let item_pos = Position::from_token(self.current());
 
         if let TokenType::Identifier(func_id) = &self.current().token_type {
-            let function_name = func_id.clone();
+            let function_name = func_id.to_string();
 
             let pattern = IdentifierPatternAnalyzer::analyze_data_pattern(
                 &function_name,
@@ -2554,7 +2554,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
     fn parse_property_name(&mut self) -> Option<String> {
         match &self.current().token_type {
             TokenType::Identifier(id) => {
-                let name = id.clone();
+                let name = id.to_string();
                 self.advance();
                 Some(name)
             }

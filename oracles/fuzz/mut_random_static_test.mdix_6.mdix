@@ -1,0 +1,19 @@
+@CONFIG(
+    version -> "1.0.0",
+    encoding -> "utf-8",
+    debug_mode -> "regular",
+    error_handling -> "halt",
+    features -> "advanced"
+)
+
+@QUICKFUNCS(
+    ~testRandomIntegers<int>() {
+        let rand1<int> = Random.range(1, 100);
+        let rand2<int> = Random.range(1, 100);
+        let rand3<int> = Random.range(1, 100);
+        return rand1 + rand2 + rand3;
+    }
+
+    ~testRandomFloats<double>() {
+        let flt1 = Random.nextFloat();
+        let flt2 = Random.

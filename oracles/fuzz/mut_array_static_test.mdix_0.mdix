@@ -1,0 +1,14 @@
+@CONFIG(
+    version -> "1.0.0",
+    encoding -> "utf-8",
+    debug_mode -> "regular",
+    error_handling -> "halt",
+    features -> "advanced"
+)
+
+@QUICKFUNCS(
+    ~testArrayCreation<array>() {
+        let rangeArr = Array.range(1, 10);
+        let fillArr = Array.fill(42, 5);
+        let emptyArr = Array.empty();
+   

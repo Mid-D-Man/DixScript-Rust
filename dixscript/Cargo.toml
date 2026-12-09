@@ -139,6 +139,10 @@ ciborium   = "0.2"
 # arena_vs_box_benchmark only — prototype bench comparing the current
 # owned AST against a bumpalo-arena mirror, ahead of any real migration.
 bumpalo    = { version = "3", features = ["collections"] }
+# lexer_vs_logos only: the lexer ours is measured against. 0.15.x on purpose: logos 0.16
+# needs Rust 1.80, the MSRV job runs 1.75, and 0.15.1 declares 1.74. Nothing outside
+# benches/lexer_vs_logos.rs and tests/lexer_logos_parity.rs may name this crate.
+logos      = "0.15"
 
 # Test targets that call into an optional feature are skipped (not failed) when
 # that feature is off, e.g. `cargo test --no-default-features`.
@@ -161,6 +165,9 @@ name    = "throughput_benchmark"
 harness = false
 [[bench]]
 name    = "lexer_throughput"
+harness = false
+[[bench]]
+name    = "lexer_vs_logos"
 harness = false
 [[bench]]
 name    = "config_throughput"
@@ -216,6 +223,11 @@ default        = [
 cloud-import   = ["dep:reqwest", "dep:tokio"]
 rayon-support  = ["dep:rayon"]
 toml-support   = ["dep:toml"]
+# Not in `default`. Stores the text of short tokens (identifiers, strings, comments of up to 22
+# bytes) inside the token instead of in a heap allocation: the lexer allocates for almost none of
+# its tokens. It contains one small `unsafe` block (`TokenText::as_str`, with its invariant stated
+# there), which is why it is a feature and not on by default. Output is identical either way.
+fast-lexer     = []
 
 # ── DLM (Data Lifecycle Modules) ──────────────────────────────────────────────
 # `@DLM(...)` sections always PARSE, validate and serialize, in every build: that

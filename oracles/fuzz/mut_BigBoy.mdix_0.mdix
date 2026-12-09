@@ -1,0 +1,77 @@
+@CONFIG(
+  version -> "1.0.0",
+  features -> "advanced"
+)
+
+@ENUMS(
+  CamoRarity { BASIC, RARE, EPIC, LEGENDARY }
+  CamoType { SPRITE, SPRITE_AND_MATERIAL, MATERIAL }
+  ItemClass { BASIC_SMG, TACTICAL_SMG, ASSAULT_RIFLE, SNIPER }
+)
+
+@QUICKFUNCS(
+  ~createCamo<object> (id<string>, idx<int>, season<string>, rarity<enum>, sprite<string>, name<string>, type<enum>) {
+    return {
+      CamoId = id,
+      CamoIndex = idx,
+      CamoAvailableInSeason = season,
+      CamoRarity = rarity,
+      CamoAtlasSpriteName = sprite,
+      CamoInGameName = name,
+      CamoType = type,
+      MaterialAddress = "Null"
+    };
+  }
+  
+  ~createCamoWithAttainment<object> => global(id<string>, idx<int>, season<string>, rarity<enum>, sprite<string>, name<string>, type<enum>, attType<string>) {
+    return {
+      CamoId = id,
+      CamoIndex = idx,
+      CamoAttainmentType = attType,
+      CamoAvailableInSeason = season,
+      CamoRarity = rarity,
+      CamoAtlasSpriteName = sprite,
+      CamoInGameName = name,
+      CamoType = type,
+      MaterialAddress = "Null"
+    };
+  }
+  
+  ~createCamoWithCurrency<object> => global(id<string>, idx<int>, season<string>, rarity<enum>, sprite<string>, name<string>, type<enum>, attType<string>, curr<string>, amt<int>) {
+    return {
+      CamoId = id,
+      CamoIndex = idx,
+      CamoAttainmentType = attType,
+      CamoAttainmentCurrency = curr,
+      CamoAttainmentCurrencyAmount = amt,
+      CamoAvailableInSeason = season,
+      CamoRarity = rarity,
+      CamoAtlasSpriteName = sprite,
+      CamoInGameName = name,
+      CamoType = type,
+      MaterialAddress = "Null"
+    };
+  }
+)
+
+@DATA(
+  EquipableItemCamoClassId = "ALL_SMG_CAMOS_CONFIG"
+
+  InventoryItemCamos::
+    {
+      MainItemId = "ALIYAHOO419",
+      MainItemClass = "BASIC_SMG",
+      CamoRaritySubClass = [
+        {
+          RaritySubClassId = "Aliyahoo419_Basic_Camos",
+          MainItemCamos = [
+            createCamo("ALIYAHOO419", 0, "1", CamoRarity.BASIC, "Aliyahoo419(Clone)", "Aliyahoo419", CamoType.SPRITE)
+          ]
+        },
+        {
+          RaritySubClassId = "Aliyahoo419_Epic_Camos",
+          MainItemCamos = [
+            createCamo("ALIYAHOO419_HORIZON", 0, "1", CamoRarity.RARE, "Aliyahoo419_Horizon(Clone)", "Aliyahoo419-Horizon", CamoType.SPRITE),
+            createCamo("ALIYAHOO419_ROSE", 1, "1", CamoRarity.EPIC, "Aliyahoo419_Rose(Clone)", "Aliyahoo419-Rose", CamoType.SPRITE),
+            createCamo("ALIYAHOO419_UNDERCAMO", 2, "1", CamoRarity.EPIC, "Aliyahoo419_UnderCamo(Clone)", "Aliyahoo419-UnderCamo", CamoType.SPRITE),
+            createCamo("ALIYAHOO419_DARKNIGHTSKY", 3, "1", CamoRarity.EPIC, "Aliy

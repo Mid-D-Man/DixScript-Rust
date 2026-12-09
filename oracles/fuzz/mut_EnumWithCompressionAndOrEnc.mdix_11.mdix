@@ -1,0 +1,11 @@
+
+
+@ENUMS(
+  Suka { Bo	oliat = 0, Zabania = 1, CraTck = 9 }
+)
+
+@DATA(
+ something = 12
+ atable:
+  diam = Suka.Booliat,
+  dub. = Suka

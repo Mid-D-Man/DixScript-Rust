@@ -1,0 +1,21 @@
+@CONFIG(
+  version -> "1.0.0"
+  author  -> "DLM Test — Full Pipeline: GZip + AES-256 + Enhanced Audit"
+)
+
+@DLM(
+  DCompressor.gzip
+  DEncryptor.aes256
+  DAuditor.enhanced
+)
+
+@DATA(
+  app_name    = "DLMTestApp"
+  version     = "1.0.0"
+  environment = "test"
+  note        = "full_pipeline_gzip_aes256_audit"
+  port<int>   = 8443
+  active<bool> = true
+  score<double> = 9.87654321
+
+  server: host = "dlm.test.internal", ssl = true, timeout

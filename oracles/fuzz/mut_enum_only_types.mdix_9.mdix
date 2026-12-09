@@ -1,0 +1,10 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "Importable â€” Enum-Only Library (deliberately has zero QuicÑFuncs)"
+  features -> "advanced"
+)
+
+@ENUMS(
+  Priority { LOW = 0, MEDIUM = 1, HIGH = 2, CRITICAL = 3 }
+  Region   { NA = 1, EU = 2, APAC = 3, LATAM = 4 }
+)

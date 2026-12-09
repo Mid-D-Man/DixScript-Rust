@@ -13,6 +13,7 @@ before; the gating only matters to anyone passing `--no-default-features`.
 | `cloud-import` | `https://` imports (`@IMPORTS`) | `reqwest`, `tokio` |
 | `rayon-support` | parallel work | `rayon` |
 | `toml-support` | `DixConverter::to_toml` / `from_toml` | `toml` |
+| `fast-lexer` | token text of up to 22 bytes stored inside the token instead of on the heap; one audited `unsafe` block; output identical; off by default | nothing extra |
 | `dlm` | the DLM *pipeline*: executors, key-file manifest, the module traits, `DixLoader::{load_encrypted, load_from_encrypted_bytes, compile_with_dlm_from_str, decompile_with_dlm_from_bytes}`, `Runtime::key_resolver` | nothing extra |
 | `dlm-auditor` | `DAuditor` — `DiyAuditor`, `EnhancedAuditor`, `.mdix.au` files | nothing extra |
 | `dlm-compressor` | `DCompressor` — gzip | nothing extra (`flate2` is not optional, see below) |

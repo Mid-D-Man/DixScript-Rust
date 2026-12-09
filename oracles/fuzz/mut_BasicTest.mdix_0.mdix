@@ -1,0 +1,16 @@
+@CONFIG()
+
+@DATA(
+
+  GameBotConfigs:
+  botName = "TestBot",
+  version = "1.0.0",
+  enabled = true
+  
+  GameBotConfigs.settings:
+    maxRetries = 3,
+    timeout = 5000
+  
+  GameBotConfigs.settings.endpoints::
+    "https://api.example.com/v1",
+    "https://api.examp

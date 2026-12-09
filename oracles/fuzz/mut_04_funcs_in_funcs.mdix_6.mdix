@@ -1,0 +1,13 @@
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "Import Test 04 — Imported Function Calls Nested Inside Other Imported Calls"
+  features -> "advanced"
+)
+
+@IMPORTS(
+  Base from "base_types.mdix"
+)
+
+@QUICKFUNCS(
+  ~buildTieredLoot<object>(tier<int>, name<string>) {
+    le

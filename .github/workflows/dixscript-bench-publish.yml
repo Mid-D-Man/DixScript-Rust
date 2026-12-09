@@ -21,6 +21,7 @@ on:
           - format_comparison_benchmark
           - throughput_benchmark
           - lexer_throughput
+          - lexer_vs_logos
           - config_throughput
           - general_parser_benchmark
           - semantics_benchmark
@@ -111,13 +112,15 @@ jobs:
             target/
           key: ubuntu-latest-cargo-${{ hashFiles('**/Cargo.lock') }}
 
+      # fast-lexer (short token text stored inline, one small `unsafe` block) is off by default in the
+      # crate and ON for everything this workflow tests and benchmarks.
       - name: Build test binaries
-        run: cargo test --no-run 2>&1
+        run: cargo test --features dixscript/fast-lexer --no-run 2>&1
 
       - name: Run all tests
         continue-on-error: true
         run: |
-          cargo test --color=never --no-fail-fast -- --show-output 2>&1 | tee test-raw.txt
+          cargo test --features dixscript/fast-lexer --color=never --no-fail-fast -- --show-output 2>&1 | tee test-raw.txt
           exit 0
 
       - name: Parse results to JSON
@@ -190,15 +193,16 @@ jobs:
           BENCH_TARGET: ${{ needs.parse-trigger.outputs.bench_target }}
         run: |
           if [ "${BENCH_TARGET:-all}" = "all" ]; then
-            cargo bench -p dixscript --no-run --color=always 2>&1
+            cargo bench -p dixscript --features fast-lexer --no-run --color=always 2>&1
           else
-            cargo bench -p dixscript --bench "${BENCH_TARGET}" --no-run --color=always 2>&1
+            cargo bench -p dixscript --features fast-lexer --bench "${BENCH_TARGET}" --no-run --color=always 2>&1
           fi
 
       - name: Run benchmarks
         continue-on-error: true
         env:
           BENCH_TARGET: ${{ needs.parse-trigger.outputs.bench_target }}
+          BENCH_FEATURES: "--features dixscript/fast-lexer"
         run: python3 scripts/run_benches.py "${BENCH_TARGET:-all}"
 
       - name: Parse results to JSON
@@ -288,6 +292,7 @@ jobs:
             --bench format_comparison_benchmark \
             --bench throughput_benchmark \
             --bench lexer_throughput \
+            --bench lexer_vs_logos \
             --bench config_throughput \
             --bench general_parser_benchmark \
             --bench semantics_benchmark \

@@ -1,0 +1,107 @@
+name: Lexer throughput (DixScript vs logos)
+
+# Manual only. Times the hand-written DixScript lexer against a `logos` lexer for the same tokens,
+# on the inputs of benches/lexer_throughput.rs plus the real elements_database.mdix, and writes the
+# result as MB/s and million tokens/s tables to the run summary.
+#
+# What runs:
+#   * `lexer_vs_logos` (benches/lexer_vs_logos.rs): DixScript, logos with spans only, logos with
+#     owned text, on every input. tests/lexer_logos_parity.rs runs first and fails the job if the two
+#     lexers stop finding the same tokens, because the comparison would no longer be like for like.
+#   * `lexer_throughput` (benches/lexer_throughput.rs), optional: the existing suite, so a number
+#     from here can be set next to the table the bench publisher produces.
+#
+# logos is a dev-dependency of the dixscript crate at 0.15.x (see dixscript/Cargo.toml: 0.16 needs
+# Rust 1.80 and the MSRV job runs 1.75). Nothing here changes the crate's Rust version.
+#
+# Shared runners are noisy. Compare numbers from one run with each other; across runs, look at the
+# DixScript / logos ratio columns, which move much less than the absolute figures do.
+on:
+  workflow_dispatch:
+    inputs:
+      measurement:
+        description: 'How long to measure each case'
+        required: true
+        default: 'normal'
+        type: choice
+        options: [quick, normal, long]
+      fast_lexer:
+        description: 'Build DixScript with the fast-lexer feature (short token text stored inline)'
+        required: false
+        default: true
+        type: boolean
+      also_lexer_throughput:
+        description: 'Also run the existing lexer_throughput bench'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  lexer-throughput:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ubuntu-latest-lexer-bench-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ubuntu-latest-lexer-bench-
+
+      - name: Pick the feature set
+        id: features
+        env:
+          FAST: ${{ github.event.inputs.fast_lexer }}
+        run: |
+          if [ "${FAST:-true}" = "true" ]; then echo "flags=--features fast-lexer" >> "$GITHUB_OUTPUT"; else echo "flags=" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Parity check (both lexers find the same tokens)
+        run: cargo test --locked -p dixscript ${{ steps.features.outputs.flags }} --test lexer_logos_parity --release
+
+      - name: Run lexer_vs_logos
+        env:
+          MEASUREMENT: ${{ github.event.inputs.measurement }}
+        run: |
+          case "${MEASUREMENT:-normal}" in
+            quick)  ARGS="--quick" ;;
+            long)   ARGS="--warm-up-time 3 --measurement-time 12" ;;
+            *)      ARGS="" ;;
+          esac
+          echo "Running: cargo bench -p dixscript ${{ steps.features.outputs.flags }} --bench lexer_vs_logos -- $ARGS"
+          cargo bench --locked -p dixscript ${{ steps.features.outputs.flags }} --bench lexer_vs_logos -- $ARGS 2>&1 | tee lexer-vs-logos-raw.txt
+
+      - name: Run lexer_throughput (optional)
+        if: ${{ github.event.inputs.also_lexer_throughput == 'true' }}
+        run: |
+          cargo bench --locked -p dixscript ${{ steps.features.outputs.flags }} --bench lexer_throughput 2>&1 | tee lexer-throughput-raw.txt
+
+      - name: Summarise
+        run: |
+          {
+            echo "Features: ${{ steps.features.outputs.flags }}"
+            echo "Rust: $(rustc --version)  |  runner: $(nproc) vCPU, $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs)"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/lexer_throughput_summary.py target/criterion --out lexer-throughput
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: lexer-throughput-${{ github.run_number }}
+          path: |
+            lexer-throughput.md
+            lexer-throughput.json
+            lexer-vs-logos-raw.txt
+            lexer-throughput-raw.txt
+            target/criterion/lexer_vs_logos_meta.json
+          if-no-files-found: ignore

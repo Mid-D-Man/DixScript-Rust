@@ -89,12 +89,11 @@ the tokens `tokenize` returns.
   because the compact scanner repeats the arithmetic for its own forms.
 - **Line and column stay in the token.** 8 of the 20 bytes are the position. Leaving them out (a
   12-byte token, a table of newline offsets, positions found when asked) was measured on a stand-in
-  scanner (see the Fixes entry and `benches/support/line_col_model.rs`) and is not cheaper where it
-  matters: a table filled by the scan is at best level with tracking in the loop, a table built in a
-  separate pass costs more, and a position for every token, which `to_tokens` needs, costs 24 to 59
-  percent more. The one gain left is not computing positions at all until an error needs one, which
-  only helps once the parsers stop reading a position from every token. The workflow
-  `lexer-throughput.yml` measures all of it on CI.
+  scanner on two CI runners (see the Fixes entry and `benches/support/line_col_model.rs`) and nothing
+  beat tracking in the loop: a table filled by the scan was 5 to 26 percent slower, a table built by a
+  separate pass slower in 15 of 16 cells, a position for every token, which `to_tokens` needs, 36 to 77
+  percent slower, and not tracking at all was not reliably faster. `lexer-throughput.yml` repeats the
+  measurement (`line_column_study`).
 
 ### `Compiler/Core/Tokenizer/mod.rs`
 
@@ -4673,8 +4672,9 @@ requires the larger to take less than 7 times as long.
 
 - **Problem.** The lexer builds a 72-byte `Token` (with `fast-lexer`) for every token, with owned text,
   a parsed number, a line, a column and a section; `logos` keeps a kind and a span. After the
-  speed pass the full scanner was still 1.7 to 3.8 times slower than `logos` with spans on the inputs of
-  `lexer_vs_logos` (3.3 times on `elements_database`), and the owner asked for logos-level throughput.
+  speed pass the full scanner was still 2.1 to 3.4 times slower than `logos` with spans on the inputs of
+  `lexer_vs_logos` (2.6 to 2.9 times on `elements_database`; two CI runners), and the owner asked for
+  logos-level throughput.
 - **Fix.** A compact scanner: `Tokenizer::tokenize_compact()` returns a `CompactTokens` stream of
   20-byte `RawToken`s (kind, section, byte span, line, column) for the plain forms, and
   `CompactTokens::to_tokens()` rebuilds exactly what `tokenize()` returns. The forms that are not common
@@ -4682,33 +4682,36 @@ requires the larger to take less than 7 times as long.
   numbers that start with `0` stay compact, the keyword check works on bytes, the loop skips the
   `skip_whitespace` call when no whitespace follows, and `{` is a plain symbol except after
   `content ->` in a raw section.
-- **Measured** (release, `fast-lexer`, the shared 1-vCPU box; `elements_database`, 445,236 bytes, 63,970
-  tokens). Instructions (callgrind), including 0.65M for process start and reading the file: full scanner
-  19,281,764 before and 19,245,185 after (-0.2 percent); compact scanner 12,129,511 as first written and
-  9,113,620 now (-24.9 percent, and -52.6 percent against the full scanner); compact followed by
-  `to_tokens` 17,322,193 (-10.0 percent). Wall-clock is `lexer_vs_logos` itself (Criterion, 1 s warm-up,
-  3 s measurement, one run), MB/s:
+- **Measured.** Instructions (release, `fast-lexer`, callgrind; `elements_database`, 445,236 bytes, 63,970
+  tokens), including 0.65M for process start and reading the file: full scanner 19,281,764 before and
+  19,245,185 after (-0.2 percent); compact scanner 12,129,511 as first written and 9,113,620 now (-24.9
+  percent, and -52.6 percent against the full scanner); compact followed by `to_tokens` 17,322,193 (-10.0
+  percent). Wall-clock is `lexer_vs_logos` on the CI runners (`lexer-throughput.yml`, `fast-lexer`); run 2
+  (AMD EPYC 9V74), MB/s:
 
   | Input | full scanner | compact | compact + `to_tokens` | `logos` spans | `logos` owned | compact / full | compact / `logos` spans |
   |---|---:|---:|---:|---:|---:|---:|---:|
-  | small_10kb | 222 | 440 | 214 | 736 | 215 | 1.98 | 0.60 |
-  | medium_100kb | 266 | 499 | 243 | 807 | 260 | 1.87 | 0.62 |
-  | large_1mb | 237 | 544 | 225 | 898 | 283 | 2.29 | 0.61 |
-  | elements_database | 242 | 711 | 261 | 814 | 259 | 2.94 | 0.87 |
-  | string_heavy | 549 | 566 | 382 | 910 | 535 | 1.03 | 0.62 |
-  | comment_heavy | 416 | 1,150 | 430 | 1,439 | 416 | 2.77 | 0.80 |
-  | quickfuncs_heavy | 129 | 396 | 163 | 411 | 194 | 3.07 | 0.96 |
-  | whitespace_heavy | 305 | 795 | 355 | 890 | 262 | 2.61 | 0.89 |
+  | small_10kb | 226 | 432 | 207 | 690 | 233 | 1.91 | 0.63 |
+  | medium_100kb | 244 | 496 | 232 | 757 | 271 | 2.03 | 0.66 |
+  | large_1mb | 264 | 529 | 251 | 807 | 289 | 2.00 | 0.66 |
+  | elements_database | 304 | 818 | 298 | 803 | 298 | 2.69 | 1.02 |
+  | string_heavy | 477 | 600 | 390 | 1,428 | 714 | 1.26 | 0.42 |
+  | comment_heavy | 420 | 1,047 | 415 | 1,405 | 478 | 2.49 | 0.75 |
+  | quickfuncs_heavy | 137 | 362 | 134 | 376 | 182 | 2.64 | 0.96 |
+  | whitespace_heavy | 296 | 692 | 299 | 825 | 293 | 2.34 | 0.84 |
 
-  Compact is faster than the full scanner on every input, 1.03 to 3.07 times (on `string_heavy` a third
-  of the tokens still go through the full scanner). Against `logos` with spans, which keeps nothing, it
-  reaches 0.60 to 0.96; against `logos` with owned text, which copies the text, it is 1.06 to 3.04 times
-  faster. Compact followed by `to_tokens` ranges from 0.70 to 1.27 of the full scanner, so the gain
-  arrives when the parsers read the compact stream.
+  Run 3 (Intel Xeon 6973P-C) agrees: every compact / `logos` spans ratio is within 0.10 of the table
+  (0.95 on `elements_database`, 0.52 on `string_heavy`). Compact is faster than the full scanner on every
+  input, 1.12 to 3.19 times over the two runs (1.12 to 1.26 on `string_heavy`, where a third of the tokens
+  still go through the full scanner). Against `logos` with spans, which keeps nothing, it is level on
+  `elements_database` (1.02 and 0.95), at 0.96 to 0.98 on `quickfuncs_heavy`, at 0.63 to 0.85 on the other
+  generated inputs and at 0.42 to 0.52 on `string_heavy`; against `logos` with owned text it is 1.8 to 3.1
+  times faster except on `string_heavy` (0.84 and 1.10). Compact followed by `to_tokens` is between 0.72
+  and 1.18 of the full scanner: no gain until the parsers read the compact stream.
 - **Where compact still falls back to the full scanner** (share of tokens): dates, `f`-suffixed
   floats, hex colors and timestamps, about 1.9 percent each in the three generated inputs (9.4 percent
   together, the main reason the three generated inputs sit lowest against `logos`); strings with escapes
-  or a newline, a third of the tokens of `string_heavy` (compact is 1.03 times the full scanner there);
+  or a newline, a third of the tokens of `string_heavy` (compact is 1.1 to 1.3 times the full scanner there);
   scientific notation, 381 tokens of
   `elements_database`. Each is a new `RawKind` and a `to_tokens` arm, not done yet.
 - **Found on the way.** (1) The compact scanner as first written made the full scanner 9 percent slower
@@ -4725,34 +4728,30 @@ requires the larger to take less than 7 times as long.
   to `char` (a quirk the tests pin), which was checked on `ľ=` against the original lexer.
 - **What line and column tracking costs.** On the full scanner, with every line and column update
   removed from the hot paths and the token kinds and sections proven identical by hash: 19.28M to
-  17.76M instructions (-7.9 percent), about 3 to 5 percent in wall-clock time. On the stand-in scanner of
-  `benches/support/line_col_model.rs` (eight inputs, one Criterion run; change in time against tracking
-  line and column in the loop with a 20-byte token, negative is faster):
+  17.76M instructions (-7.9 percent), about 3 to 5 percent in wall-clock time (sandbox). Six strategies
+  were then compared on a stand-in scanner (`benches/support/line_col_model.rs`) on the two CI runners,
+  eight inputs each, so 16 cells per strategy. Change in time against tracking line and column in the
+  loop with a 20-byte token (positive is slower):
 
-  | Input | none, 20 B | none, 12 B | table in scan | table pass | table + all positions |
-  |---|---:|---:|---:|---:|---:|
-  | small_10kb | -20.9% | -1.4% | +5.5% | +8.2% | +40.7% |
-  | medium_100kb | -19.9% | -3.8% | +0.2% | +4.7% | +34.4% |
-  | large_1mb | -20.7% | -2.1% | +1.2% | +4.5% | +31.6% |
-  | elements_database | -8.4% | +4.9% | +2.3% | +18.4% | +45.0% |
-  | string_heavy | -29.9% | -23.5% | +6.9% | +5.8% | +38.1% |
-  | comment_heavy | -19.6% | -3.2% | +3.4% | +20.7% | +23.9% |
-  | quickfuncs_heavy | -10.8% | -6.2% | +17.8% | +13.9% | +52.3% |
-  | whitespace_heavy | -12.2% | -1.0% | +11.1% | +130.2% | +58.6% |
+  | Strategy | range over the 16 cells | slower than tracking in |
+  |---|---:|---:|
+  | none, 20 B (nothing tracked) | -14.3% to +18.1% | 13 of 16 |
+  | none, 12 B (nothing tracked) | -23.2% to +17.2% | 13 of 16 |
+  | table of newline offsets, filled by the scan | +4.9% to +26.3% | 16 of 16 |
+  | table built by a separate `memchr` pass | -6.8% to +120.6% | 15 of 16 |
+  | table, then a position for every token | +36.4% to +76.5% | 16 of 16 |
 
-  What is robust: a position for every token costs 24 to 59 percent more than tracking; a table built by
-  a separate pass is never cheaper (130 percent more on `whitespace_heavy` in both runs); a table
-  filled by the scan is level with tracking at best (0 to 18 percent more here; an earlier run had it 2
-  percent faster on `elements_database` and 30 percent slower on `whitespace_heavy`); not tracking at
-  all saves 8 to 30 percent with the same token. What is not: differences under about 10 points. Between
-  two builds of the stand-in the 12-byte token went from faster than the 20-byte one to slower, which is
-  code layout and not the strategy. Instruction counts mislead too: a build that counted the table in the
-  scan 10.7 percent cheaper than tracking timed it 2 percent slower, because the cost is in the branch on
-  `\n` and in stores. Against the whole compile (42 to 46 ms) the question is worth about 0.1 percent;
-  it matters for the lexer benchmark only.
-  What it means for the token: nothing tried beats tracking line and column in the loop except not
-  computing them, and `to_tokens` needs them for every token, so the compact token keeps them (20
-  bytes). `lexer-throughput.yml` repeats the measurement on CI (`line_column_study`).
+  Nothing beats tracking line and column in the loop. A table filled by the scan costs 5 to 26 percent
+  more; a table built by a separate pass is slower in 15 of 16 cells (114 and 121 percent more on
+  `whitespace_heavy`); a position for every token, which is what `to_tokens` needs, costs 36 to 77
+  percent more. Not tracking at all is not reliably faster either: slower in 13 of 16 cells, faster only
+  on `string_heavy` (both runs) and once on `quickfuncs_heavy`. So the cost of tracking in the loop is
+  below what the stand-in can resolve, about 10 points. Earlier runs of the same bench in the sandbox
+  had it the other way round (not tracking 8 to 30 percent faster), the 12-byte token swapped places with
+  the 20-byte one between two builds, and an instruction count put the table in the scan 10.7 percent
+  ahead of tracking while the clock put it behind: a difference between two strategies in the stand-in is
+  code layout unless it holds on every runner, and only the table results do. Against the whole compile
+  (42 to 46 ms) the question is worth about 0.1 percent. The compact token keeps its line and column.
 - **How it was checked.** The 4,290 oracle hashes and the exhaustive set (3.06 million inputs) are
   identical on the full and the compact path, and the compact path equals the full one on every input of
   `tests/lexer_golden.rs`; `tests/lexer_compact.rs` and `tests/lexer_logos_parity.rs` pass; the whole
@@ -4760,7 +4759,7 @@ requires the larger to take less than 7 times as long.
   keyword unit test and the doctest were run again after the last edits (rustdoc: 32 warnings, as before). 27 guarded mutants
   of the compact code were injected: 23 caught, 1 equivalent, 3 revealed the dead `0x`/`0b` check (see
   `tests/lexer_compact.rs`).
-- **Not measured.** CI. Wall-clock on the owner's machine. The compact scanner with a 12-byte token and a
-  newline table (only the stand-in was measured). The compile with the parsers on compact tokens (they
-  are not). `benches/lexer_throughput.rs`. The default (non-`fast-lexer`) build's wall-clock for the
-  compact scanner.
+- **Not measured.** Wall-clock on the owner's machine. The compact scanner with a 12-byte token and a
+  newline table (only the stand-in was measured, and it found no reason to build it). The compile with the
+  parsers on compact tokens (they are not). `benches/lexer_throughput.rs`. The default (non-`fast-lexer`)
+  build's wall-clock for the compact scanner.

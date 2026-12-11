@@ -323,10 +323,10 @@ Breaking release.
 
 - **The compact scanner is half the instructions of the full one.** Tokenizing
   `elements_database.mdix` (release, callgrind): 19.25M instructions for `tokenize` (unchanged),
-  9.11M for `tokenize_compact` (-52.6 percent). In wall-clock time it is 1.9 to 3.1 times the speed of
-  `tokenize` on seven of the eight benchmark inputs and 1.03 times on `string_heavy`, where a third of
-  the tokens still take the full scanner; `tokenize_compact().to_tokens()` is between 0.7 and 1.27
-  times the speed of `tokenize`, so the gain reaches a caller that reads the compact stream.
+  9.11M for `tokenize_compact` (-52.6 percent). In wall-clock time (CI, two runners) it is 1.8 to 3.2 times
+  the speed of `tokenize` on seven of the eight benchmark inputs and 1.1 to 1.3 times on `string_heavy`,
+  where a third of the tokens still take the full scanner; `tokenize_compact().to_tokens()` is between
+  0.7 and 1.2 times the speed of `tokenize`, so the gain reaches a caller that reads the compact stream.
 
 ### Changed
 

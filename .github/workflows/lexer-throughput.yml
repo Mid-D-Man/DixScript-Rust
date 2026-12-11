@@ -5,9 +5,18 @@ name: Lexer throughput (DixScript vs logos)
 # result as MB/s and million tokens/s tables to the run summary.
 #
 # What runs:
-#   * `lexer_vs_logos` (benches/lexer_vs_logos.rs): DixScript, logos with spans only, logos with
-#     owned text, on every input. tests/lexer_logos_parity.rs runs first and fails the job if the two
-#     lexers stop finding the same tokens, because the comparison would no longer be like for like.
+#   * `lexer_vs_logos` (benches/lexer_vs_logos.rs): DixScript's `tokenize`, its compact scanner
+#     (`tokenize_compact`, and compact followed by `to_tokens`), logos with spans only and logos
+#     with owned text, on every input. tests/lexer_logos_parity.rs runs first and fails the job if
+#     the lexers stop finding the same tokens, if the compact scanner stops agreeing with
+#     `tokenize`, or if the line and column strategies stop agreeing with each other, because the
+#     comparison would no longer be like for like.
+#   * the line and column study (on by default, input `line_column_study`): six `lc_*` functions per
+#     input from benches/support/line_col_model.rs. One stand-in scanner produces line and column six
+#     ways (tracked in the loop, not tracked, a table of newline offsets built in the scan or in a
+#     separate pass, and a position for every token), so the difference between two columns is the
+#     strategy and nothing else. The report shows MB/s and the change against tracking in the loop.
+#     Switching it off roughly halves the time spent measuring.
 #   * `lexer_throughput` (benches/lexer_throughput.rs), optional: the existing suite, so a number
 #     from here can be set next to the table the bench publisher produces.
 #
@@ -27,6 +36,11 @@ on:
         options: [quick, normal, long]
       fast_lexer:
         description: 'Build DixScript with the fast-lexer feature (short token text stored inline)'
+        required: false
+        default: true
+        type: boolean
+      line_column_study:
+        description: 'Also time the six line and column strategies (the lc_* functions)'
         required: false
         default: true
         type: boolean
@@ -71,12 +85,14 @@ jobs:
       - name: Run lexer_vs_logos
         env:
           MEASUREMENT: ${{ github.event.inputs.measurement }}
+          LEXER_LINE_COL_STUDY: ${{ github.event.inputs.line_column_study }}
         run: |
           case "${MEASUREMENT:-normal}" in
             quick)  ARGS="--quick" ;;
             long)   ARGS="--warm-up-time 3 --measurement-time 12" ;;
             *)      ARGS="" ;;
           esac
+          echo "Line and column study: ${LEXER_LINE_COL_STUDY:-true}"
           echo "Running: cargo bench -p dixscript ${{ steps.features.outputs.flags }} --bench lexer_vs_logos -- $ARGS"
           cargo bench --locked -p dixscript ${{ steps.features.outputs.flags }} --bench lexer_vs_logos -- $ARGS 2>&1 | tee lexer-vs-logos-raw.txt
 

@@ -57,6 +57,45 @@ etc.) and now `@RAW`.
   `str`, never calls different text equal, and under `fast-lexer` the layout switches at 22 and 23
   bytes and the value is 24 bytes.
 
+### `Compiler/Core/Tokenizer/compact.rs`
+
+**What it does:** The compact token stream: `RawToken` (a kind, a section, a byte span, a line and a
+column: 20 bytes, `Copy`, no text), `RawKind`, and `CompactTokens`, which holds the stream and rebuilds
+the tokens `tokenize` returns.
+
+**Decisions:**
+- **A span instead of text.** A rich `Token` is 72 bytes with `fast-lexer` on (measured with
+  `size_of`) and carries an owned copy of its text, a parsed number, a line, a column and a section.
+  A `RawToken` records what the token is and where: the text is cut from the source when someone asks
+  (`CompactTokens::text_of`) and a number is parsed only in `to_tokens`. The lexer's job becomes
+  finding the edges of tokens, which is what `logos` does too.
+- **Plain forms only, one implementation of the rest.** `Tokenizer::scan_compact` scans the common
+  plain forms: symbols, words (identifiers, keywords, `true`, `false`), integers of up to nine digits,
+  plain decimals, strings without escapes or newlines, `//` comments, and operators of one to three
+  characters. Everything else (sections, escapes, a newline in a string, hex, binary, suffixed and
+  exponent numbers, dates, timestamps, colors, backtick and `$` strings, raw blocks, constructors,
+  block comments, errors and their recovery) is `RawKind::Rich`: the same `scan_token` that `tokenize`
+  runs scans it and the finished `Token` is kept in a side vector, so those forms have one
+  implementation, not two. Modes that read the finished token pool (`debug_config.is_testing`) or gate
+  tokens by language version run the full scanner and wrap its result.
+- **`to_tokens` is `tokenize`.** `CompactTokens::to_tokens` returns exactly what `tokenize` returns on
+  every input: the tokens with their line, column and section, the metadata and the lists. That is a
+  tested property, not an intention (`tests/lexer_golden.rs`, `tests/lexer_compact.rs`,
+  `tests/lexer_logos_parity.rs`), and it is what lets a consumer move to the compact stream one step at
+  a time.
+- **Quirks kept.** Columns count bytes, a `//` comment's text excludes the `//` and the newline is
+  consumed with it (at the end of the input without a newline the column advances by 2 only), a text
+  span that is not UTF-8 becomes the empty string on the bytes entry point. The tests pin all of them,
+  because the compact scanner repeats the arithmetic for its own forms.
+- **Line and column stay in the token.** 8 of the 20 bytes are the position. Leaving them out (a
+  12-byte token, a table of newline offsets, positions found when asked) was measured on a stand-in
+  scanner (see the Fixes entry and `benches/support/line_col_model.rs`) and is not cheaper where it
+  matters: a table filled by the scan is at best level with tracking in the loop, a table built in a
+  separate pass costs more, and a position for every token, which `to_tokens` needs, costs 24 to 59
+  percent more. The one gain left is not computing positions at all until an error needs one, which
+  only helps once the parsers stop reading a position from every token. The workflow
+  `lexer-throughput.yml` measures all of it on CI.
+
 ### `Compiler/Core/Tokenizer/mod.rs`
 
 **What it does:** Declares the tokenizer's modules and re-exports `Tokenizer`, `Token`, `TokenType`,
@@ -65,6 +104,8 @@ etc.) and now `@RAW`.
 **Decisions:**
 - `token_text` is a new module and `TokenText` is re-exported next to `TokenType`, so code that
   builds a token (tests, the language server) imports it from the same place.
+- `compact` is a new module; `CompactTokens`, `RawKind` and `RawToken` are re-exported, so the benches
+  and the tests name them from the same place as `Tokenizer`.
 
 ### `Compiler/Core/Tokenizer/lexer.rs`
 
@@ -134,6 +175,22 @@ throughput across payload sizes.
 recognition, correct byte-range extraction, mismatched open/close tags,
 an unterminated block, and a payload containing an unrelated `---`
 sequence that must not be mistaken for the closer.
+- **The compact scanner** (`tokenize_compact`, `scan_compact`, `scan_compact_number`): a second loop
+  over the same state that records a kind and a span instead of building a `Token`, for the plain
+  forms only; see `compact.rs`. It shares `skip_whitespace`, the operator tables and the keyword
+  list's answers with the full scanner, and sends everything else to `scan_token` through
+  `scan_token_fallback`. A `0` starts a decimal like `1` to `9`; `0x` and `0b` come back to the full
+  scanner because a letter after the digits continues a number (`NUMBER_CONTINUES`). `{` is a symbol
+  except right after `content ->` in a raw section. `keyword_kind` answers on bytes what
+  `keyword_token` answers on a `&str`, and a unit test pins the two together on every keyword, every
+  one-byte edit of each and every word of up to three bytes over a keyword alphabet.
+- **`scan_token` stays inlined into `tokenize`.** With two callers the compiler stopped inlining it
+  and the full scanner got 9 percent slower (21.08M instructions against 19.28M). `scan_token` is
+  `#[inline(always)]` and the compact scanner calls it through a never-inlined
+  `scan_token_fallback`, which brings the full scanner back to 19.25M.
+- **One table for operators.** `operator_type2` and `operator_type3` serve both scanners. The full
+  scanner passes `current as u8`; its characters are bytes cast to `char` (see above), so nothing is
+  truncated.
 
 ### `Compiler/Core/Tokenizer/config_token_splitter.rs`
 
@@ -2806,6 +2863,33 @@ cloning version returned. 9 tests.
   `LEXER_GOLDEN_RECORD=1` prints them again for a change of output that is meant.
 - **Both layouts of the token text.** The same hashes hold with and without `--features fast-lexer`:
   `TokenText` prints exactly like the `String` it replaced, and the CI job runs this file under both.
+- **The compact scanner is checked here too.** Every run is repeated with
+  `tokenize_compact().to_tokens()` under the same strategy and entry point, and must give the same
+  tokens, metadata and errors as `tokenize()`: on the whole input set (every byte, every pair and
+  triple over the 40-byte alphabet, the prefixed forms, 20,000 random strings, three real files), not
+  only against the recorded hashes.
+
+### `tests/lexer_compact.rs`
+
+**What it does:** Checks that `tokenize_compact().to_tokens()` returns what `tokenize()` returns, on the
+cases the compact scanner decides for itself. 8 tests.
+
+**Decisions:**
+- **Named cases where a wrong decision shows.** Numbers that start with `0` (including `0x` and `0b`
+  near misses), the digit count at which an integer leaves the compact path, every keyword with its
+  near misses, `-` between words and numbers, strings and comments of every shape, `{` in and out of a
+  raw block, and the odd bytes (DEL, NUL, form feed, invalid UTF-8). Each case is compared token by
+  token (type, line, column and section, which `Token::eq` leaves out), with the metadata, the call
+  lists and the lexical errors, under both error strategies and through both entry points.
+- **Sweeps.** Every operator of two and three characters, and every string of up to three pieces over
+  31 characters that decide the cases, alone and after `@RAW(content -> `, `@QUICKFUNCS(` and
+  `@DATA(` (about 40,000 inputs).
+- **Bug injection.** 27 guarded mutants of `scan_compact`, `scan_compact_number`, `keyword_kind` and
+  `to_tokens` were run against `lexer_compact`, `lexer_golden`, `lexer_logos_parity` and the keyword
+  unit test: 23 were caught, 1 is equivalent (bailing to the full scanner more often is always safe),
+  and 3 survived because the explicit `0x`/`0b` check they changed was dead code, which was removed.
+  Two mutants that only the golden test caught (a dash joining words in a QuickFuncs body, byte
+  `0x7F`) got named cases here.
 
 ### `tests/lexer_fast_paths.rs`
 
@@ -2826,35 +2910,57 @@ cloning version returned. 9 tests.
 
 ### `tests/lexer_logos_parity.rs`
 
-**What it does:** Checks that the `logos` lexer of the benchmark finds the same tokens as DixScript's lexer. 2 tests.
+**What it does:** Checks that everything `benches/lexer_vs_logos.rs` times does the same work. 6 tests.
 
 **Decisions:**
-- **Why it exists.** A throughput comparison is only worth reading if both lexers do the same work. The
-  test fails when they stop finding the same tokens in the same order on any input of
-  `benches/lexer_vs_logos.rs`: the seven synthetic inputs of `lexer_throughput` and, when `mdix_files`
-  is present, `elements_database.mdix`. The bench workflow runs it first.
+- **Why it exists.** A throughput comparison is only worth reading if everything timed does the same
+  work. The test fails when the `logos` lexer stops finding the same tokens as DixScript's in the same
+  order on any input of the bench (the seven synthetic inputs of `lexer_throughput` and, when
+  `mdix_files` is present, `elements_database.mdix`), when the compact scanner stops agreeing with
+  `tokenize`, or when the line and column strategies stop agreeing with each other. The bench workflow
+  runs it first, in release.
 - **Compared by family, in order.** A number of any form is a number, every operator and symbol is
   punctuation, a backtick string is a string (as in the hand-written lexer), and so on, because
   DixScript's tokens carry line and column and `logos` tokens carry a byte span. A mismatch panics
   with the three tokens before and after the first difference.
+- **Compact equals rich.** On every bench input and on seven small hand-written groups,
+  `tokenize_compact().to_tokens()` has as many tokens as `tokenize()`, each equal (`Token::eq` ignores
+  the section, so the test compares it too), the same metadata and lists, and the stream ends with
+  `Eof`.
+- **The six strategies agree.** They find the same tokens; the table of newline offsets the scan
+  builds equals the one a separate `memchr` pass builds; and the position the table gives for a token,
+  by cursor and by binary search, equals the one tracked in the loop and (on a sample of 200 tokens per
+  input, because counting bytes is slow) a plain count of the bytes. Eight small inputs cover the
+  empty input, only whitespace, no trailing newline, a comment at the end, strings with newlines and
+  `\r\n`.
 - **Small cases.** Seven hand-written strings (numbers, dates, strings, words, operators, comments,
   colors) pin the families the generated inputs do not reach.
 
 ### `benches/lexer_vs_logos.rs`
 
-**What it does:** Lexer throughput of DixScript against `logos`, in bytes per second, on every input of `benches/support/lexer_inputs.rs`.
+**What it does:** Lexer throughput of DixScript against `logos`, in bytes per second, on every input of `benches/support/lexer_inputs.rs`, and what line and column tracking costs.
 
 **Decisions:**
-- **Three numbers per input.** `dixscript` is `Tokenizer::new(..).tokenize()`, which builds line, column
-  and owned text for every token. `logos_spans` iterates a `logos` lexer and keeps nothing: how `logos`
-  is normally used, and the fastest a generated lexer gets. `logos_owned` collects a kind, a start and
-  an owned copy of the text of every token that has text, which is closer to what DixScript builds
-  (it still tracks no line or column).
+- **Five numbers per input.** `dixscript` is `Tokenizer::new(..).tokenize()`, which builds line, column
+  and owned text for every token. `dixscript_compact` is `tokenize_compact()`: a kind, a span, a line
+  and a column per token, 20 bytes, no text. `dixscript_compact_to_tokens` adds `to_tokens()`, what a
+  caller that still wants rich tokens pays. `logos_spans` iterates a `logos` lexer and keeps nothing:
+  how `logos` is normally used, and the fastest a generated lexer gets. `logos_owned` collects a kind, a
+  start and an owned copy of the text of every token that has text, which is closer to what `dixscript`
+  builds (it still tracks no line or column).
+- **The line and column study, six more.** Unless `LEXER_LINE_COL_STUDY` is `0`, `false`, `off` or
+  `no`, each input also gets six `lc_*` functions from `benches/support/line_col_model.rs`:
+  `lc_inline_20b`, `lc_none_20b`, `lc_none_12b`, `lc_table_in_scan`, `lc_table_pass` and
+  `lc_table_all_positions`. They run a stand-in scanner, so their difference is the strategy and
+  nothing else; they say nothing about the shipped scanner's speed, which is the `dixscript_compact`
+  row. The workflow has an input for it (`line_column_study`, on by default).
 - **Run it:** `cargo bench -p dixscript --bench lexer_vs_logos` (`-- --quick` for a fast pass; add
   `--features fast-lexer` for the inline-text build). At the start of a run it writes
-  `lexer_vs_logos_meta.json` next to the Criterion output (bytes and token counts per input), and
-  `scripts/lexer_throughput_summary.py` turns the Criterion output into MB/s and tokens/s tables with
-  the DixScript / logos ratios.
+  `lexer_vs_logos_meta.json` next to the Criterion output (bytes and token counts per input, the compact
+  and stand-in counts too), and `scripts/lexer_throughput_summary.py` turns the Criterion output into
+  MB/s and tokens/s tables with the DixScript / logos ratios, and a second report for the study: MB/s
+  per strategy and the change against tracking in the loop. Results of an older run without the new
+  functions still render.
 - **Workflow.** `.github/workflows/lexer-throughput.yml` (manual) runs the parity test, the bench, the
   existing `lexer_throughput` bench when asked, and writes the tables to the run summary and an
   artifact. `lexer_vs_logos` is also a target of `scripts/run_benches.py` and a choice of the bench
@@ -2886,6 +2992,30 @@ cloning version returned. 9 tests.
   the section-dependent rules (`$"..."` only in `@QUICKFUNCS`, dashes in identifiers only outside it).
   The benchmark inputs do not depend on those, which the parity test checks.
 - `owned_tokens` adds the text copies that the hand-written lexer makes, for the `logos_owned` number.
+
+
+### `benches/support/line_col_model.rs`
+
+**What it does:** One small scanner, six ways of producing line and column, for the line and column
+study of `benches/lexer_vs_logos.rs`.
+
+**Decisions:**
+- **A stand-in, on purpose.** It scans words (with the keyword list), numbers, strings, `//` comments
+  and symbols, and nothing else, so that what differs between two functions is how line and column are
+  produced and how big the stored token is. The scanning core is one generic function with two
+  constants (track in the loop, push newline offsets); each strategy is its own `#[inline(never)]`
+  function, because when all of them shared one function a change to one moved the code of the others
+  and the results shifted by up to 10 points.
+- **The six.** `inline_20`: a 20-byte token with line and column tracked in the loop. `none_20`: the same
+  token with nothing tracked (the difference is the cost of tracking). `none_12`: a 12-byte token with
+  nothing tracked (the ceiling). `table_in_scan`: 12-byte tokens and the scan pushes the offset after
+  every newline into a table. `table_pass`: the table built afterwards by one `memchr` pass.
+  `table_all_positions`: `table_in_scan`, then a position for every token with a cursor that only moves
+  forward, which is what turning every token into a rich token costs.
+- **Tested.** `tests/lexer_logos_parity.rs` checks that the six find the same tokens and that the table
+  gives the position the loop tracks (cursor and binary search) and a plain count of the bytes gives.
+- **Measured here, not shipped.** The strategies are for the decision about the real token; nothing in
+  `src/` uses them.
 
 ### `tests/value_resolution_scaling.rs`
 
@@ -4537,3 +4667,100 @@ requires the larger to take less than 7 times as long.
   close more of that gap, at the price of a source reference in every consumer of the tokens. CI, wasm
   and the `fast-lexer` build on a machine other than this one were not run; `benches/lexer_throughput.rs`
   was not run.
+
+
+### Fixes and Problems: the compact lexer, and what line and column tracking costs
+
+- **Problem.** The lexer builds a 72-byte `Token` (with `fast-lexer`) for every token, with owned text,
+  a parsed number, a line, a column and a section; `logos` keeps a kind and a span. After the
+  speed pass the full scanner was still 1.7 to 3.8 times slower than `logos` with spans on the inputs of
+  `lexer_vs_logos` (3.3 times on `elements_database`), and the owner asked for logos-level throughput.
+- **Fix.** A compact scanner: `Tokenizer::tokenize_compact()` returns a `CompactTokens` stream of
+  20-byte `RawToken`s (kind, section, byte span, line, column) for the plain forms, and
+  `CompactTokens::to_tokens()` rebuilds exactly what `tokenize()` returns. The forms that are not common
+  and plain are scanned by the full scanner and kept as finished tokens. Added on top of the first cut:
+  numbers that start with `0` stay compact, the keyword check works on bytes, the loop skips the
+  `skip_whitespace` call when no whitespace follows, and `{` is a plain symbol except after
+  `content ->` in a raw section.
+- **Measured** (release, `fast-lexer`, the shared 1-vCPU box; `elements_database`, 445,236 bytes, 63,970
+  tokens). Instructions (callgrind), including 0.65M for process start and reading the file: full scanner
+  19,281,764 before and 19,245,185 after (-0.2 percent); compact scanner 12,129,511 as first written and
+  9,113,620 now (-24.9 percent, and -52.6 percent against the full scanner); compact followed by
+  `to_tokens` 17,322,193 (-10.0 percent). Wall-clock is `lexer_vs_logos` itself (Criterion, 1 s warm-up,
+  3 s measurement, one run), MB/s:
+
+  | Input | full scanner | compact | compact + `to_tokens` | `logos` spans | `logos` owned | compact / full | compact / `logos` spans |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | small_10kb | 222 | 440 | 214 | 736 | 215 | 1.98 | 0.60 |
+  | medium_100kb | 266 | 499 | 243 | 807 | 260 | 1.87 | 0.62 |
+  | large_1mb | 237 | 544 | 225 | 898 | 283 | 2.29 | 0.61 |
+  | elements_database | 242 | 711 | 261 | 814 | 259 | 2.94 | 0.87 |
+  | string_heavy | 549 | 566 | 382 | 910 | 535 | 1.03 | 0.62 |
+  | comment_heavy | 416 | 1,150 | 430 | 1,439 | 416 | 2.77 | 0.80 |
+  | quickfuncs_heavy | 129 | 396 | 163 | 411 | 194 | 3.07 | 0.96 |
+  | whitespace_heavy | 305 | 795 | 355 | 890 | 262 | 2.61 | 0.89 |
+
+  Compact is faster than the full scanner on every input, 1.03 to 3.07 times (on `string_heavy` a third
+  of the tokens still go through the full scanner). Against `logos` with spans, which keeps nothing, it
+  reaches 0.60 to 0.96; against `logos` with owned text, which copies the text, it is 1.06 to 3.04 times
+  faster. Compact followed by `to_tokens` ranges from 0.70 to 1.27 of the full scanner, so the gain
+  arrives when the parsers read the compact stream.
+- **Where compact still falls back to the full scanner** (share of tokens): dates, `f`-suffixed
+  floats, hex colors and timestamps, about 1.9 percent each in the three generated inputs (9.4 percent
+  together, the main reason the three generated inputs sit lowest against `logos`); strings with escapes
+  or a newline, a third of the tokens of `string_heavy` (compact is 1.03 times the full scanner there);
+  scientific notation, 381 tokens of
+  `elements_database`. Each is a new `RawKind` and a `to_tokens` arm, not done yet.
+- **Found on the way.** (1) The compact scanner as first written made the full scanner 9 percent slower
+  (21.08M instructions): with two callers `scan_token` was no longer inlined into `tokenize`. It is
+  `#[inline(always)]` now and the compact scanner calls it through a cold wrapper. (2) 26 `fuzz/mut_*`
+  files of `oracles/` did not match `oracles/tok_gold.txt` (92 of 4,290 lines). The original lexer
+  (commit `827ced9d`, before any speed work) was built and run on those files: it gives the same token
+  streams as the current lexer on all 955 valid-UTF-8 inputs, so the lexer had not moved; the recorded
+  lines belonged to other versions of the files, and the 92 lines were replaced (the other 235 inputs
+  are not UTF-8 and their hashes always matched). (3) The explicit `0x`/`0b` check in the compact
+  scanner was dead code, found by bug injection (a letter after the digits already makes the number
+  fall back), and was removed. (4) `current as u8` in the full scanner's operator code looked like it
+  could mistake a character above U+00FF for an ASCII operator; it cannot, because the lexer casts bytes
+  to `char` (a quirk the tests pin), which was checked on `ľ=` against the original lexer.
+- **What line and column tracking costs.** On the full scanner, with every line and column update
+  removed from the hot paths and the token kinds and sections proven identical by hash: 19.28M to
+  17.76M instructions (-7.9 percent), about 3 to 5 percent in wall-clock time. On the stand-in scanner of
+  `benches/support/line_col_model.rs` (eight inputs, one Criterion run; change in time against tracking
+  line and column in the loop with a 20-byte token, negative is faster):
+
+  | Input | none, 20 B | none, 12 B | table in scan | table pass | table + all positions |
+  |---|---:|---:|---:|---:|---:|
+  | small_10kb | -20.9% | -1.4% | +5.5% | +8.2% | +40.7% |
+  | medium_100kb | -19.9% | -3.8% | +0.2% | +4.7% | +34.4% |
+  | large_1mb | -20.7% | -2.1% | +1.2% | +4.5% | +31.6% |
+  | elements_database | -8.4% | +4.9% | +2.3% | +18.4% | +45.0% |
+  | string_heavy | -29.9% | -23.5% | +6.9% | +5.8% | +38.1% |
+  | comment_heavy | -19.6% | -3.2% | +3.4% | +20.7% | +23.9% |
+  | quickfuncs_heavy | -10.8% | -6.2% | +17.8% | +13.9% | +52.3% |
+  | whitespace_heavy | -12.2% | -1.0% | +11.1% | +130.2% | +58.6% |
+
+  What is robust: a position for every token costs 24 to 59 percent more than tracking; a table built by
+  a separate pass is never cheaper (130 percent more on `whitespace_heavy` in both runs); a table
+  filled by the scan is level with tracking at best (0 to 18 percent more here; an earlier run had it 2
+  percent faster on `elements_database` and 30 percent slower on `whitespace_heavy`); not tracking at
+  all saves 8 to 30 percent with the same token. What is not: differences under about 10 points. Between
+  two builds of the stand-in the 12-byte token went from faster than the 20-byte one to slower, which is
+  code layout and not the strategy. Instruction counts mislead too: a build that counted the table in the
+  scan 10.7 percent cheaper than tracking timed it 2 percent slower, because the cost is in the branch on
+  `\n` and in stores. Against the whole compile (42 to 46 ms) the question is worth about 0.1 percent;
+  it matters for the lexer benchmark only.
+  What it means for the token: nothing tried beats tracking line and column in the loop except not
+  computing them, and `to_tokens` needs them for every token, so the compact token keeps them (20
+  bytes). `lexer-throughput.yml` repeats the measurement on CI (`line_column_study`).
+- **How it was checked.** The 4,290 oracle hashes and the exhaustive set (3.06 million inputs) are
+  identical on the full and the compact path, and the compact path equals the full one on every input of
+  `tests/lexer_golden.rs`; `tests/lexer_compact.rs` and `tests/lexer_logos_parity.rs` pass; the whole
+  suite passes with `fast-lexer` (1,204 passed) and without (1,203 passed), and the lexer tests, the
+  keyword unit test and the doctest were run again after the last edits (rustdoc: 32 warnings, as before). 27 guarded mutants
+  of the compact code were injected: 23 caught, 1 equivalent, 3 revealed the dead `0x`/`0b` check (see
+  `tests/lexer_compact.rs`).
+- **Not measured.** CI. Wall-clock on the owner's machine. The compact scanner with a 12-byte token and a
+  newline table (only the stand-in was measured). The compile with the parsers on compact tokens (they
+  are not). `benches/lexer_throughput.rs`. The default (non-`fast-lexer`) build's wall-clock for the
+  compact scanner.

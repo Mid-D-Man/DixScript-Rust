@@ -7,6 +7,7 @@
 pub mod lexer;
 pub mod token;
 pub mod token_text;
+pub mod compact;
 
 /// Compile-time character classification tables.
 /// Shared by the lexer's hot paths for branch-free byte classification.
@@ -31,4 +32,5 @@ pub use lexer::{
 };
 pub use token::{Token, TokenType, TokenExtensions};
 pub use token_text::TokenText;
+pub use compact::{CompactTokens, RawKind, RawToken};
 pub use config_token_splitter::{split_config_tokens, TokenSplitResult};

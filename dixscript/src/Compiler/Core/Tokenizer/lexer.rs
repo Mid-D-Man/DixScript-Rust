@@ -40,6 +40,7 @@
 
 use memchr::memchr;
 use super::token::{Token, TokenType, SectionId};
+use super::compact::{CompactTokens, RawKind, RawToken};
 use super::token_text::TokenText;
 use super::char_tables::{ALPHA_UNDERSCORE, DIGIT, HEX_DIGIT, IDENT_CONT, IDENT_START, WHITESPACE};
 use super::platform;
@@ -59,7 +60,7 @@ const SCALAR_WHITESPACE_RUN:   usize = 16;
 /// ends in "not a keyword". Here a word whose length matches no keyword is rejected on the
 /// length alone, and the rest compare against at most a dozen short constants.
 #[inline]
-fn keyword_token(identifier: &str) -> Option<TokenType> {
+pub(super) fn keyword_token(identifier: &str) -> Option<TokenType> {
     match identifier.len() {
         2 => match identifier {
             "if" => Some(TokenType::Keyword("if")),
@@ -122,6 +123,42 @@ fn keyword_token(identifier: &str) -> Option<TokenType> {
     }
 }
 
+/// What the compact scanner records for a word: the same answer as [`keyword_token`] (`None` is
+/// [`RawKind::Identifier`], `Bool(true)` and `Bool(false)` have kinds of their own, every other
+/// reserved word is [`RawKind::Keyword`]) without building a `TokenType` or validating UTF-8.
+/// `compact_keyword_kind_agrees_with_keyword_token` pins the two together.
+#[inline(always)]
+fn keyword_kind(word: &[u8]) -> RawKind {
+    match word.len() {
+        2 => match word {
+            b"if" | b"or" => RawKind::Keyword,
+            _ => RawKind::Identifier,
+        },
+        3 => match word {
+            b"and" | b"not" | b"int" | b"hex" | b"chk" | b"let" | b"mut" | b"any" => RawKind::Keyword,
+            _ => RawKind::Identifier,
+        },
+        4 => match word {
+            b"true" => RawKind::BoolTrue,
+            b"null" | b"else" | b"elif" | b"then" | b"enum" | b"date" | b"bool" | b"blob"
+            | b"miss" | b"from" | b"long" => RawKind::Keyword,
+            _ => RawKind::Identifier,
+        },
+        5 => match word {
+            b"false" => RawKind::BoolFalse,
+            b"float" | b"tuple" | b"regex" | b"array" | b"const" => RawKind::Keyword,
+            _ => RawKind::Identifier,
+        },
+        6 => match word {
+            b"string" | b"double" | b"object" | b"return" | b"global" | b"verify" => RawKind::Keyword,
+            _ => RawKind::Identifier,
+        },
+        9 => if word == b"timestamp" { RawKind::Keyword } else { RawKind::Identifier },
+        10 => if word == b"from_cloud" { RawKind::Keyword } else { RawKind::Identifier },
+        _ => RawKind::Identifier,
+    }
+}
+
 // ── First-byte classes ───────────────────────────────────────────────────────
 
 /// `[A-Za-z_]`: identifier, keyword or prefixed constructor.
@@ -153,6 +190,63 @@ static START_CLASS: [u8; 256] = {
     t
 };
 
+// ── Operators ─────────────────────────────────────────────────────────────────
+
+/// The three character operators. Shared by the full scanner and the compact one.
+#[inline(always)]
+fn operator_type3(c: u8, n: u8, t: u8) -> Option<TokenType> {
+    match (c, n, t) {
+        (b'*', b'*', b'=') => Some(TokenType::ArithmeticAssignOp("**=")),
+        (b'<', b'<', b'=') => Some(TokenType::BitwiseOp("<<=")),
+        (b'>', b'>', b'=') => Some(TokenType::BitwiseOp(">>=")),
+        (b'>', b'_', b'<') => Some(TokenType::BitwiseOp(">_<")),
+        _ => None,
+    }
+}
+
+/// The two character operators. Shared by the full scanner and the compact one.
+#[inline(always)]
+fn operator_type2(c: u8, n: u8) -> Option<TokenType> {
+    match (c, n) {
+        (b'=', b'>') => Some(TokenType::Arrow),
+        (b':', b':') => Some(TokenType::DoubleColon),
+        (b'-', b'>') => Some(TokenType::SwitchCase),
+        (b'*', b'*') => Some(TokenType::ArithmeticOp("**")),
+        (b'%', b'%') => Some(TokenType::ArithmeticOp("%%")),
+        (b'%', b'&') => Some(TokenType::ArithmeticOp("%&")),
+        (b'&', b'%') => Some(TokenType::ArithmeticOp("&%")),
+        (b'+', b'+') => Some(TokenType::ArithmeticOp("++")),
+        (b'-', b'-') => Some(TokenType::ArithmeticOp("--")),
+        (b'+', b'=') => Some(TokenType::ArithmeticAssignOp("+=")),
+        (b'-', b'=') => Some(TokenType::ArithmeticAssignOp("-=")),
+        (b'*', b'=') => Some(TokenType::ArithmeticAssignOp("*=")),
+        (b'/', b'=') => Some(TokenType::ArithmeticAssignOp("/=")),
+        (b'%', b'=') => Some(TokenType::ArithmeticAssignOp("%=")),
+        (b'=', b'=') => Some(TokenType::ComparisonOp("==")),
+        (b'!', b'=') => Some(TokenType::ComparisonOp("!=")),
+        (b'<', b'=') => Some(TokenType::ComparisonOp("<=")),
+        (b'>', b'=') => Some(TokenType::ComparisonOp(">=")),
+        (b'&', b'&') => Some(TokenType::LogicalOp("&&")),
+        (b'|', b'|') => Some(TokenType::LogicalOp("||")),
+        (b'<', b'<') => Some(TokenType::BitwiseOp("<<")),
+        (b'>', b'>') => Some(TokenType::BitwiseOp(">>")),
+        (b'~', b'?') => Some(TokenType::BitwiseOp("~?")),
+        (b'&', b'=') => Some(TokenType::BitwiseOp("&=")),
+        (b'|', b'=') => Some(TokenType::BitwiseOp("|=")),
+        (b'^', b'=') => Some(TokenType::BitwiseOp("^=")),
+        _ => None,
+    }
+}
+
+/// The operator spelled by `text` (two or three bytes), for the compact stream's converter.
+pub(super) fn operator_type(text: &[u8]) -> Option<TokenType> {
+    match text {
+        [c, n, t] => operator_type3(*c, *n, *t),
+        [c, n]    => operator_type2(*c, *n),
+        _ => None,
+    }
+}
+
 // ── Plain decimals ───────────────────────────────────────────────────────────
 
 /// `10^0` to `10^22`: every one of these is exactly representable as an `f64`.
@@ -170,7 +264,7 @@ const POW10: [f64; 23] = [
 /// text. That is the result `str::parse` computes, reached without its general algorithm. Anything
 /// else (an exponent, a longer mantissa) returns `None` and takes the standard parser.
 #[inline]
-fn parse_plain_decimal(text: &str) -> Option<f64> {
+pub(super) fn parse_plain_decimal(text: &str) -> Option<f64> {
     let bytes = text.as_bytes();
     let (negative, digits) = match bytes.first()? {
         b'-' => (true, &bytes[1..]),
@@ -251,6 +345,9 @@ pub struct Tokenizer<'src> {
     prefixed_constructors_found: Vec<PrefixedConstructorInfo>,
     static_calls_found:          Vec<StaticCallInfo>,
     token_pool:                  Vec<Token>,
+    /// Compact mode only (see `tokenize_compact`): the tokens emitted so far.
+    raw_pool:                    Vec<RawToken>,
+    estimated_tokens:            usize,
 }
 
 impl<'src> Tokenizer<'src> {
@@ -295,7 +392,9 @@ impl<'src> Tokenizer<'src> {
             current_section: SectionId::None,
             prefixed_constructors_found: Vec::new(),
             static_calls_found:          Vec::new(),
-            token_pool:                  Vec::with_capacity(estimated_tokens),
+            token_pool:                  Vec::new(),
+            raw_pool:                    Vec::new(),
+            estimated_tokens,
         }
     }
 
@@ -320,6 +419,7 @@ impl<'src> Tokenizer<'src> {
     }
 
     pub fn tokenize(mut self) -> TokenizationResult {
+        self.token_pool.reserve_exact(self.estimated_tokens);
         let input_len = self.input.len();
         let mut state = TokenizerState::new(input_len);
         let mut recovery_attempts   = 0usize;
@@ -586,6 +686,16 @@ impl<'src> Tokenizer<'src> {
     /// their preceding identifier is `meta_data`/`using`, not `content`.
     #[inline]
     fn just_saw_content_arrow(&self) -> bool {
+        let raw = self.raw_pool.len();
+        if raw != 0 {
+            // Compact mode: the last two tokens are in `raw_pool`; one of them may have come from
+            // the full scanner (it is then the finished `Token` in `rich_pool`, see `tokenize_compact`).
+            return raw >= 2
+                && self.raw_pool[raw - 1].kind == RawKind::Operator
+                && &self.input[self.raw_pool[raw - 1].start as usize..self.raw_pool[raw - 1].end as usize] == b"->"
+                && self.raw_pool[raw - 2].kind == RawKind::Identifier
+                && &self.input[self.raw_pool[raw - 2].start as usize..self.raw_pool[raw - 2].end as usize] == b"content";
+        }
         let n = self.token_pool.len();
         n >= 2
             && matches!(self.token_pool[n - 1].token_type, TokenType::SwitchCase)
@@ -596,6 +706,15 @@ impl<'src> Tokenizer<'src> {
 // ── Token scanning ────────────────────────────────────────────────────────────
 
 impl<'src> Tokenizer<'src> {
+    /// The full scanner's entry point for the compact scanner's fallback. A separate, never-inlined
+    /// function so that `scan_token` keeps a single inlinable caller (`tokenize`): with two callers
+    /// the compiler stopped inlining it into `tokenize` and the full scanner got slower.
+    #[inline(never)]
+    fn scan_token_fallback(&mut self, state: &mut TokenizerState) -> Result<Option<Token>, String> {
+        self.scan_token(state)
+    }
+
+    #[inline(always)]
     fn scan_token(&mut self, state: &mut TokenizerState) -> Result<Option<Token>, String> {
         if state.is_at_end() { return Ok(None); }
 
@@ -1657,49 +1776,13 @@ impl<'src> Tokenizer<'src> {
 
         if state.position + 2 < state.input_length {
             let third = state.peek_at(self.input, 2);
-            let three_char: Option<TokenType> = match (current, next, third) {
-                ('*', '*', '=') => Some(TokenType::ArithmeticAssignOp("**=")),
-                ('<', '<', '=') => Some(TokenType::BitwiseOp("<<=")),
-                ('>', '>', '=') => Some(TokenType::BitwiseOp(">>=")),
-                ('>', '_', '<') => Some(TokenType::BitwiseOp(">_<")),
-                _ => None,
-            };
-            if let Some(tt) = three_char {
+            if let Some(tt) = operator_type3(current as u8, next as u8, third as u8) {
                 state.advance(self.input); state.advance(self.input); state.advance(self.input);
                 return Some(Token::new(tt, start_line, start_column, self.current_section));
             }
         }
 
-        let two_char: Option<TokenType> = match (current, next) {
-            ('=', '>') => Some(TokenType::Arrow),
-            (':', ':') => Some(TokenType::DoubleColon),
-            ('-', '>') => Some(TokenType::SwitchCase),
-            ('*', '*') => Some(TokenType::ArithmeticOp("**")),
-            ('%', '%') => Some(TokenType::ArithmeticOp("%%")),
-            ('%', '&') => Some(TokenType::ArithmeticOp("%&")),
-            ('&', '%') => Some(TokenType::ArithmeticOp("&%")),
-            ('+', '+') => Some(TokenType::ArithmeticOp("++")),
-            ('-', '-') => Some(TokenType::ArithmeticOp("--")),
-            ('+', '=') => Some(TokenType::ArithmeticAssignOp("+=")),
-            ('-', '=') => Some(TokenType::ArithmeticAssignOp("-=")),
-            ('*', '=') => Some(TokenType::ArithmeticAssignOp("*=")),
-            ('/', '=') => Some(TokenType::ArithmeticAssignOp("/=")),
-            ('%', '=') => Some(TokenType::ArithmeticAssignOp("%=")),
-            ('=', '=') => Some(TokenType::ComparisonOp("==")),
-            ('!', '=') => Some(TokenType::ComparisonOp("!=")),
-            ('<', '=') => Some(TokenType::ComparisonOp("<=")),
-            ('>', '=') => Some(TokenType::ComparisonOp(">=")),
-            ('&', '&') => Some(TokenType::LogicalOp("&&")),
-            ('|', '|') => Some(TokenType::LogicalOp("||")),
-            ('<', '<') => Some(TokenType::BitwiseOp("<<")),
-            ('>', '>') => Some(TokenType::BitwiseOp(">>")),
-            ('~', '?') => Some(TokenType::BitwiseOp("~?")),
-            ('&', '=') => Some(TokenType::BitwiseOp("&=")),
-            ('|', '=') => Some(TokenType::BitwiseOp("|=")),
-            ('^', '=') => Some(TokenType::BitwiseOp("^=")),
-            _ => None,
-        };
-        if let Some(tt) = two_char {
+        if let Some(tt) = operator_type2(current as u8, next as u8) {
             state.advance(self.input); state.advance(self.input);
             return Some(Token::new(tt, start_line, start_column, self.current_section));
         }
@@ -1956,6 +2039,385 @@ pub struct StaticCallInfo {
     pub section:      SectionId,
     pub token_index:  usize,
     }
+
+// ── Compact scanning ──────────────────────────────────────────────────────────
+
+/// Bytes that can continue a number: the rest of a numeric literal's forms (an exponent, a suffix,
+/// an underscore, a date or timestamp, a second dot). A plain number is only emitted compact when
+/// the byte after it is not one of these.
+static NUMBER_CONTINUES: [bool; 256] = {
+    let mut t = [false; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let b = i as u8;
+        t[i] = (b >= b'0' && b <= b'9') || (b >= b'A' && b <= b'Z') || (b >= b'a' && b <= b'z')
+            || b == b'_' || b == b'.' || b == b':' || b == b'+' || b == b'-';
+        i += 1;
+    }
+    t
+};
+
+impl<'src> Tokenizer<'src> {
+    /// Scans the whole input into compact tokens: a kind and a byte span each, no text copied and
+    /// no number parsed. See [`CompactTokens`].
+    ///
+    /// `CompactTokens::to_tokens` rebuilds exactly what [`tokenize`](Self::tokenize) returns. The
+    /// forms that are not common and plain are scanned by the same code `tokenize` runs and kept as
+    /// finished tokens, so only the plain forms have a second implementation, in `scan_compact`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dixscript::Compiler::Core::Config::OperationalSettings;
+    /// use dixscript::Compiler::Core::Tokenizer::{RawKind, Tokenizer};
+    ///
+    /// let settings = OperationalSettings::default();
+    /// let source = "@DATA(\n  speed = 12.5\n)";
+    ///
+    /// // A kind and a byte span per token, ending with `Eof`; the text is cut from the source
+    /// // only when asked for.
+    /// let compact = Tokenizer::new(source, &settings).tokenize_compact();
+    /// let words: Vec<&str> = compact
+    ///     .tokens
+    ///     .iter()
+    ///     .filter(|t| t.kind == RawKind::Identifier)
+    ///     .map(|t| compact.text_of(t))
+    ///     .collect();
+    /// assert_eq!(words, ["speed"]);
+    /// assert_eq!(compact.tokens.last().map(|t| t.kind), Some(RawKind::Eof));
+    ///
+    /// // ... or the tokens `tokenize` returns, exactly.
+    /// let rich = Tokenizer::new(source, &settings).tokenize();
+    /// assert_eq!(compact.to_tokens().tokens, rich.tokens);
+    /// ```
+    pub fn tokenize_compact(mut self) -> CompactTokens<'src> {
+        // Two modes change what a token means and are left to the full scanner: the testing
+        // analysis (it reads the finished token pool) and gating of tokens by language version.
+        if self.debug_config.is_testing || !self.version_allows_all_tokens {
+            let (input, text) = (self.input, self.text);
+            return CompactTokens::from_result(self.tokenize(), input, text);
+        }
+
+        let bytes = self.input;
+        let input_len = bytes.len();
+        let mut state = TokenizerState::new(input_len);
+        let mut recovery_attempts   = 0usize;
+        let mut last_error_position = usize::MAX;
+        let mut rich: Vec<Token> = Vec::new();
+        self.raw_pool.reserve_exact(self.estimated_tokens);
+
+        loop {
+            // Most tokens follow the previous one directly (`(` then a word): no call for those.
+            if state.position < input_len && WHITESPACE[bytes[state.position] as usize] {
+                self.skip_whitespace(&mut state);
+            }
+            if state.position >= input_len { break; }
+
+            let (line, column, section) = (state.line, state.column, self.current_section);
+            if let Some((kind, start, end)) = self.scan_compact(&mut state) {
+                recovery_attempts = 0;
+                self.raw_pool.push(RawToken { kind, section, start, end, line: line as u32, column: column as u32 });
+                continue;
+            }
+
+            match self.scan_token_fallback(&mut state) {
+                Ok(Some(token)) => {
+                    recovery_attempts = 0;
+                    self.update_section_context(&token);
+                    self.raw_pool.push(RawToken {
+                        kind: RawKind::Rich, section: token.section,
+                        start: rich.len() as u32, end: 0,
+                        line: token.line as u32, column: token.column as u32,
+                    });
+                    rich.push(token);
+                }
+                Ok(None) => {}
+                Err(err_msg) => {
+                    self.handle_tokenization_error(
+                        &err_msg, &mut state,
+                        &mut recovery_attempts, &mut last_error_position,
+                    );
+                    if self.should_terminate() { break; }
+                    if self.supports_recovery() {
+                        if recovery_attempts >= MAX_RECOVERY_ATTEMPTS {
+                            self.error_manager.add_lexical_error(
+                                LexicalErrorType::InvalidCharacter,
+                                "Maximum recovery attempts exceeded — aborting tokenization".to_string(),
+                                state.line, state.column, None, None,
+                            );
+                            break;
+                        }
+                        if !self.attempt_recovery(&mut state) { break; }
+                        continue;
+                    }
+                    if self.should_continue() {
+                        let error_token = Token::new(
+                            TokenType::Error(err_msg.clone()),
+                            state.line, state.column, self.current_section,
+                        );
+                        self.raw_pool.push(RawToken {
+                            kind: RawKind::Rich, section: error_token.section,
+                            start: rich.len() as u32, end: 0,
+                            line: error_token.line as u32, column: error_token.column as u32,
+                        });
+                        rich.push(error_token);
+                        if !self.skip_to_next_valid_token(&mut state) { break; }
+                    }
+                }
+            }
+        }
+
+        self.raw_pool.push(RawToken {
+            kind: RawKind::Eof, section: SectionId::None,
+            start: state.position as u32, end: state.position as u32,
+            line: state.line as u32, column: state.column as u32,
+        });
+
+        let metadata = self.create_metadata_compact(&rich);
+        CompactTokens {
+            tokens:                self.raw_pool,
+            metadata,
+            prefixed_constructors: self.prefixed_constructors_found,
+            static_calls:          self.static_calls_found,
+            rich,
+            input:                 bytes,
+            text:                  self.text,
+        }
+    }
+
+    /// The metadata `create_metadata` would build from the finished stream. Only the full scanner
+    /// can produce a section token, so the section list comes from `rich` alone.
+    fn create_metadata_compact(&self, rich: &[Token]) -> TokenizationMetadata {
+        let mut sections: Vec<String> = Vec::new();
+        for token in rich {
+            if let Some(s) = token.token_type.get_section_context() {
+                let owned = s.to_string();
+                if !sections.contains(&owned) { sections.push(owned); }
+            }
+        }
+        let last_line = self.raw_pool.last().map(|t| t.line as usize).unwrap_or(1);
+        TokenizationMetadata {
+            version:                     "1.0.0".to_string(),
+            total_lines:                 last_line,
+            total_tokens:                self.raw_pool.len().saturating_sub(1),
+            sections_detected:           sections,
+            prefixed_constructors_found: self.prefixed_constructors_found.len(),
+            blob_constructors:           self.prefixed_constructors_found.iter()
+                                             .filter(|p| p.constructor_type == "BLOB_CONSTRUCTOR").count(),
+            tuple_constructors:          self.prefixed_constructors_found.iter()
+                                             .filter(|p| p.constructor_type == "TUPLE_CONSTRUCTOR").count(),
+            regex_constructors:          self.prefixed_constructors_found.iter()
+                                             .filter(|p| p.constructor_type == "REGEX_CONSTRUCTOR").count(),
+            static_calls_found:          self.static_calls_found.len(),
+            potential_builtin_calls:     0,
+        }
+    }
+
+    /// Scans one token if it is a common, plain form; `None` (with `state` untouched) otherwise.
+    /// Returns the kind and the span to record.
+    ///
+    /// Each arm does what the full scanner does for the same input, and only for inputs where the
+    /// full scanner's answer is certain: every doubtful input (an escape, a suffix, an exponent, a
+    /// `0x`, a section, a constructor) returns `None` and takes the full scanner.
+    #[inline(always)]
+    fn scan_compact(&self, state: &mut TokenizerState) -> Option<(RawKind, u32, u32)> {
+        let bytes = self.input;
+        let len   = bytes.len();
+        let pos   = state.position;
+        let b     = bytes[pos];
+
+        match START_CLASS[b as usize] {
+            START_SINGLE => {
+                if b > 0x20 && b < 0x7F {
+                    state.position = pos + 1;
+                    state.column  += 1;
+                    return Some((RawKind::Symbol, pos as u32, pos as u32 + 1));
+                }
+                None
+            }
+            START_IDENT => {
+                if matches!(b, b'b' | b't' | b'r') && bytes.get(pos + 1) == Some(&b':') && bytes.get(pos + 2) == Some(&b'(') {
+                    return None;
+                }
+                let in_expression_ctx = matches!(self.current_section, SectionId::QuickFuncs);
+                let mut end = pos;
+                while end < len {
+                    let c = bytes[end];
+                    if IDENT_CONT[c as usize] {
+                        end += 1;
+                    } else if c == b'-' {
+                        let next = end + 1;
+                        let valid = next < len && ALPHA_UNDERSCORE[bytes[next] as usize];
+                        if !in_expression_ctx && valid { end += 1; } else { break; }
+                    } else {
+                        break;
+                    }
+                }
+                state.position = end;
+                state.column  += end - pos;
+                let kind = keyword_kind(&bytes[pos..end]);
+                Some((kind, pos as u32, end as u32))
+            }
+            START_DIGIT => self.scan_compact_number(state),
+            _ => match b {
+                b'"' | b'\'' => {
+                    // A string with no escape and no newline before its closing quote.
+                    let found = memchr::memchr3(b, b'\\', b'\n', &bytes[pos + 1..])?;
+                    if bytes[pos + 1 + found] != b { return None; }
+                    state.position = pos + found + 2;
+                    state.column  += found + 2;
+                    let kind = if b == b'"' { RawKind::String } else { RawKind::StringSingle };
+                    Some((kind, pos as u32 + 1, (pos + 1 + found) as u32))
+                }
+                b'-' if bytes.get(pos + 1).map_or(false, |n| DIGIT[*n as usize]) => self.scan_compact_number(state),
+                b'/' if bytes.get(pos + 1) == Some(&b'/') => {
+                    // A line comment: the text after `//`, and the newline that ends it is consumed.
+                    let content = pos + 2;
+                    match memchr::memchr(b'\n', &bytes[content..]) {
+                        Some(offset) => {
+                            state.position = content + offset + 1;
+                            state.line   += 1;
+                            state.column  = 1;
+                            Some((RawKind::Comment, content as u32, (content + offset) as u32))
+                        }
+                        None => {
+                            state.position = len;
+                            state.column  += 2;
+                            Some((RawKind::Comment, content as u32, len as u32))
+                        }
+                    }
+                }
+                b'/' if bytes.get(pos + 1) == Some(&b'*') => None,
+                // A `0` starts a decimal literal like `1`-`9` do. `0x` and `0b` start hex and binary
+                // literals, which the full scanner reads: they come back here as `None` because a
+                // letter after the digits continues a number (`NUMBER_CONTINUES`).
+                b'0' => self.scan_compact_number(state),
+                b'{' => {
+                    // A raw block (`content -> { ... }` in a raw section) is the full scanner's;
+                    // everywhere else `{` is an ordinary symbol.
+                    if self.current_section == SectionId::Raw && self.just_saw_content_arrow() {
+                        None
+                    } else {
+                        state.position = pos + 1;
+                        state.column  += 1;
+                        Some((RawKind::Symbol, pos as u32, pos as u32 + 1))
+                    }
+                }
+                b'#' | b'@' | b'`' | b'$' => None,
+                _ => {
+                    // The rest of the chain bytes are operators and symbols: a three character
+                    // operator, a two character one, or a single character.
+                    if pos + 2 < len && operator_type3(b, bytes[pos + 1], bytes[pos + 2]).is_some() {
+                        state.position = pos + 3;
+                        state.column  += 3;
+                        return Some((RawKind::Operator, pos as u32, pos as u32 + 3));
+                    }
+                    if pos + 1 < len && operator_type2(b, bytes[pos + 1]).is_some() {
+                        state.position = pos + 2;
+                        state.column  += 2;
+                        return Some((RawKind::Operator, pos as u32, pos as u32 + 2));
+                    }
+                    state.position = pos + 1;
+                    state.column  += 1;
+                    let kind = match b {
+                        b'+' | b'-' | b'*' | b'/' | b'%' => RawKind::Arith1,
+                        b'^' | b'&' | b'|'               => RawKind::Bitwise1,
+                        _                                => RawKind::Symbol,
+                    };
+                    Some((kind, pos as u32, pos as u32 + 1))
+                }
+            },
+        }
+    }
+
+    /// `[-]digits` or `[-]digits.digits` with nothing that could continue a number after it.
+    #[inline(always)]
+    fn scan_compact_number(&self, state: &mut TokenizerState) -> Option<(RawKind, u32, u32)> {
+        let bytes = self.input;
+        let len   = bytes.len();
+        let start = state.position;
+        let mut pos = start;
+        if bytes[pos] == b'-' { pos += 1; }
+        let digits_start = pos;
+        while pos < len && DIGIT[bytes[pos] as usize] { pos += 1; }
+        let int_digits = pos - digits_start;
+        if int_digits == 0 { return None; }
+
+        let mut kind = RawKind::Integer;
+        if pos + 1 < len && bytes[pos] == b'.' && DIGIT[bytes[pos + 1] as usize] {
+            pos += 1;
+            while pos < len && DIGIT[bytes[pos] as usize] { pos += 1; }
+            kind = RawKind::Double;
+        } else if int_digits > 9 {
+            // Might not fit an i32: the full scanner decides between Integer, Long and an error.
+            return None;
+        }
+        if pos < len && NUMBER_CONTINUES[bytes[pos] as usize] { return None; }
+
+        state.position = pos;
+        state.column  += pos - start;
+        Some((kind, start as u32, pos as u32))
+    }
+}
+
+#[cfg(test)]
+mod compact_keyword_tests {
+    use super::*;
+
+    fn expected(word: &str) -> RawKind {
+        match keyword_token(word) {
+            None                         => RawKind::Identifier,
+            Some(TokenType::Bool(true))  => RawKind::BoolTrue,
+            Some(TokenType::Bool(false)) => RawKind::BoolFalse,
+            Some(_)                      => RawKind::Keyword,
+        }
+    }
+
+    #[test]
+    fn compact_keyword_kind_agrees_with_keyword_token() {
+        let words = [
+            "if", "or", "and", "not", "int", "hex", "chk", "let", "mut", "any", "true", "null",
+            "else", "elif", "then", "enum", "date", "bool", "blob", "miss", "from", "long",
+            "false", "float", "tuple", "regex", "array", "const", "string", "double", "object",
+            "return", "global", "verify", "timestamp", "from_cloud",
+        ];
+        for w in words {
+            assert_eq!(keyword_kind(w.as_bytes()), expected(w), "{}", w);
+            // every one-byte edit, one byte too short, one byte too long
+            let b = w.as_bytes();
+            for i in 0..b.len() {
+                for c in [b'a', b'z', b'_', b'0', b'A', b'x'] {
+                    let mut e = b.to_vec();
+                    e[i] = c;
+                    let e = String::from_utf8(e).unwrap();
+                    assert_eq!(keyword_kind(e.as_bytes()), expected(&e), "{}", e);
+                }
+                let mut shorter = b.to_vec();
+                shorter.remove(i);
+                let shorter = String::from_utf8(shorter).unwrap();
+                assert_eq!(keyword_kind(shorter.as_bytes()), expected(&shorter), "{}", shorter);
+            }
+            let longer = format!("{}x", w);
+            assert_eq!(keyword_kind(longer.as_bytes()), expected(&longer), "{}", longer);
+        }
+        // every word of up to three bytes over a small alphabet that contains all the keyword letters
+        let alphabet = b"abcdefghilmnoqrstuvxyz_0";
+        let mut buf = Vec::new();
+        fn walk(buf: &mut Vec<u8>, alphabet: &[u8], depth: usize) {
+            if !buf.is_empty() {
+                let w = std::str::from_utf8(buf).unwrap();
+                assert_eq!(keyword_kind(buf), expected(w), "{}", w);
+            }
+            if depth == 0 { return; }
+            for &c in alphabet {
+                buf.push(c);
+                walk(buf, alphabet, depth - 1);
+                buf.pop();
+            }
+        }
+        walk(&mut buf, alphabet, 3);
+    }
+}
 
 #[cfg(test)]
 mod decimal_fast_path_tests {

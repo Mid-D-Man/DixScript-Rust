@@ -2,18 +2,28 @@
 // NOTICE: Full documentation, design decisions, and fix history for this file
 // live in docs/dixscript/compiler.md, section "tests/lexer_logos_parity.rs"
 // ============================================================================
-//! The `logos` lexer in `benches/support/logos_lexer.rs` finds the same tokens as DixScript's
-//! lexer on every input of `benches/lexer_vs_logos.rs`.
+//! The lexers and strategies that `benches/lexer_vs_logos.rs` compares do the same work.
 //!
-//! A throughput comparison only means something if both lexers do the same work, so this fails
-//! when they stop finding the same tokens. Tokens are compared by family and in order: a number
-//! of any form is a number, an operator or a symbol is punctuation, and so on.
+//! A throughput comparison only means something if everything timed does the same work, so this
+//! fails when that stops being true:
+//!
+//! - the `logos` lexer in `benches/support/logos_lexer.rs` finds the same tokens as DixScript's
+//!   lexer on every input. Tokens are compared by family and in order: a number of any form is a
+//!   number, an operator or a symbol is punctuation, and so on;
+//! - `tokenize_compact().to_tokens()` returns exactly what `tokenize()` does (every token with its
+//!   line, column and section, the metadata and the lists), and the compact stream has as many
+//!   tokens as the rich one;
+//! - the six line and column strategies of `benches/support/line_col_model.rs` find the same
+//!   tokens, and the position the newline table gives for a token, by cursor and by binary
+//!   search, equals the one tracked in the scan loop and a plain count of the bytes.
 
 use dixscript::Compiler::Core::Config::OperationalSettings;
-use dixscript::Compiler::Core::Tokenizer::{TokenType, Tokenizer};
+use dixscript::Compiler::Core::Tokenizer::{RawKind, TokenType, Tokenizer};
 
 #[path = "../benches/support/lexer_inputs.rs"]
 mod lexer_inputs;
+#[path = "../benches/support/line_col_model.rs"]
+mod line_col_model;
 #[path = "../benches/support/logos_lexer.rs"]
 mod logos_lexer;
 
@@ -141,5 +151,139 @@ fn both_lexers_agree_on_small_hand_written_cases() {
         ("colors", "c = #FF00AA d = #fff"),
     ] {
         assert_same_tokens(name, input);
+    }
+}
+
+// ── The compact scanner ──────────────────────────────────────────────────────
+
+fn assert_compact_equals_rich(name: &str, input: &str) {
+    let settings = OperationalSettings::default();
+    let rich = Tokenizer::new(input, &settings).tokenize();
+    let compact = Tokenizer::new(input, &settings).tokenize_compact();
+    let compact_len = compact.tokens.len();
+    let last_kind = compact.tokens.last().map(|t| t.kind);
+    assert_eq!(
+        compact_len,
+        rich.tokens.len(),
+        "{}: the compact stream and the rich one have different lengths",
+        name
+    );
+    let converted = compact.to_tokens();
+    if let Some(at) = (0..rich.tokens.len().min(converted.tokens.len())).find(|&i| rich.tokens[i] != converted.tokens[i] || rich.tokens[i].section != converted.tokens[i].section) {
+        panic!(
+            "{}: first difference at token {} (`Token::eq` ignores the section, this compares it too)\n  tokenize:          {:?} {:?}\n  compact.to_tokens: {:?} {:?}",
+            name, at, rich.tokens[at], rich.tokens[at].section, converted.tokens[at], converted.tokens[at].section
+        );
+    }
+    assert_eq!(rich.tokens.len(), converted.tokens.len(), "{}: to_tokens changed the number of tokens", name);
+    assert_eq!(
+        format!("{:?}", (&rich.metadata, &rich.prefixed_constructors, &rich.static_calls)),
+        format!("{:?}", (&converted.metadata, &converted.prefixed_constructors, &converted.static_calls)),
+        "{}: metadata or call lists differ",
+        name
+    );
+    assert_eq!(last_kind, Some(RawKind::Eof), "{}: the stream does not end with Eof", name);
+}
+
+#[test]
+fn the_compact_scanner_returns_what_tokenize_returns_on_every_benchmark_input() {
+    for (name, input) in lexer_inputs::all_inputs() {
+        assert_compact_equals_rich(name, &input);
+    }
+}
+
+#[test]
+fn the_compact_scanner_agrees_with_tokenize_on_small_hand_written_cases() {
+    for (name, input) in [
+        ("numbers", "a = 1  b = -2  c = 3.5  d = 1e5  e = 2.5f  f = 0xFF  g = 0b101  h = 1_000L  i = 007  j = 0.25  k = 0"),
+        ("dates", "when = 2025-01-15  at = 2025-01-15T10:30:00Z"),
+        ("strings", "s = \"a\\nb\"  t = 'c'  u = `raw`  v = \"\"  w = \"two\nlines\""),
+        ("words", "if else true false null truee if-x a-b_c _x x1 from_cloud timestamp"),
+        ("operators", "a => b :: c -> d ** e == f != g <= h >= i && j || k << l >> m += n"),
+        ("comments", "x // line\n/* block\nspan */ y // last"),
+        ("braces", "{ a { b } } @RAW(\n content -> { x { y } z }\n) { }"),
+    ] {
+        assert_compact_equals_rich(name, input);
+    }
+}
+
+// ── The line and column strategies ───────────────────────────────────────────
+
+fn model_inputs() -> Vec<(String, String)> {
+    let mut inputs: Vec<(String, String)> = lexer_inputs::all_inputs().into_iter().map(|(n, t)| (n.to_string(), t)).collect();
+    for (name, text) in [
+        ("empty", ""),
+        ("only_whitespace", "  \n\n \t \r\n  "),
+        ("no_trailing_newline", "a = 1\nb = 2"),
+        ("comment_at_end", "a // c"),
+        ("comment_then_lines", "// one\n// two\nx\n\n\ny"),
+        ("string_with_newlines", "s = \"a\nb\n\nc\"  t = 'x\ny'  z"),
+        ("crlf", "a = 1\r\nb = 2\r\n\r\nc"),
+        ("numbers_and_words", "a=-12 b=3.5e-2 c=1_000 if x then y"),
+    ] {
+        inputs.push((name.to_string(), text.to_string()));
+    }
+    inputs
+}
+
+#[test]
+fn the_six_line_and_column_strategies_find_the_same_tokens() {
+    for (name, input) in model_inputs() {
+        let bytes = input.as_bytes();
+        let inline = line_col_model::tokens_inline(bytes);
+        let (with_table, _) = line_col_model::tokens_with_table(bytes);
+        let plain = line_col_model::tokens_plain(bytes);
+        assert_eq!(inline.len(), with_table.len(), "{}", name);
+        assert_eq!(inline.len(), plain.len(), "{}", name);
+        for i in 0..inline.len() {
+            let a = (inline[i].kind, inline[i].start, inline[i].end);
+            assert_eq!(a, (with_table[i].kind, with_table[i].start, with_table[i].end), "{} token {}", name, i);
+            assert_eq!(a, (plain[i].kind, plain[i].start, plain[i].end), "{} token {}", name, i);
+        }
+        // What the functions the benchmark times return is built from the same pieces.
+        assert_eq!(line_col_model::inline_20(bytes), inline.len(), "{}", name);
+        assert_eq!(line_col_model::none_20(bytes), inline.len(), "{}", name);
+        assert_eq!(line_col_model::none_12(bytes), inline.len(), "{}", name);
+        let table_len = line_col_model::line_starts_by_memchr(bytes).len();
+        assert_eq!(line_col_model::table_in_scan(bytes), inline.len() + table_len, "{}", name);
+        assert_eq!(line_col_model::table_pass(bytes), inline.len() + table_len, "{}", name);
+        assert_eq!(line_col_model::table_all_positions(bytes), inline.len(), "{}", name);
+    }
+}
+
+#[test]
+fn the_newline_table_gives_the_position_the_scan_loop_tracks() {
+    for (name, input) in model_inputs() {
+        let bytes = input.as_bytes();
+        let inline = line_col_model::tokens_inline(bytes);
+        let (tokens, table) = line_col_model::tokens_with_table(bytes);
+
+        // The table the scan builds is the one a separate pass over the bytes builds.
+        assert_eq!(table, line_col_model::line_starts_by_memchr(bytes), "{}: table", name);
+
+        // A position for every token by cursor, against what the loop tracked.
+        let by_cursor = line_col_model::positions_for_all(&tokens, &table);
+        assert_eq!(by_cursor.len(), inline.len(), "{}", name);
+        let step = (inline.len() / 200).max(1);
+        for (i, token) in inline.iter().enumerate() {
+            assert_eq!(by_cursor[i], (token.line, token.col), "{} token {}: cursor", name, i);
+            assert_eq!(
+                line_col_model::position_of(&table, token.start),
+                (token.line, token.col),
+                "{} token {}: binary search",
+                name,
+                i
+            );
+            // Counting the bytes is slow, so look at a sample.
+            if i % step == 0 {
+                assert_eq!(
+                    line_col_model::position_by_counting(bytes, token.start as usize),
+                    (token.line, token.col),
+                    "{} token {}: counting",
+                    name,
+                    i
+                );
+            }
+        }
     }
 }

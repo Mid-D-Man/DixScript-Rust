@@ -20,6 +20,10 @@
 //! `new_from_bytes` must agree on every valid UTF-8 input; the text entry point cuts spans
 //! with a char-boundary check, the bytes one validates them.
 //!
+//! Each run is also made with `tokenize_compact().to_tokens()`, and must give the same tokens,
+//! metadata and errors as `tokenize()` under the same strategy and entry point: the compact
+//! scanner is checked against the full one on every input here, not only against the hashes.
+//!
 //! To record the hashes again after a change to the lexer's output that is meant (a new token
 //! type, say), run this file with `LEXER_GOLDEN_RECORD=1 cargo test --test lexer_golden --
 //! --nocapture` and paste the printed lines into `EXPECTED`.
@@ -40,14 +44,20 @@ fn fnv(hash: &mut u64, text: &str) {
 const SEED: u64 = 0xcbf29ce484222325;
 
 /// (tokens, metadata and lists, errors) of one run.
-fn run(input: &[u8], text: Option<&str>, strategy: ErrorHandlingStrategy) -> (u64, u64, u64) {
+fn run(input: &[u8], text: Option<&str>, strategy: ErrorHandlingStrategy, compact: bool) -> (u64, u64, u64) {
     let mut settings = OperationalSettings::default();
     settings.error_handling_strategy = strategy;
     let manager = ErrorManager::new_isolated_silent();
     manager.update_settings(settings.clone());
-    let result = match text {
-        None => Tokenizer::new_with_error_manager_from_bytes(input, &settings, manager.clone()).tokenize(),
-        Some(text) => Tokenizer::new_with_error_manager(text, &settings, manager.clone()).tokenize(),
+    let result = match (text, compact) {
+        (None, false) => Tokenizer::new_with_error_manager_from_bytes(input, &settings, manager.clone()).tokenize(),
+        (Some(text), false) => Tokenizer::new_with_error_manager(text, &settings, manager.clone()).tokenize(),
+        (None, true) => Tokenizer::new_with_error_manager_from_bytes(input, &settings, manager.clone())
+            .tokenize_compact()
+            .to_tokens(),
+        (Some(text), true) => Tokenizer::new_with_error_manager(text, &settings, manager.clone())
+            .tokenize_compact()
+            .to_tokens(),
     };
     let mut tokens = SEED;
     for t in &result.tokens {
@@ -69,12 +79,26 @@ fn run(input: &[u8], text: Option<&str>, strategy: ErrorHandlingStrategy) -> (u6
     (tokens, meta, errors)
 }
 
-/// One input under one strategy, through both entry points, which must agree.
+/// One input under one strategy, through both entry points, which must agree, and through the
+/// compact scanner, which must agree with the full one.
 fn digest(input: &[u8], strategy: ErrorHandlingStrategy) -> (u64, u64, u64) {
-    let from_bytes = run(input, None, strategy);
+    let from_bytes = run(input, None, strategy, false);
+    let compact_from_bytes = run(input, None, strategy, true);
+    assert_eq!(
+        from_bytes,
+        compact_from_bytes,
+        "the compact scanner disagrees with tokenize on {:?} (bytes entry point)",
+        String::from_utf8_lossy(input)
+    );
     if let Ok(text) = std::str::from_utf8(input) {
-        let from_text = run(input, Some(text), strategy);
+        let from_text = run(input, Some(text), strategy, false);
         assert_eq!(from_bytes, from_text, "text and bytes entry points disagree on {:?}", input);
+        let compact_from_text = run(input, Some(text), strategy, true);
+        assert_eq!(
+            from_text, compact_from_text,
+            "the compact scanner disagrees with tokenize on {:?} (text entry point)",
+            text
+        );
     }
     from_bytes
 }

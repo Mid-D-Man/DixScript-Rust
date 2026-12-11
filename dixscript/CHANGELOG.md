@@ -150,6 +150,19 @@ Breaking release.
   tokens, a test that keeps the two finding the same tokens, and a manual workflow that writes MB/s and
   tokens/s tables. `logos` 0.15 is a new dev-dependency (0.16 needs Rust 1.80; 0.15.1 builds on 1.75).
 
+- **`Tokenizer::tokenize_compact` and `CompactTokens`.** The lexer can return a stream of 20-byte
+  `RawToken`s (a kind, a byte span, a line, a column and a section, no text copied, no number parsed)
+  instead of a `Vec<Token>`; `CompactTokens::to_tokens()` returns exactly what `tokenize()` returns,
+  on every input of the test suite. `CompactTokens`, `RawKind` and `RawToken` are exported from
+  `Compiler::Core::Tokenizer`.
+- **The line and column study in `lexer_vs_logos`.** `dixscript_compact` and
+  `dixscript_compact_to_tokens` next to the existing functions, and six `lc_*` functions per input
+  (`benches/support/line_col_model.rs`) that compare six ways of producing line and column on a
+  stand-in scanner. `lexer-throughput.yml` has an input, `line_column_study`, for the six.
+  `tests/lexer_logos_parity.rs` checks that all of it does the same work.
+- **`tests/lexer_compact.rs`**, and the compact scanner checked against `tokenize` in
+  `tests/lexer_golden.rs`.
+
 ### Removed
 - `VersionConstraints::with_forward_compat`, `is_valid_value_type`, `is_valid_default_value`,
   `is_valid_type_annotation`, `requires_advanced_mode`, `is_valid_function_type`,
@@ -308,6 +321,13 @@ Breaking release.
   with `fast-lexer` on the build box (whitespace heavy: 152 to 233). `logos` with spans runs 2.5 to
   3.7 times faster than the `fast-lexer` build and `logos` copying text at about the same speed.
 
+- **The compact scanner is half the instructions of the full one.** Tokenizing
+  `elements_database.mdix` (release, callgrind): 19.25M instructions for `tokenize` (unchanged),
+  9.11M for `tokenize_compact` (-52.6 percent). In wall-clock time it is 1.9 to 3.1 times the speed of
+  `tokenize` on seven of the eight benchmark inputs and 1.03 times on `string_heavy`, where a third of
+  the tokens still take the full scanner; `tokenize_compact().to_tokens()` is between 0.7 and 1.27
+  times the speed of `tokenize`, so the gain reaches a caller that reads the compact stream.
+
 ### Changed
 
 - **The loader keeps its `Document` to the end of the pipeline.** Stage 6 stores the enhanced
@@ -419,6 +439,10 @@ Breaking release.
   `TokenText` instead of a `String`** (breaking, in the unreleased 2.0.0). Code that read the text
   through `str` methods, `==` or `{}` is unchanged; code that needs an owned `String` calls
   `.to_string()` or `.into_string()`, and a test that builds a token writes `"text".into()`.
+
+- **`oracles/tok_gold.txt`: 92 lines corrected** (26 `fuzz/mut_*` files). The original lexer gives the
+  same token streams as the current one on these files; the recorded lines were from other versions of
+  them.
 
 ## [1.0.0] — 2026-07-21
 

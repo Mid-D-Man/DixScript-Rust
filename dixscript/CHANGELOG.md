@@ -154,7 +154,9 @@ Breaking release.
   `RawToken`s (a kind, a byte span, a line, a column and a section, no text copied, no number parsed)
   instead of a `Vec<Token>`; `CompactTokens::to_tokens()` returns exactly what `tokenize()` returns,
   on every input of the test suite. `CompactTokens`, `RawKind` and `RawToken` are exported from
-  `Compiler::Core::Tokenizer`.
+  `Compiler::Core::Tokenizer`. A string with an escape is compact too (`RawKind::StringEscaped`,
+  `StringSingleEscaped`); `CompactTokens::string_value` returns the text of a string with its escapes
+  processed.
 - **The line and column study in `lexer_vs_logos`.** `dixscript_compact` and
   `dixscript_compact_to_tokens` next to the existing functions, and six `lc_*` functions per input
   (`benches/support/line_col_model.rs`) that compare six ways of producing line and column on a
@@ -327,6 +329,12 @@ Breaking release.
   the speed of `tokenize` on seven of the eight benchmark inputs and 1.1 to 1.3 times on `string_heavy`,
   where a third of the tokens still take the full scanner; `tokenize_compact().to_tokens()` is between
   0.7 and 1.2 times the speed of `tokenize`, so the gain reaches a caller that reads the compact stream.
+- **Strings with escapes no longer fall back to the full scanner in the compact lexer.** On
+  `string_heavy` (a third of its tokens) `tokenize_compact` goes from 4.83M to 2.27M instructions
+  (-53 percent; release, callgrind, `fast-lexer`) and `tokenize_compact().to_tokens()` from 6.17M to
+  4.68M (-24 percent); `tokenize` is unchanged (19.25M on `elements_database`). On `elements_database`
+  `tokenize_compact` is 0.2 percent more instructions (9.08M to 9.10M): its tokens that still fall back
+  pay one more call. Wall-clock was not measured for this step.
 
 ### Changed
 

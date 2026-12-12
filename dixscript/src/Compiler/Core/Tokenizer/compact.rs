@@ -12,14 +12,16 @@
 //! from the span when somebody asks, by [`CompactTokens::to_tokens`].
 //!
 //! The scanner only emits a [`RawToken`] for the common, plain forms (a symbol, an identifier or
-//! keyword, a decimal number with nothing after it, a string without escapes, a `//` comment, an
-//! operator). Everything else (sections, escapes, hex and binary numbers, suffixes, dates, the
-//! `b:(` constructors, raw blocks, errors) is scanned by the same code `tokenize` uses and stored,
+//! keyword, a decimal number with nothing after it, a string, a `//` comment, an operator).
+//! Everything else (sections, hex and binary numbers, suffixes, dates, the `b:(` constructors,
+//! raw blocks, errors) is scanned by the same code `tokenize` uses and stored,
 //! as the finished `Token`, behind a [`RawKind::Rich`] entry. So the two paths agree token for token
 //! by construction for those, and `tests/lexer_golden.rs` checks that they agree for the rest.
 
+use std::borrow::Cow;
+
 use super::lexer::{
-    operator_type, parse_plain_decimal, PrefixedConstructorInfo, StaticCallInfo, TokenizationMetadata,
+    escape_char, operator_type, parse_plain_decimal, PrefixedConstructorInfo, StaticCallInfo, TokenizationMetadata,
     TokenizationResult,
 };
 use super::token::{SectionId, Token, TokenType};
@@ -47,6 +49,11 @@ pub enum RawKind {
     String,
     /// A `'...'` string without escapes. Span: the text between the quotes.
     StringSingle,
+    /// A `"..."` string with at least one escape. Span: the raw text between the quotes, the
+    /// backslashes included; [`CompactTokens::string_value`] builds the text it stands for.
+    StringEscaped,
+    /// A `'...'` string with at least one escape. Span: as for [`RawKind::StringEscaped`].
+    StringSingleEscaped,
     /// A `//` comment. Span: the text after the `//`, up to the end of the line.
     Comment,
     /// A two or three character operator (`->`, `::`, `==`, `+=`, ...). Span: the operator.
@@ -102,12 +109,46 @@ impl<'src> CompactTokens<'src> {
     }
 
     /// The text of a token of the kinds that have a span of text (identifier, keyword, string,
-    /// comment): empty for the others.
+    /// comment): empty for the others. For [`RawKind::StringEscaped`] and
+    /// [`RawKind::StringSingleEscaped`] it is the raw text, escapes unprocessed; see
+    /// [`CompactTokens::string_value`] for the text the string stands for.
     pub fn text_of(&self, token: &RawToken) -> &'src str {
         match token.kind {
             RawKind::Rich | RawKind::Eof => "",
             _ => self.slice(token.start as usize, token.end as usize),
         }
+    }
+
+    /// The text of a string token with its escapes processed, as `Tokenizer::tokenize` gives it:
+    /// borrowed from the source when the string has no escape, built when it has. For any other
+    /// kind of token this is [`CompactTokens::text_of`].
+    pub fn string_value(&self, token: &RawToken) -> Cow<'src, str> {
+        match token.kind {
+            RawKind::StringEscaped | RawKind::StringSingleEscaped => {
+                Cow::Owned(self.unescape(token.start as usize, token.end as usize))
+            }
+            _ => Cow::Borrowed(self.text_of(token)),
+        }
+    }
+
+    /// Processes the escapes in the source text `start..end`, the way `scan_string_literal` does:
+    /// the text between two backslashes is cut from the source (and is `""` when it is not valid
+    /// UTF-8, see [`CompactTokens::slice`]), the byte after a backslash is cast to a `char` and
+    /// run through `escape_char`.
+    fn unescape(&self, start: usize, end: usize) -> String {
+        let end = end.min(self.input.len());
+        let mut content = String::with_capacity(end.saturating_sub(start));
+        let mut pos = start;
+        while let Some(offset) = memchr::memchr(b'\\', &self.input[pos..end]) {
+            let backslash = pos + offset;
+            // The scanner never ends a span right after a backslash; a hand-built token might.
+            if backslash + 1 >= end { break; }
+            content.push_str(self.slice(pos, backslash));
+            content.push(escape_char(self.input[backslash + 1] as char));
+            pos = backslash + 2;
+        }
+        content.push_str(self.slice(pos, end));
+        content
     }
 
     /// Builds the ordinary token stream: what `Tokenizer::tokenize` returns for the same input.
@@ -131,6 +172,8 @@ impl<'src> CompactTokens<'src> {
                 }
                 RawKind::String       => TokenType::String(TokenText::new(self.slice(start, end))),
                 RawKind::StringSingle => TokenType::StringSingle(TokenText::new(self.slice(start, end))),
+                RawKind::StringEscaped       => TokenType::String(TokenText::from(self.unescape(start, end))),
+                RawKind::StringSingleEscaped => TokenType::StringSingle(TokenText::from(self.unescape(start, end))),
                 RawKind::Comment      => TokenType::Comment(TokenText::new(self.slice(start, end))),
                 RawKind::Operator     => operator_type(&self.input[start..end])
                     .expect("an Operator span is a two or three character operator"),

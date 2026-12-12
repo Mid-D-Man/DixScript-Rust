@@ -71,8 +71,9 @@ the tokens `tokenize` returns.
   finding the edges of tokens, which is what `logos` does too.
 - **Plain forms only, one implementation of the rest.** `Tokenizer::scan_compact` scans the common
   plain forms: symbols, words (identifiers, keywords, `true`, `false`), integers of up to nine digits,
-  plain decimals, strings without escapes or newlines, `//` comments, and operators of one to three
-  characters. Everything else (sections, escapes, a newline in a string, hex, binary, suffixed and
+  plain decimals, strings (one with an escape is `scan_compact_escaped_string`'s; a newline before the
+  closing quote makes it fall back), `//` comments, and operators of one to three
+  characters. Everything else (sections, a newline in a string, hex, binary, suffixed and
   exponent numbers, dates, timestamps, colors, backtick and `$` strings, raw blocks, constructors,
   block comments, errors and their recovery) is `RawKind::Rich`: the same `scan_token` that `tokenize`
   runs scans it and the finished `Token` is kept in a side vector, so those forms have one
@@ -83,6 +84,14 @@ the tokens `tokenize` returns.
   tested property, not an intention (`tests/lexer_golden.rs`, `tests/lexer_compact.rs`,
   `tests/lexer_logos_parity.rs`), and it is what lets a consumer move to the compact stream one step at
   a time.
+- **A string with an escape is a span too.** `RawKind::StringEscaped` and `StringSingleEscaped` keep
+  the raw text between the quotes, backslashes included (`text_of` returns it as it is). The text the
+  string stands for is built when somebody asks: `CompactTokens::string_value` (borrowed for a plain
+  string, built for one with an escape) and `to_tokens` do it with one routine, which cuts the source
+  between two backslashes and runs the byte after each backslash through `escape_char`, the table the
+  full scanner uses. The full scanner's quirks come with it and are pinned by tests: the byte after a
+  backslash is cast to a `char`, so in `"\é"` the lead byte of `é` becomes `Ã` and its continuation
+  byte starts the next piece, which is not valid UTF-8 and so is the empty string.
 - **Quirks kept.** Columns count bytes, a `//` comment's text excludes the `//` and the newline is
   consumed with it (at the end of the input without a newline the column advances by 2 only), a text
   span that is not UTF-8 becomes the empty string on the bytes entry point. The tests pin all of them,
@@ -183,6 +192,13 @@ sequence that must not be mistaken for the closer.
   except right after `content ->` in a raw section. `keyword_kind` answers on bytes what
   `keyword_token` answers on a `&str`, and a unit test pins the two together on every keyword, every
   one-byte edit of each and every word of up to three bytes over a keyword alphabet.
+- **The compact loop holds only the compact path.** What `scan_compact` refuses goes to
+  `compact_slow_path`, a never-inlined method: a string with an escape (`scan_compact_escaped_string`),
+  otherwise `scan_token_fallback` with the full scanner's error handling and recovery. Handling escapes
+  inside `scan_compact`, or calling the helper from the loop, made the compact scanner 2.8 to 4.5
+  percent more instructions on `elements_database`, which has no escaped string: the loop's register
+  use changed (see the Fixes entry "strings with escapes in the compact lexer"). `escape_char` is the
+  one escape table; `process_escape_sequence` calls it.
 - **`scan_token` stays inlined into `tokenize`.** With two callers the compiler stopped inlining it
   and the full scanner got 9 percent slower (21.08M instructions against 19.28M). `scan_token` is
   `#[inline(always)]` and the compact scanner calls it through a never-inlined
@@ -2871,7 +2887,7 @@ cloning version returned. 9 tests.
 ### `tests/lexer_compact.rs`
 
 **What it does:** Checks that `tokenize_compact().to_tokens()` returns what `tokenize()` returns, on the
-cases the compact scanner decides for itself. 8 tests.
+cases the compact scanner decides for itself. 12 tests.
 
 **Decisions:**
 - **Named cases where a wrong decision shows.** Numbers that start with `0` (including `0x` and `0b`
@@ -2880,8 +2896,15 @@ cases the compact scanner decides for itself. 8 tests.
   raw block, and the odd bytes (DEL, NUL, form feed, invalid UTF-8). Each case is compared token by
   token (type, line, column and section, which `Token::eq` leaves out), with the metadata, the call
   lists and the lexical errors, under both error strategies and through both entry points.
+- **Strings with escapes.** Named cases for every escape, a backslash before a newline, a quote or a
+  multibyte character, an escape that leaves the string unterminated, a backslash at the end of the
+  input, and what follows an escaped string (line and column); invalid UTF-8 beside an escape; a sweep
+  of every string of up to five bytes over nine bytes that decide escapes (quote, backslash, newline,
+  `n`, `q`, both bytes of `é`, `0xFF`) after `"`, after `'` and after `x `; a check that
+  `CompactTokens::string_value` is the text of the full scanner's token, and that a hand-made span
+  ending in a backslash is not read past.
 - **Sweeps.** Every operator of two and three characters, and every string of up to three pieces over
-  31 characters that decide the cases, alone and after `@RAW(content -> `, `@QUICKFUNCS(` and
+  32 characters that decide the cases, alone and after `@RAW(content -> `, `@QUICKFUNCS(` and
   `@DATA(` (about 40,000 inputs).
 - **Bug injection.** 27 guarded mutants of `scan_compact`, `scan_compact_number`, `keyword_kind` and
   `to_tokens` were run against `lexer_compact`, `lexer_golden`, `lexer_logos_parity` and the keyword
@@ -4763,3 +4786,65 @@ requires the larger to take less than 7 times as long.
   newline table (only the stand-in was measured, and it found no reason to build it). The compile with the
   parsers on compact tokens (they are not). `benches/lexer_throughput.rs`. The default (non-`fast-lexer`)
   build's wall-clock for the compact scanner.
+
+### Fixes and Problems: strings with escapes in the compact lexer
+
+- **Problem.** A string with an escape was scanned by the full scanner and stored as a finished
+  `Token` behind a `RawKind::Rich` entry: 2,000 of the 6,004 tokens of `string_heavy`, the largest
+  share of the compact lexer's fall-backs (see the entry "the compact lexer, and what line and column
+  tracking costs").
+- **Fix.** Two kinds, `RawKind::StringEscaped` and `StringSingleEscaped`; the span is the raw text
+  between the quotes, backslashes included. `scan_compact_escaped_string` finds the end the way
+  `scan_string_literal` does: a backslash and the byte after it are one unit, a newline before the
+  closing quote or a backslash at the very end of the input is an unterminated string and falls back
+  to the full scanner. The column grows by the bytes from the opening quote to the closing one, and a
+  newline that a backslash skips does not count a line, as in the full scanner. `to_tokens` and the new
+  `CompactTokens::string_value` build the text from the span: the source between two backslashes (the
+  empty string where it is not valid UTF-8) and each escaped byte, cast to a `char`, through
+  `escape_char`, which is now the one table (`process_escape_sequence` calls it). The tests pin the
+  quirks this carries over: in `"\é"` the lead byte of `é` becomes `Ã` and the continuation byte
+  starts the next piece, which is the empty string.
+- **Measured.** Instructions (release, `fast-lexer`, callgrind, 0.65M of process start included; same
+  session, the tree before this change against after):
+
+  | Input and entry point | before | after | change |
+  |---|---:|---:|---:|
+  | `string_heavy`, `tokenize_compact` | 4,827,403 | 2,267,369 | -53.0% |
+  | `string_heavy`, compact + `to_tokens` | 6,166,576 | 4,676,094 | -24.2% |
+  | `string_heavy`, `tokenize` | 4,661,489 | 4,664,266 | +0.06% |
+  | `elements_database`, `tokenize_compact` | 9,081,012 | 9,099,166 | +0.20% |
+  | `elements_database`, compact + `to_tokens` | 17,289,579 | 17,369,955 | +0.46% |
+  | `elements_database`, `tokenize` | 19,247,149 | 19,249,996 | +0.01% |
+
+  After the change one of the 6,004 tokens of `string_heavy` is `Rich` (the section token). The two
+  `elements_database` rows that went up are an input with no escaped string: 18,154 instructions more
+  for the compact scanner, about 47 for each of the 386 tokens that still fall back (381 are scientific
+  notation, 2 timestamps, 3 section tokens), which now pass through one more call; that should go when
+  those forms become compact. The full scanner moved by noise.
+- **Found on the way.** Where the code sits decides the cost of the plain forms. Four placements, the
+  compact scanner on `elements_database` (9,081,012 before): the escape loop inside the `scan_compact`
+  string arm 9,334,310 (+2.8%); a never-inlined helper called from that arm 9,493,764 (+4.5%); the
+  helper called from `tokenize_compact` after `scan_compact` had refused 9,446,424 (+4.0%); and the
+  whole slow path (the helper, `scan_token_fallback`, the error handling and recovery) moved into a
+  never-inlined `compact_slow_path` 9,099,166 (+0.2%). A per-line comparison of the first two showed the
+  string arm itself costing the same and the identifier loop and the loop head costing more (+195,675
+  and +190,752 instructions): the loop's register use changed, not the work. The last shape is the
+  one that stays; the loop holds only the compact path. (Also, for the next person: Cargo here
+  fingerprints by file time and not by path, so a second worktree built after the first build
+  finished reused its binary until the sources were touched, and the first "baseline" was the new code.)
+- **How it was checked.** The 4,290 oracle hashes (the full and the compact path) equal
+  `oracles/tok_gold.txt` and the exhaustive set (`tokexh 4 300000`) equals `oracles/exh_old.txt` on
+  both; `tests/lexer_compact.rs` (12 tests), `lexer_golden`, `lexer_logos_parity` and
+  `lexer_fast_paths` pass; the whole suite passes with `fast-lexer` (1,209 passed) and without (1,208
+  passed), 0 failed, 35 ignored; library warnings 118 and rustdoc warnings 32, as before. 15 guarded
+  mutants of the new code (the end search, the pair skip, the column, the position, the span start,
+  the kind, the unescape pieces, the escape skip, `string_value`) and a control run: 14 caught, 1
+  equivalent (not resetting `recovery_attempts` after an escaped string, which changes nothing because
+  the counter restarts from 1 whenever the error position moves and a string always moves it). One
+  guard (a span that ends in a backslash) survived at first because no scanner output reaches it; a
+  test now pins it and the mutant is caught.
+- **Not measured.** Wall-clock: no `lexer_vs_logos` run and no CI run for this step, so the table
+  above is instruction counts only and says nothing about the 0.42 to 0.52 of `logos` the compact
+  scanner had on `string_heavy`. Instruction counts without `fast-lexer`. Still falling back to the full
+  scanner: dates, `f`-suffixed floats, hex colors, timestamps, scientific notation, block comments,
+  backtick and `$` strings.

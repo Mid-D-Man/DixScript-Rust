@@ -1294,12 +1294,21 @@ impl<'src> Tokenizer<'src> {
 
     #[inline]
     fn process_escape_sequence(&self, escaped: char) -> char {
-        match escaped {
-            'n'  => '\n', 't' => '\t', 'r' => '\r',
-            '\\' => '\\', '"' => '"',  '\'' => '\'',
-            '{'  => '{',  '}' => '}',  '0'  => '\0',
-            _    => escaped,
-        }
+        escape_char(escaped)
+    }
+}
+
+/// The character that the escape sequence `\c` stands for. The one table behind both scanners:
+/// `scan_string_literal` and `scan_interpolated_string` use it while they scan, and
+/// `CompactTokens::to_tokens` uses it to build the text of a string the compact scanner only
+/// measured. An unknown escape stands for the character itself.
+#[inline]
+pub(super) fn escape_char(escaped: char) -> char {
+    match escaped {
+        'n'  => '\n', 't' => '\t', 'r' => '\r',
+        '\\' => '\\', '"' => '"',  '\'' => '\'',
+        '{'  => '{',  '}' => '}',  '0'  => '\0',
+        _    => escaped,
     }
 }
 
@@ -2119,51 +2128,10 @@ impl<'src> Tokenizer<'src> {
                 self.raw_pool.push(RawToken { kind, section, start, end, line: line as u32, column: column as u32 });
                 continue;
             }
-
-            match self.scan_token_fallback(&mut state) {
-                Ok(Some(token)) => {
-                    recovery_attempts = 0;
-                    self.update_section_context(&token);
-                    self.raw_pool.push(RawToken {
-                        kind: RawKind::Rich, section: token.section,
-                        start: rich.len() as u32, end: 0,
-                        line: token.line as u32, column: token.column as u32,
-                    });
-                    rich.push(token);
-                }
-                Ok(None) => {}
-                Err(err_msg) => {
-                    self.handle_tokenization_error(
-                        &err_msg, &mut state,
-                        &mut recovery_attempts, &mut last_error_position,
-                    );
-                    if self.should_terminate() { break; }
-                    if self.supports_recovery() {
-                        if recovery_attempts >= MAX_RECOVERY_ATTEMPTS {
-                            self.error_manager.add_lexical_error(
-                                LexicalErrorType::InvalidCharacter,
-                                "Maximum recovery attempts exceeded — aborting tokenization".to_string(),
-                                state.line, state.column, None, None,
-                            );
-                            break;
-                        }
-                        if !self.attempt_recovery(&mut state) { break; }
-                        continue;
-                    }
-                    if self.should_continue() {
-                        let error_token = Token::new(
-                            TokenType::Error(err_msg.clone()),
-                            state.line, state.column, self.current_section,
-                        );
-                        self.raw_pool.push(RawToken {
-                            kind: RawKind::Rich, section: error_token.section,
-                            start: rich.len() as u32, end: 0,
-                            line: error_token.line as u32, column: error_token.column as u32,
-                        });
-                        rich.push(error_token);
-                        if !self.skip_to_next_valid_token(&mut state) { break; }
-                    }
-                }
+            if !self.compact_slow_path(
+                &mut state, &mut rich, &mut recovery_attempts, &mut last_error_position, line, column, section,
+            ) {
+                break;
             }
         }
 
@@ -2183,6 +2151,78 @@ impl<'src> Tokenizer<'src> {
             input:                 bytes,
             text:                  self.text,
         }
+    }
+
+    /// Everything `tokenize_compact` does for a token that `scan_compact` refused: a string with an
+    /// escape (scanned here, compactly), or the full scanner's token (stored as a [`RawKind::Rich`]
+    /// entry), with the full scanner's error handling and recovery. Returns `false` when
+    /// tokenization has to stop.
+    ///
+    /// This is a function of its own so that the loop in `tokenize_compact`, which runs for every
+    /// token, holds only the compact path: the slow path used to sit in the loop, and its values
+    /// competed with the loop's for registers.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn compact_slow_path(
+        &mut self,
+        state: &mut TokenizerState,
+        rich: &mut Vec<Token>,
+        recovery_attempts: &mut usize,
+        last_error_position: &mut usize,
+        line: usize,
+        column: usize,
+        section: SectionId,
+    ) -> bool {
+        if matches!(self.input[state.position], b'"' | b'\'') {
+            if let Some((kind, start, end)) = self.scan_compact_escaped_string(state) {
+                *recovery_attempts = 0;
+                self.raw_pool.push(RawToken { kind, section, start, end, line: line as u32, column: column as u32 });
+                return true;
+            }
+        }
+
+        match self.scan_token_fallback(state) {
+            Ok(Some(token)) => {
+                *recovery_attempts = 0;
+                self.update_section_context(&token);
+                self.raw_pool.push(RawToken {
+                    kind: RawKind::Rich, section: token.section,
+                    start: rich.len() as u32, end: 0,
+                    line: token.line as u32, column: token.column as u32,
+                });
+                rich.push(token);
+            }
+            Ok(None) => {}
+            Err(err_msg) => {
+                self.handle_tokenization_error(&err_msg, state, recovery_attempts, last_error_position);
+                if self.should_terminate() { return false; }
+                if self.supports_recovery() {
+                    if *recovery_attempts >= MAX_RECOVERY_ATTEMPTS {
+                        self.error_manager.add_lexical_error(
+                            LexicalErrorType::InvalidCharacter,
+                            "Maximum recovery attempts exceeded — aborting tokenization".to_string(),
+                            state.line, state.column, None, None,
+                        );
+                        return false;
+                    }
+                    return self.attempt_recovery(state);
+                }
+                if self.should_continue() {
+                    let error_token = Token::new(
+                        TokenType::Error(err_msg.clone()),
+                        state.line, state.column, self.current_section,
+                    );
+                    self.raw_pool.push(RawToken {
+                        kind: RawKind::Rich, section: error_token.section,
+                        start: rich.len() as u32, end: 0,
+                        line: error_token.line as u32, column: error_token.column as u32,
+                    });
+                    rich.push(error_token);
+                    return self.skip_to_next_valid_token(state);
+                }
+            }
+        }
+        true
     }
 
     /// The metadata `create_metadata` would build from the finished stream. Only the full scanner
@@ -2261,7 +2301,8 @@ impl<'src> Tokenizer<'src> {
             START_DIGIT => self.scan_compact_number(state),
             _ => match b {
                 b'"' | b'\'' => {
-                    // A string with no escape and no newline before its closing quote.
+                    // A string with no escape and no newline before its closing quote. One with
+                    // an escape is `scan_compact_escaped_string`'s, called from the loop.
                     let found = memchr::memchr3(b, b'\\', b'\n', &bytes[pos + 1..])?;
                     if bytes[pos + 1 + found] != b { return None; }
                     state.position = pos + found + 2;
@@ -2327,6 +2368,32 @@ impl<'src> Tokenizer<'src> {
                     Some((kind, pos as u32, pos as u32 + 1))
                 }
             },
+        }
+    }
+
+    /// A string with at least one escape, at `state.position` (a quote), when `scan_compact` has
+    /// refused it; `None` (with `state` untouched) for anything else. A backslash and the byte
+    /// after it are skipped as a pair, which is what the full scanner does while it builds the
+    /// text; `CompactTokens::to_tokens` builds the text from the span. A newline before the closing
+    /// quote, or a backslash at the very end of the input, is an unterminated string: the full
+    /// scanner's, so `None`. Kept out of `scan_compact` on purpose: a second call site there
+    /// changed the code the compiler generated for the plain forms.
+    #[inline(never)]
+    fn scan_compact_escaped_string(&self, state: &mut TokenizerState) -> Option<(RawKind, u32, u32)> {
+        let bytes = self.input;
+        let pos   = state.position;
+        let quote = bytes[pos];
+        let mut found = pos + 1 + memchr::memchr3(quote, b'\\', b'\n', &bytes[pos + 1..])?;
+        loop {
+            if bytes[found] != b'\\' || found + 1 >= bytes.len() { return None; }
+            let at = found + 2;
+            found = at + memchr::memchr3(quote, b'\\', b'\n', &bytes[at..])?;
+            if bytes[found] == quote {
+                state.position = found + 1;
+                state.column  += found + 1 - pos;
+                let kind = if quote == b'"' { RawKind::StringEscaped } else { RawKind::StringSingleEscaped };
+                return Some((kind, pos as u32 + 1, found as u32));
+            }
         }
     }
 

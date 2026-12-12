@@ -7,7 +7,8 @@
 //! `tests/lexer_golden.rs` checks this on its whole input set. This file names the cases that the
 //! compact scanner decides for itself, where a wrong decision would show up as a different token:
 //! a number that starts with `0` (a hex or binary literal when an `x` or `b` follows, a decimal
-//! otherwise), the largest integer it keeps compact, a word that is a keyword, a `{` that opens
+//! otherwise), a string with escapes (where the text is built from the span by `to_tokens`), the
+//! largest integer it keeps compact, a word that is a keyword, a `{` that opens
 //! a raw block or is a symbol, a `//` comment at the end of the input. Each case is compared
 //! token by token (type, line, column and section), with the metadata, the call lists and the
 //! lexical errors, under both error strategies and through both entry points.
@@ -18,7 +19,7 @@
 
 use dixscript::Compiler::Core::Config::operational_settings::ErrorHandlingStrategy;
 use dixscript::Compiler::Core::Config::OperationalSettings;
-use dixscript::Compiler::Core::Tokenizer::Tokenizer;
+use dixscript::Compiler::Core::Tokenizer::{RawKind, TokenType, Tokenizer};
 use dixscript::ErrorManager::ErrorManager;
 
 /// Everything a run produces, as text that can be compared and printed.
@@ -168,6 +169,118 @@ fn strings_and_comments() {
 }
 
 #[test]
+fn strings_with_escapes() {
+    assert_all(
+        "escapes",
+        &[
+            r#""a\nb""#, r#""\n""#, r#""\\""#, r#""\"""#, r#"'\''"#, r#"'a\'b'"#, r#""\t\r\0""#, r#""\{\}""#,
+            r#""\q""#, r#""\ ""#, r#"'\n'"#, r#"'\"'"#, r#""\'""#, r#""a\\\\b""#, r#""\\\"""#, r#""\\\"\\""#,
+            // the backslash and the byte after it are one unit, whatever the byte is (a newline, a quote)
+            "\"a\\\nb\"", "'a\\\nb'", "\"\\\n\"", "\"a\\\nb\\\nc\"\nx",
+            // an escaped quote with nothing after it, a backslash at the very end, a newline before the end
+            "\"\\\"", "\"\\", "'\\", "\\", "\"a\\\"b", "\"a\\nb", "\"a\\nb\nc\"", "'a\\n\n'", "\"\\\\\"\"",
+            // the byte after a backslash is cast to a char; a lead byte of a multibyte char leaves its
+            // continuation bytes in the next piece, and a piece that is not valid UTF-8 is the empty string
+            "\"\\é\"", "\"\\é abc\"", "\"é\\é\"", "'\\\u{1F600}x'", "\"a\\\u{1F600}\"", "\"\\\\é\"", "\"é\\n\u{1F600}\"",
+            // two in a row, and what follows them: line and column after an escaped string
+            "\"a\\nb\" \"c\\td\"", "\"a\\nb\"\"c\\td\"", "x = \"a\\nb\"\ny = 'c\\td'\nz = 1", "\"a\\nb\" // c\nx",
+            "\"a\\\nb\" x", "\"a\\\nb\"\nx", "@DATA(\n  a = \"x\\ty\"\n  b = 'q\\'r'\n)",
+            "@QUICKFUNCS(\n  ~f() { return \"a\\nb\" }\n)", "@RAW(\n  content -> \"a\\nb\"\n)", "$\"a\\n{b}\"",
+            "@CONFIG(\n  v -> \"a\\\\b\"\n)", "`a\\nb`", "\"a\\\"b\\\"c\"", "'a\\'b\\'c'",
+        ],
+    );
+    // Bytes that are not UTF-8, near an escape: bytes entry point only.
+    for input in [
+        &b"\"\\\xff\""[..], b"\"\\\xc3\xa9\"", b"\"\xff\\n\"", b"\"a\\n\xff\"", b"\"\\\xc3\"", b"'\\\xa9x'",
+        b"\"\xc3\\\xa9\"", b"\"\xff\\\xff\"", b"\"\\\\\xff\"", b"\"\\\xff", b"\"a\\n\xc3\xa9\\t\"",
+    ] {
+        assert_same("escapes, invalid utf-8", input);
+    }
+}
+
+/// Every string of up to `max_len` bytes over `alphabet`, after `prefix`.
+fn sweep_bytes(prefix: &[u8], alphabet: &[u8], max_len: usize) {
+    let mut stack: Vec<Vec<u8>> = vec![Vec::new()];
+    let mut next: Vec<Vec<u8>> = Vec::new();
+    for _ in 0..max_len {
+        next.clear();
+        for base in &stack {
+            for &byte in alphabet {
+                let mut candidate = base.clone();
+                candidate.push(byte);
+                let mut input = prefix.to_vec();
+                input.extend_from_slice(&candidate);
+                assert_same("byte sweep", &input);
+                next.push(candidate);
+            }
+        }
+        std::mem::swap(&mut stack, &mut next);
+    }
+}
+
+#[test]
+fn every_short_string_literal_over_the_bytes_that_decide_escapes() {
+    // quote, backslash, newline, a letter that is an escape (`n`), one that is not (`q`), and the two
+    // bytes of a two-byte char and a byte that is no UTF-8 at all.
+    let alphabet = [b'"', b'\'', b'\\', b'\n', b'n', b'q', 0xC3, 0xA9, 0xFF];
+    sweep_bytes(b"\"", &alphabet, 5);
+    sweep_bytes(b"'", &alphabet, 5);
+    sweep_bytes(b"x ", &alphabet, 4);
+}
+
+/// `string_value` is the text of the token `tokenize` builds, for every string token of the stream.
+#[test]
+fn string_value_is_the_text_of_the_full_scanners_token() {
+    let inputs = [
+        "\"plain\" 'plain' \"\" ''", "\"a\\nb\" 'c\\td' \"\\\\\" '\\''", "\"\\é\" \"é\\é\" 'x\\\u{1F600}y'",
+        "\"a\\\nb\"", "\"a\\\"b\" \"\\\"\" \"\\{x\\}\"", "x = \"\\u\" \"\\0\" \"\\r\\n\"",
+    ];
+    for input in inputs {
+        let settings = OperationalSettings::default();
+        let rich = Tokenizer::new_with_error_manager(input, &settings, ErrorManager::new_isolated_silent()).tokenize();
+        let compact = Tokenizer::new_with_error_manager(input, &settings, ErrorManager::new_isolated_silent())
+            .tokenize_compact();
+        assert_eq!(rich.tokens.len(), compact.tokens.len(), "{:?}: token counts differ", input);
+        let mut checked = 0;
+        for (raw, full) in compact.tokens.iter().zip(&rich.tokens) {
+            let expected = match &full.token_type {
+                TokenType::String(text) | TokenType::StringSingle(text) => text,
+                _ => continue,
+            };
+            if raw.kind == RawKind::Rich { continue; }
+            assert_eq!(&*compact.string_value(raw), &**expected, "{:?}: string_value differs", input);
+            checked += 1;
+        }
+        assert!(checked > 0, "{:?}: no string token was compact", input);
+    }
+    // The kinds: a string with an escape is not a plain one, and the span is the raw text.
+    let settings = OperationalSettings::default();
+    let compact = Tokenizer::new_with_error_manager("\"a\\nb\" 'c' 'd\\'e' \"f\"", &settings, ErrorManager::new_isolated_silent())
+        .tokenize_compact();
+    let kinds: Vec<RawKind> = compact.tokens.iter().map(|t| t.kind).collect();
+    assert_eq!(
+        kinds,
+        [RawKind::StringEscaped, RawKind::StringSingle, RawKind::StringSingleEscaped, RawKind::String, RawKind::Eof]
+    );
+    assert_eq!(compact.text_of(&compact.tokens[0]), "a\\nb");
+    assert_eq!(&*compact.string_value(&compact.tokens[0]), "a\nb");
+    assert_eq!(&*compact.string_value(&compact.tokens[3]), "f");
+}
+
+/// The scanner never ends a span right after a backslash, but the fields of a token are public:
+/// a span that does is read as far as it goes and not past it.
+#[test]
+fn a_span_that_ends_in_a_backslash_is_not_read_past() {
+    let settings = OperationalSettings::default();
+    let mut compact = Tokenizer::new_with_error_manager("\"a\\nb\"", &settings, ErrorManager::new_isolated_silent())
+        .tokenize_compact();
+    assert_eq!(compact.tokens[0].kind, RawKind::StringEscaped);
+    // the span is `a\n` (3 bytes from the start); cut it after the backslash
+    compact.tokens[0].end = compact.tokens[0].start + 2;
+    assert_eq!(&*compact.string_value(&compact.tokens[0]), "a\\");
+}
+
+#[test]
 fn braces_in_and_out_of_raw_blocks() {
     assert_all(
         "braces",
@@ -238,9 +351,9 @@ fn sweep(prefix: &str, alphabet: &[&str], max_len: usize) {
 fn every_short_string_over_the_characters_that_decide_the_cases() {
     let alphabet = [
         "0", "1", "9", "x", "b", "e", ".", "-", "+", "_", "f", "L", "\"", "'", "{", "}", "@", "#", "/", "\n", " ", "a",
-        "i", "t", "r", "u", "`", "$", ":", "(", ")",
+        "i", "t", "r", "u", "`", "$", ":", "(", ")", "\\",
     ];
-    // Length 3 over 31 pieces is about 30,000 strings; the prefixes change what the lexer accepts.
+    // Length 3 over 32 pieces is about 33,000 strings; the prefixes change what the lexer accepts.
     sweep("", &alphabet, 3);
     sweep("@RAW(content -> ", &alphabet, 2);
     sweep("@QUICKFUNCS(", &alphabet, 2);

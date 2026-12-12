@@ -281,6 +281,172 @@ fn a_span_that_ends_in_a_backslash_is_not_read_past() {
 }
 
 #[test]
+fn floats_with_a_suffix_and_numbers_with_an_exponent() {
+    assert_all(
+        "floats and exponents",
+        &[
+            "1f", "1F", "1.5f", "1.5F", "0f", "0.0f", "-1f", "-1.5F", "1e5", "1E5", "1e+5", "1e-5", "1.5e3",
+            "1.5E-3", "-1e5", "-1.5e-5", "0e0", "1e5f", "1.5e3F", "-1e5f",
+            // an exponent with no digit, and what goes on after the exponent
+            "1e", "1e+", "1e-", "1ex", "1e+x", "1E", "1.5e", "1e5_0", "1e5_", "1e5-3", "1e5-", "1e5+3", "1e5+",
+            "1e5.3", "1e5e5", "1e5E", "1_0e5", "1_0f", "1.5_0f", "1.e5", "1.f", "1.5.5e3", "1.5.5f", "1..5f",
+            // sizes: more digits than an integer holds, a value that overflows
+            "12345678901f", "1234567890123456789012f", "99999999999999999999e5", "1e999", "1e999f", "1e-999",
+            "0.000000000000001e-300f",
+            // what follows the suffix, and the other suffixes and prefixes
+            "1f32", "1fx", "1false", "1else", "1f_", "1.5fx", "1fF", "1ff", "5L", "5e3L", "5l", "1.5L", "0x1f",
+            "0X1f", "0b1f", "0B1", "0xf", "0X1e5", "0e", "-e5", "- 1e5", "1 e5", "1 f", "1\nf", "1e5\nx", "-1",
+            "-1-2", "-1-2-3", "--1f", "-1.5.5", "1e5f-1", "1e5f_",
+            // in context: line and column after them, and every kind of section
+            "x = 1.5f\ny = 2e3\nz = 3F", "@DATA(\n  a = 1f\n  b = 2.5e-3\n  c = 1E5f\n)",
+            "@QUICKFUNCS(\n  ~f() { return 1e5 + 2f }\n)", "@RAW(\n  content -> 1e5\n)", "@CONFIG(\n  v = 1e5\n)",
+            "a=1f-2f", "[1f,2e3,3.5F]", "1f\n1e5\n  2f", "(1e5)", "1e5)", "1e5,2e5", "1e5;",
+        ],
+    );
+    for input in [&b"1f\xff"[..], b"1e5\xc3\xa9", b"1.5e\xff", b"-1f\xc3", b"1e5\xff1"] {
+        assert_same("floats and exponents, invalid utf-8", input);
+    }
+}
+
+#[test]
+fn dates_and_timestamps() {
+    assert_all(
+        "dates",
+        &[
+            "2024-01-15", "2024-1-5", "1-2-3", "0-0-0", "5-3", "5-3-", "5-", "5--3", "2024--01", "2024-01-",
+            "2024-01--15", "-2024-01-15", "-1-2-3", "2024-01-15-", "2024-01-15-1", "2024-01-15x", "2024-01-15_",
+            "2024-01-15_1", "2024-01-15.5", "2024-01-15e5", "2024-01-15f", "2024-01-15L", "2024-01-15 2024-01-16",
+            "2024-01-15\n2024-01-16", "1.5-2-3", "1e5-2-3", "1_0-2-3", "1-2_0-3", "1f-2-3",
+            "12345678901234567890-1-1",
+        ],
+    );
+    assert_all(
+        "timestamps",
+        &[
+            "2024-01-15T10:30:00", "2024-01-15T10:30:00Z", "2024-01-15T10:30:00ZZ", "2024-01-15T10:30:00Zx",
+            "2024-01-15T10:30:00Z\n", "2024-01-15T10:30:00.123Z", "2024-01-15T10:30:00.123",
+            "2024-01-15T10:30:00.Z", "2024-01-15T10:30:00.", "2024-01-15T10:30:00.x",
+            "2024-01-15T10:30:00.123.456", "2024-01-15T10:30:00.123.", "2024-01-15T10:30:00+01:00",
+            "2024-01-15T10:30:00-05:30", "2024-01-15T10:30:00.5+01:00", "2024-01-15T10:30:00+01:00:00",
+            "2024-01-15T10:30:00+01:00+", "2024-01-15T10:30:00+01:00-", "2024-01-15T10:30:00+01:00Z",
+            "2024-01-15T10:30:00+01:00T", "2024-01-15T10:30:00+01:00.", "2024-01-15T10:30:00+01:00x",
+            "2024-01-15T10:30:00+0100", "2024-01-15T10:30:00+01", "2024-01-15T10:30:00+", "2024-01-15T10:30:00+:",
+            "2024-01-15T10:30:00+01:", "2024-01-15T10:30:00+01:00 x", "2024-01-15T10:30:00+01:001",
+            "2024-01-15T", "2024-01-15T10", "2024-01-15T10:30", "2024-01-15T10:30:", "2024-01-15T10:30:00:",
+            "2024-01-15T10:30:00:00", "2024-01-15T10:30:00T", "2024-01-15T10:30:00T10", "2024-01-15Tuesday",
+            "2024-01-15T1:2:3", "2024-01-15T::", "2024-01-15T10:30:00e5", "2024-01-15T10:30:00_",
+            "2024-01-15T10:30:00f", "2024-01-15T10:30:00Z2024-01-16",
+            "2024-01-15T10:30:00 2024-01-16T11:31:01Z", "1-2-3T4:5:6", "1-2-3T4:5:6-7:8",
+            "@DATA(\n  d = 2024-01-15\n  t = 2024-01-15T10:30:00Z\n)",
+            "x = 2024-01-15T10:30:00.123+01:00\ny = 1", "@QUICKFUNCS(\n  ~f() { return 2024-01-15 }\n)",
+        ],
+    );
+    for input in [&b"2024-01-15\xff"[..], b"2024-01-15T10:30:00\xffZ", b"2024-01-15T10:\xc3\xa9", b"1-2\xff-3"] {
+        assert_same("dates, invalid utf-8", input);
+    }
+}
+
+#[test]
+fn hex_colors() {
+    assert_all(
+        "hex colors",
+        &[
+            "#", "#f", "#ff", "#fff", "#FFFFFF", "#ffffff", "#12345678", "#123456789", "#1234567890",
+            "#12345678901234", "#ggg", "#abcg", "#fffg", "#xyz", "# a", "#\n", "#fff#000", "#fff #000",
+            "x = #ff00ff", "#0f0 // c", "#\u{e9}", "#f\u{e9}", "#fff\u{1F600}", "a#fff", "a #fff", "(#fff)",
+            "[#fff,#000]", "@DATA(\n  c = #ff00ff\n  d = #12345678\n)",
+            "@QUICKFUNCS(\n  ~f() { return #fff }\n)", "@RAW(\n  content -> #fff\n)", "#12345678a", "#1234567",
+            "#E", "#e5", "#1\n#2", "#1\r\n#2",
+        ],
+    );
+    for input in [&b"#\xff"[..], b"#f\xc3", b"#12345678\xff", b"x #a\xc3\xa9b"] {
+        assert_same("hex colors, invalid utf-8", input);
+    }
+}
+
+/// Every sequence of up to `max_len` pieces over `pieces`, after `prefix`.
+fn sweep_pieces(prefix: &str, pieces: &[&str], max_len: usize) {
+    let mut stack: Vec<String> = vec![String::new()];
+    let mut next: Vec<String> = Vec::new();
+    for _ in 0..max_len {
+        next.clear();
+        for base in &stack {
+            for piece in pieces {
+                let candidate = format!("{}{}", base, piece);
+                assert_same("piece sweep", format!("{}{}", prefix, candidate).as_bytes());
+                next.push(candidate);
+            }
+        }
+        std::mem::swap(&mut stack, &mut next);
+    }
+}
+
+#[test]
+fn every_short_number_form() {
+    // the bytes that continue a number or end one (a dot, an exponent, a suffix, an underscore, a sign)
+    let pieces = ["1", ".", "e", "E", "f", "_", "-", "+", "x"];
+    for prefix in ["1", "-1", "0", "1.5"] {
+        sweep_pieces(prefix, &pieces, 5);
+    }
+}
+
+#[test]
+fn every_short_date_and_timestamp_form() {
+    let pieces = ["T1:1:1", "T", "1", ":", ".", "Z", "+", "-", "x", "_", "e"];
+    sweep_pieces("1-1-1", &pieces, 5);
+    sweep_pieces("1-1", &pieces, 4);
+    sweep_pieces("1-1-1T1:1:1", &["1", ":", ".", "Z", "+", "-", "T"], 6);
+    sweep_pieces("1-1-1T1:1:1-1:1", &["1", ":", ".", "Z", "+", "-", "T", "x"], 5);
+}
+
+#[test]
+fn every_short_hex_color() {
+    sweep_bytes(b"#", &[b'0', b'a', b'F', b'g', b'#', b' ', b'\n', b'/'], 5);
+    // the digit count at which a color ends: the `#` and eight hex digits
+    for digits in 0..14 {
+        let input = format!("#{}", "a".repeat(digits));
+        assert_same("hex color length", input.as_bytes());
+        assert_same("hex color length, then more", format!("{} x", input).as_bytes());
+    }
+}
+
+/// The new kinds, and what their spans are.
+#[test]
+fn the_number_date_and_color_forms_are_compact_and_their_spans_are_what_they_say() {
+    let settings = OperationalSettings::default();
+    let compact = Tokenizer::new_with_error_manager(
+        "1f 1.5F -2e5 1.5E-3 3e2f 2024-01-15 2024-01-15T10:30:00.5+01:00 2024-01-15T10:30:00Z #ff00ff 7",
+        &settings,
+        ErrorManager::new_isolated_silent(),
+    )
+    .tokenize_compact();
+    let kinds: Vec<RawKind> = compact.tokens.iter().map(|t| t.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            RawKind::Float, RawKind::Float, RawKind::ScientificNotation, RawKind::ScientificNotation,
+            RawKind::Float, RawKind::Date, RawKind::Timestamp, RawKind::Timestamp, RawKind::HexColor,
+            RawKind::Integer, RawKind::Eof,
+        ]
+    );
+    let texts: Vec<&str> = compact.tokens.iter().map(|t| compact.text_of(t)).collect();
+    // the suffix is not in the span of a float
+    assert_eq!(
+        &texts[..10],
+        ["1", "1.5", "-2e5", "1.5E-3", "3e2", "2024-01-15", "2024-01-15T10:30:00.5+01:00", "2024-01-15T10:30:00Z",
+         "#ff00ff", "7"]
+    );
+    // a float's suffix counts in the column: the next token starts after it
+    assert_eq!(compact.tokens[1].column, 4);
+    assert_eq!(compact.tokens[2].column, 9);
+    // none of those is a stored token
+    let tokens = compact.to_tokens().tokens;
+    assert_eq!(tokens[0].token_type, TokenType::Float(1.0));
+    assert_eq!(tokens[2].token_type, TokenType::ScientificNotation(-2e5));
+    assert_eq!(tokens[8].token_type, TokenType::HexColor("#ff00ff".to_string()));
+}
+
+#[test]
 fn braces_in_and_out_of_raw_blocks() {
     assert_all(
         "braces",

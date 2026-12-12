@@ -11,10 +11,11 @@
 //! of an identifier, a string or a comment is not copied, and a number is not parsed: both are read
 //! from the span when somebody asks, by [`CompactTokens::to_tokens`].
 //!
-//! The scanner only emits a [`RawToken`] for the common, plain forms (a symbol, an identifier or
-//! keyword, a decimal number with nothing after it, a string, a `//` comment, an operator).
-//! Everything else (sections, hex and binary numbers, suffixes, dates, the `b:(` constructors,
-//! raw blocks, errors) is scanned by the same code `tokenize` uses and stored,
+//! The scanner only emits a [`RawToken`] for the common forms (a symbol, an identifier or keyword,
+//! a decimal number, a float with an `f` suffix, a number with an exponent, a date, a timestamp, a
+//! string, a `//` comment, an operator, a hex color). Everything else (sections, hex and binary
+//! numbers, long and underscore numbers, the `b:(` constructors, raw blocks, block comments,
+//! backtick and `$` strings, errors) is scanned by the same code `tokenize` uses and stored,
 //! as the finished `Token`, behind a [`RawKind::Rich`] entry. So the two paths agree token for token
 //! by construction for those, and `tests/lexer_golden.rs` checks that they agree for the rest.
 
@@ -49,6 +50,18 @@ pub enum RawKind {
     String,
     /// A `'...'` string without escapes. Span: the text between the quotes.
     StringSingle,
+    /// `digits[.digits]` followed by `f` or `F`, or an exponent number followed by it. Span: the
+    /// number, the suffix is the byte after the span (`[-]digits[.digits][e[+-]digits]`).
+    Float,
+    /// `[-]digits[.digits]e[+-]digits` (or `E`). Span: the whole number.
+    ScientificNotation,
+    /// `digits-digits-digits`. Span: the whole date.
+    Date,
+    /// A date followed by `T` and a time (`T digits:digits:digits`, a fraction, a zone). Span: the
+    /// whole timestamp.
+    Timestamp,
+    /// `#` and up to eight hex digits. Span: all of it, the `#` included.
+    HexColor,
     /// A `"..."` string with at least one escape. Span: the raw text between the quotes, the
     /// backslashes included; [`CompactTokens::string_value`] builds the text it stands for.
     StringEscaped,
@@ -170,6 +183,13 @@ impl<'src> CompactTokens<'src> {
                     let text = self.slice(start, end);
                     TokenType::Double(parse_plain_decimal(text).unwrap_or_else(|| text.parse().unwrap_or(0.0)))
                 }
+                RawKind::Float        => TokenType::Float(self.slice(start, end).parse().unwrap_or(0.0)),
+                RawKind::ScientificNotation => {
+                    TokenType::ScientificNotation(self.slice(start, end).parse().unwrap_or(0.0))
+                }
+                RawKind::Date         => TokenType::Date(self.slice(start, end).to_string()),
+                RawKind::Timestamp    => TokenType::Timestamp(self.slice(start, end).to_string()),
+                RawKind::HexColor     => TokenType::HexColor(self.slice(start, end).to_string()),
                 RawKind::String       => TokenType::String(TokenText::new(self.slice(start, end))),
                 RawKind::StringSingle => TokenType::StringSingle(TokenText::new(self.slice(start, end))),
                 RawKind::StringEscaped       => TokenType::String(TokenText::from(self.unescape(start, end))),

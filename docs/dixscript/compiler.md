@@ -72,10 +72,12 @@ the tokens `tokenize` returns.
 - **Plain forms only, one implementation of the rest.** `Tokenizer::scan_compact` scans the common
   plain forms: symbols, words (identifiers, keywords, `true`, `false`), integers of up to nine digits,
   plain decimals, strings (one with an escape is `scan_compact_escaped_string`'s; a newline before the
-  closing quote makes it fall back), `//` comments, and operators of one to three
-  characters. Everything else (sections, a newline in a string, hex, binary, suffixed and
-  exponent numbers, dates, timestamps, colors, backtick and `$` strings, raw blocks, constructors,
-  block comments, errors and their recovery) is `RawKind::Rich`: the same `scan_token` that `tokenize`
+  closing quote makes it fall back), `//` comments, and operators of one to three characters. Three
+  more scanners that only run for a token `scan_compact` refused take numbers with an `f` suffix or an
+  exponent, dates and timestamps (`scan_compact_number_forms`, `scan_compact_date`) and hex colors
+  (`scan_compact_hex_color`). Everything else (sections, a newline in a string, hex, binary, long and
+  underscore numbers, a number or a date of a shape those do not take, backtick and `$` strings, raw
+  blocks, constructors, block comments, errors and their recovery) is `RawKind::Rich`: the same `scan_token` that `tokenize`
   runs scans it and the finished `Token` is kept in a side vector, so those forms have one
   implementation, not two. Modes that read the finished token pool (`debug_config.is_testing`) or gate
   tokens by language version run the full scanner and wrap its result.
@@ -92,6 +94,15 @@ the tokens `tokenize` returns.
   full scanner uses. The full scanner's quirks come with it and are pinned by tests: the byte after a
   backslash is cast to a `char`, so in `"\é"` the lead byte of `é` becomes `Ã` and its continuation
   byte starts the next piece, which is not valid UTF-8 and so is the empty string.
+- **Numbers, dates and colors are spans too.** `RawKind::Float` (span: the number, the `f` or `F` is
+  the byte after it and counts in the column), `ScientificNotation`, `Date`, `Timestamp` and
+  `HexColor` (span: the `#` and its digits). `to_tokens` parses the span with the same `str::parse`
+  the full scanner calls (`f32` for a float, `f64` for an exponent number) or copies it
+  (`Date`, `Timestamp`, `HexColor` carry a `String`). Each scanner takes only the plain shape and
+  returns `None` (the full scanner then runs) for anything where the full scanner's one loop goes on
+  differently: an exponent with no digit, a `_` or a `-` after an exponent, a date after a `-`, a
+  second `T`, a `.` with no digit before it, a zone without a colon, a `:`, a sign, a `T`, a `.` or a
+  `Z` after a zone, a third dash. Bailing is always safe, taking too much is not.
 - **Quirks kept.** Columns count bytes, a `//` comment's text excludes the `//` and the newline is
   consumed with it (at the end of the input without a newline the column advances by 2 only), a text
   span that is not UTF-8 becomes the empty string on the bytes entry point. The tests pin all of them,
@@ -194,7 +205,7 @@ sequence that must not be mistaken for the closer.
   one-byte edit of each and every word of up to three bytes over a keyword alphabet.
 - **The compact loop holds only the compact path.** What `scan_compact` refuses goes to
   `compact_slow_path`, a never-inlined method: a string with an escape (`scan_compact_escaped_string`),
-  otherwise `scan_token_fallback` with the full scanner's error handling and recovery. Handling escapes
+  a number, a date or a timestamp of the shapes above, a hex color, otherwise `scan_token_fallback` with the full scanner's error handling and recovery. Handling escapes
   inside `scan_compact`, or calling the helper from the loop, made the compact scanner 2.8 to 4.5
   percent more instructions on `elements_database`, which has no escaped string: the loop's register
   use changed (see the Fixes entry "strings with escapes in the compact lexer"). `escape_char` is the
@@ -2887,7 +2898,7 @@ cloning version returned. 9 tests.
 ### `tests/lexer_compact.rs`
 
 **What it does:** Checks that `tokenize_compact().to_tokens()` returns what `tokenize()` returns, on the
-cases the compact scanner decides for itself. 12 tests.
+cases the compact scanner decides for itself. 19 tests.
 
 **Decisions:**
 - **Named cases where a wrong decision shows.** Numbers that start with `0` (including `0x` and `0b`
@@ -2903,6 +2914,14 @@ cases the compact scanner decides for itself. 12 tests.
   `n`, `q`, both bytes of `é`, `0xFF`) after `"`, after `'` and after `x `; a check that
   `CompactTokens::string_value` is the text of the full scanner's token, and that a hand-made span
   ending in a backslash is not read past.
+- **Numbers, dates and colors.** Named cases for every shape and every near miss: suffixes (`f`, `F`,
+  `L`, `l`, after a dot, after an exponent), exponents (no digit, a sign, `_` and `-` after it, a huge
+  or tiny value), dates (a negative first group, a third dash, a dot, a letter after it), timestamps
+  (a fraction with no digit, a second dot, every byte after a zone, a zone with no colon, a second `T`),
+  hex colors (zero to fourteen digits, a non-ASCII byte), the same in every kind of section and on
+  invalid UTF-8; four sweeps (every sequence of up to five pieces after `1`, `-1`, `0` and `1.5`;
+  after `1-1-1`, `1-1`, and two time prefixes; every string of up to five bytes after `#`); and a check
+  of the kinds, the spans and the column after a suffix.
 - **Sweeps.** Every operator of two and three characters, and every string of up to three pieces over
   32 characters that decide the cases, alone and after `@RAW(content -> `, `@QUICKFUNCS(` and
   `@DATA(` (about 40,000 inputs).
@@ -4848,3 +4867,82 @@ requires the larger to take less than 7 times as long.
   scanner had on `string_heavy`. Instruction counts without `fast-lexer`. Still falling back to the full
   scanner: dates, `f`-suffixed floats, hex colors, timestamps, scientific notation, block comments,
   backtick and `$` strings.
+
+### Fixes and Problems: numbers, dates and colors in the compact lexer
+
+- **Problem.** After strings with escapes the forms that still went through the full scanner and were
+  stored as a finished `Token` behind a `RawKind::Rich` entry were `f`-suffixed floats, exponent
+  numbers, dates, timestamps and hex colors: about 7.5 percent of the tokens of the generated inputs
+  (`small_10kb` to `large_1mb`) and 381 scientific-notation tokens of `elements_database`.
+- **Fix.** Five kinds, `RawKind::Float`, `ScientificNotation`, `Date`, `Timestamp` and `HexColor`, and
+  three scanners, `scan_compact_number_forms`, `scan_compact_date` and `scan_compact_hex_color`, which
+  `compact_slow_path` calls for a token `scan_compact` refused (a digit, a `-` and a digit, a `#`), so
+  the loop that runs for every token is the one it was. They follow the full scanner's loop shape by
+  shape (see the compact.rs section): a hex color is the `#` and up to eight hex digits, as
+  `scan_hex_color`; a date is three groups of digits and two dashes; a timestamp adds `T`, three
+  groups with colons, an optional fraction and `Z` or a zone with a colon; a float suffix is taken
+  whatever follows it, as `create_numeric_token` does. Every shape the full scanner would read
+  differently, or read past, is `None`.
+- **Measured.** Instructions (release, `fast-lexer`, callgrind, same session, the tree before this
+  change against after; 0.65M of process start included):
+
+  | Input and entry point | before | after | change |
+  |---|---:|---:|---:|
+  | `small_10kb`, `tokenize_compact` | 789,555 | 711,224 | -9.9% |
+  | `medium_100kb`, `tokenize_compact` | 3,439,730 | 2,874,655 | -16.4% |
+  | `large_1mb`, `tokenize_compact` | 30,152,954 | 25,094,704 | -16.8% |
+  | `elements_database`, `tokenize_compact` | 9,095,806 | 8,916,653 | -2.0% |
+  | `string_heavy`, `tokenize_compact` | 2,264,371 | 2,272,005 | +0.3% |
+  | `comment_heavy`, `tokenize_compact` | 2,272,678 | 2,274,028 | +0.1% |
+  | `quickfuncs_heavy`, `tokenize_compact` | 2,150,360 | 2,150,524 | +0.0% |
+  | `whitespace_heavy`, `tokenize_compact` | 1,580,096 | 1,580,168 | +0.0% |
+  | `small_10kb`, compact + `to_tokens` | 985,598 | 901,997 | -8.5% |
+  | `medium_100kb`, compact + `to_tokens` | 5,242,912 | 4,696,279 | -10.4% |
+  | `large_1mb`, compact + `to_tokens` | 48,034,615 | 43,180,056 | -10.1% |
+  | `elements_database`, compact + `to_tokens` | 17,366,585 | 17,151,342 | -1.2% |
+  | `string_heavy`, compact + `to_tokens` | 4,672,672 | 4,667,118 | -0.1% |
+  | `comment_heavy`, compact + `to_tokens` | 4,133,959 | 4,108,941 | -0.6% |
+  | `quickfuncs_heavy`, compact + `to_tokens` | 3,404,833 | 3,377,929 | -0.8% |
+  | `whitespace_heavy`, compact + `to_tokens` | 2,282,883 | 2,268,988 | -0.6% |
+
+  Tokens still stored as `Rich` (the section tokens, and the 200 block comments of `comment_heavy`):
+
+  | Input | before | after |
+  |---|---:|---:|
+  | `small_10kb` | 104 of 1,420 | 4 of 1,420 |
+  | `medium_100kb` | 1,004 of 13,345 | 4 of 13,345 |
+  | `large_1mb` | 10,004 of 132,595 | 4 of 132,595 |
+  | `elements_database` | 386 of 63,971 | 3 of 63,971 |
+  | `string_heavy` | 1 of 6,004 | 1 of 6,004 |
+  | `comment_heavy` | 201 of 8,204 | 201 of 8,204 |
+  | `quickfuncs_heavy` | 2 of 11,810 | 2 of 11,810 |
+  | `whitespace_heavy` | 1 of 6,004 | 1 of 6,004 |
+
+  The full scanner (`tokenize`) moved by noise (`elements_database` 19,249,996 to 19,249,445,
+  `string_heavy` 4,664,266 to 4,663,781). The four inputs where `tokenize_compact` went up (0.34
+  percent at most) have no form of this step: they pay the larger dispatch in `compact_slow_path`,
+  about 4 instructions for each of the 2,000 escaped strings of `string_heavy` (+7,634) and under 200
+  instructions in all for the section tokens of the other three.
+- **Wall-clock of the previous step, from CI.** `lexer-throughput.yml` run 5 (Intel Xeon 6973P-C, 4
+  vCPU, `fast-lexer`), after strings with escapes and before this step, in MB/s (full scanner, compact,
+  compact + `to_tokens`, logos spans, logos owned): `small_10kb` 253, 475, 239, 818, 248; `medium_100kb`
+  310, 549, 267, 892, 284; `large_1mb` 287, 588, 268, 841, 283; `elements_database` 299, 907, 296, 915,
+  282; `string_heavy` 557, 2,022, 646, 1,089, 610; `comment_heavy` 467, 1,267, 468, 1,625, 440;
+  `quickfuncs_heavy` 145, 465, 170, 458, 185; `whitespace_heavy` 371, 768, 369, 934, 279. Compact
+  against logos spans: 0.58, 0.62, 0.70, 0.99, 1.86, 0.78, 1.02, 0.82. `string_heavy` went from 0.42 to
+  0.52 of logos spans to 1.86 times it. One runner; the second runner was not run for it.
+- **How it was checked.** The 4,290 oracle hashes (full and compact path) equal `oracles/tok_gold.txt`
+  and the exhaustive set (`tokexh 4 300000`) equals `oracles/exh_old.txt` on both (run again on the final sources after the mutation runs); the four
+  lexer test files pass (`tests/lexer_compact.rs`, 19 tests); the whole suite passes with `fast-lexer`
+  (1,216 passed, 0 failed, 35 ignored) and without (1,215 passed, 0 failed, 35 ignored). 30 guarded mutants of the new scanners and `to_tokens` (the hex digit
+  count and column, a negative sign, the dot rule, the exponent letter, sign, digits and what follows
+  it, the suffix letter, position and column, the date's dashes and column, the fraction, the `Z`, the
+  zone's colon and each byte after a zone, a `T` or `.` after the seconds, the kind of a timestamp, and
+  three `to_tokens` arms) and a control run: 28 caught, every one by the named cases (none needed the
+  sweeps), and 2 equivalent: taking a `.` with no digit after the seconds, and a zone with no colon,
+  give what the full scanner gives, so they are correct extensions that this step leaves out on purpose.
+- **Not measured.** Wall-clock for this step: no `lexer_vs_logos` run and no CI run, so the table above
+  says nothing about how much faster the compact scanner is on the generated inputs. Instruction
+  counts without `fast-lexer`. Still stored as `Rich`: sections, block comments, backtick and `$`
+  strings, hex and binary numbers, `L`-suffixed and underscore numbers, `b:(` constructors, raw
+  blocks, and every error.

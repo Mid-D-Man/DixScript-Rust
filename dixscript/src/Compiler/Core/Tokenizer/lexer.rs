@@ -2154,9 +2154,10 @@ impl<'src> Tokenizer<'src> {
     }
 
     /// Everything `tokenize_compact` does for a token that `scan_compact` refused: a string with an
-    /// escape (scanned here, compactly), or the full scanner's token (stored as a [`RawKind::Rich`]
-    /// entry), with the full scanner's error handling and recovery. Returns `false` when
-    /// tokenization has to stop.
+    /// escape, a number with a suffix, an exponent or the shape of a date or a timestamp, or a hex
+    /// color (all scanned here, compactly), or the full scanner's token (stored as a
+    /// [`RawKind::Rich`] entry), with the full scanner's error handling and recovery. Returns
+    /// `false` when tokenization has to stop.
     ///
     /// This is a function of its own so that the loop in `tokenize_compact`, which runs for every
     /// token, holds only the compact path: the slow path used to sit in the loop, and its values
@@ -2173,12 +2174,20 @@ impl<'src> Tokenizer<'src> {
         column: usize,
         section: SectionId,
     ) -> bool {
-        if matches!(self.input[state.position], b'"' | b'\'') {
-            if let Some((kind, start, end)) = self.scan_compact_escaped_string(state) {
-                *recovery_attempts = 0;
-                self.raw_pool.push(RawToken { kind, section, start, end, line: line as u32, column: column as u32 });
-                return true;
+        let first = self.input[state.position];
+        let compact = match first {
+            b'"' | b'\'' => self.scan_compact_escaped_string(state),
+            b'0'..=b'9'  => self.scan_compact_number_forms(state),
+            b'-' if self.input.get(state.position + 1).map_or(false, |&d| DIGIT[d as usize]) => {
+                self.scan_compact_number_forms(state)
             }
+            b'#' => Some(self.scan_compact_hex_color(state)),
+            _    => None,
+        };
+        if let Some((kind, start, end)) = compact {
+            *recovery_attempts = 0;
+            self.raw_pool.push(RawToken { kind, section, start, end, line: line as u32, column: column as u32 });
+            return true;
         }
 
         match self.scan_token_fallback(state) {
@@ -2395,6 +2404,125 @@ impl<'src> Tokenizer<'src> {
                 return Some((kind, pos as u32 + 1, found as u32));
             }
         }
+    }
+
+    /// A hex color at `state.position` (a `#`): the `#` and up to eight hex digits, exactly the
+    /// full scanner's `scan_hex_color` (which has no failure case, so this has none either).
+    #[inline(never)]
+    fn scan_compact_hex_color(&self, state: &mut TokenizerState) -> (RawKind, u32, u32) {
+        let bytes = self.input;
+        let start = state.position;
+        let mut pos = start + 1;
+        while pos < bytes.len() && HEX_DIGIT[bytes[pos] as usize] && (pos - start) < 9 {
+            pos += 1;
+        }
+        state.column  += pos - start;
+        state.position = pos;
+        (RawKind::HexColor, start as u32, pos as u32)
+    }
+
+    /// The numbers `scan_compact_number` refuses because a byte after the digits continues them,
+    /// when they have one of the plain shapes below; `None` (with `state` untouched) for the rest,
+    /// which the full scanner reads. `state.position` is a digit, or a `-` and then a digit.
+    ///
+    /// - `[-]digits[.digits]f` or `F`: a [`RawKind::Float`]. The span is the number, the suffix is
+    ///   the byte after it. The full scanner takes the suffix whatever follows it.
+    /// - `[-]digits[.digits]e[+-]digits` (an `E` too), alone or followed by `f`: a
+    ///   [`RawKind::ScientificNotation`], or a `Float` with the suffix. An exponent with no digit is
+    ///   an error in the full scanner, and a `_` or a `-` after the exponent goes on into an
+    ///   underscore separator or a date there: both are left to it.
+    /// - `digits-digits-digits`, with a `T` and a time after it or without: a date or a timestamp
+    ///   (see `scan_compact_date`).
+    #[inline(never)]
+    fn scan_compact_number_forms(&self, state: &mut TokenizerState) -> Option<(RawKind, u32, u32)> {
+        let bytes = self.input;
+        let len   = bytes.len();
+        let start = state.position;
+        let negative = bytes[start] == b'-';
+        let mut pos = start + negative as usize;
+        let digits_start = pos;
+        while pos < len && DIGIT[bytes[pos] as usize] { pos += 1; }
+        if pos == digits_start { return None; }
+        if !negative && bytes.get(pos) == Some(&b'-') {
+            return self.scan_compact_date(state, pos);
+        }
+        if pos + 1 < len && bytes[pos] == b'.' && DIGIT[bytes[pos + 1] as usize] {
+            pos += 1;
+            while pos < len && DIGIT[bytes[pos] as usize] { pos += 1; }
+        }
+        let mut exponent = false;
+        if pos < len && (bytes[pos] == b'e' || bytes[pos] == b'E') {
+            let mut p = pos + 1;
+            if p < len && (bytes[p] == b'+' || bytes[p] == b'-') { p += 1; }
+            let exponent_digits = p;
+            while p < len && DIGIT[bytes[p] as usize] { p += 1; }
+            if p == exponent_digits { return None; }
+            if p < len && (bytes[p] == b'_' || bytes[p] == b'-') { return None; }
+            pos = p;
+            exponent = true;
+        }
+        match bytes.get(pos) {
+            Some(b'f') | Some(b'F') => {
+                state.position = pos + 1;
+                state.column  += pos + 1 - start;
+                Some((RawKind::Float, start as u32, pos as u32))
+            }
+            _ if exponent => {
+                state.position = pos;
+                state.column  += pos - start;
+                Some((RawKind::ScientificNotation, start as u32, pos as u32))
+            }
+            _ => None,
+        }
+    }
+
+    /// `digits-digits-digits` (the first group ended at `first_dash`, and the number does not start
+    /// with a `-`), alone or followed by `T`, a time and an optional zone: a [`RawKind::Date`] or a
+    /// [`RawKind::Timestamp`]. The full scanner's loop is looser than these shapes (a dot or a
+    /// colon where it likes, a zone with no colon, a second `T`, `Z` or sign after a zone); every
+    /// shape it would read differently from the plain one, or past it, is `None` here.
+    ///
+    /// The time is `T digits : digits : digits`, then `.digits`, then `Z` or a zone
+    /// `+|- digits : digits`. After the seconds a `T` or a `.` goes on in the full scanner; after a
+    /// zone a `:`, a sign, a `T`, a `.` or a `Z` do. Any other byte ends the token.
+    #[inline(never)]
+    fn scan_compact_date(&self, state: &mut TokenizerState, first_dash: usize) -> Option<(RawKind, u32, u32)> {
+        let bytes = self.input;
+        let len   = bytes.len();
+        let start = state.position;
+        let digits = |mut p: usize| -> Option<usize> {
+            let from = p;
+            while p < len && DIGIT[bytes[p] as usize] { p += 1; }
+            if p > from { Some(p) } else { None }
+        };
+        let mut pos = digits(first_dash + 1)?;
+        if bytes.get(pos) != Some(&b'-') { return None; }
+        pos = digits(pos + 1)?;
+        if bytes.get(pos) != Some(&b'T') {
+            state.position = pos;
+            state.column  += pos - start;
+            return Some((RawKind::Date, start as u32, pos as u32));
+        }
+        pos = digits(pos + 1)?;
+        if bytes.get(pos) != Some(&b':') { return None; }
+        pos = digits(pos + 1)?;
+        if bytes.get(pos) != Some(&b':') { return None; }
+        pos = digits(pos + 1)?;
+        if bytes.get(pos) == Some(&b'.') { pos = digits(pos + 1)?; }
+        match bytes.get(pos) {
+            Some(b'Z') => pos += 1,
+            Some(b'+') | Some(b'-') => {
+                pos = digits(pos + 1)?;
+                if bytes.get(pos) != Some(&b':') { return None; }
+                pos = digits(pos + 1)?;
+                if matches!(bytes.get(pos), Some(b':' | b'+' | b'-' | b'T' | b'.' | b'Z')) { return None; }
+            }
+            Some(b'T') | Some(b'.') => return None,
+            _ => {}
+        }
+        state.position = pos;
+        state.column  += pos - start;
+        Some((RawKind::Timestamp, start as u32, pos as u32))
     }
 
     /// `[-]digits` or `[-]digits.digits` with nothing that could continue a number after it.

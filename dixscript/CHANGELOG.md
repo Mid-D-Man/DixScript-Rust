@@ -156,7 +156,8 @@ Breaking release.
   on every input of the test suite. `CompactTokens`, `RawKind` and `RawToken` are exported from
   `Compiler::Core::Tokenizer`. A string with an escape is compact too (`RawKind::StringEscaped`,
   `StringSingleEscaped`); `CompactTokens::string_value` returns the text of a string with its escapes
-  processed.
+  processed. So are numbers with an `f` suffix or an exponent, dates, timestamps and hex colors
+  (`RawKind::Float`, `ScientificNotation`, `Date`, `Timestamp`, `HexColor`).
 - **The line and column study in `lexer_vs_logos`.** `dixscript_compact` and
   `dixscript_compact_to_tokens` next to the existing functions, and six `lc_*` functions per input
   (`benches/support/line_col_model.rs`) that compare six ways of producing line and column on a
@@ -334,7 +335,13 @@ Breaking release.
   (-53 percent; release, callgrind, `fast-lexer`) and `tokenize_compact().to_tokens()` from 6.17M to
   4.68M (-24 percent); `tokenize` is unchanged (19.25M on `elements_database`). On `elements_database`
   `tokenize_compact` is 0.2 percent more instructions (9.08M to 9.10M): its tokens that still fall back
-  pay one more call. Wall-clock was not measured for this step.
+  pay one more call. On CI (Xeon 6973P-C) `string_heavy` went from 557 to 2,022 MB/s, 1.86 times
+  `logos` spans (before: 0.42 to 0.52).
+- **Numbers with a suffix or an exponent, dates, timestamps and hex colors no longer fall back to the
+  full scanner in the compact lexer.** `tokenize_compact` goes down by 10 to 17 percent in
+  instructions on the generated inputs (`small_10kb` to `large_1mb`: 0.79M to 0.71M, 3.44M to 2.87M,
+  30.2M to 25.1M) and by 2 percent on `elements_database` (381 scientific-notation tokens);
+  `tokenize` is unchanged. Wall-clock was not measured for this step.
 
 ### Changed
 

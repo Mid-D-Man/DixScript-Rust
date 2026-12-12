@@ -153,7 +153,7 @@ visitor pattern over the tree.
 |---|---|
 | `Tokenizer` | Lexer entry point — `Tokenizer::new(source, &settings).tokenize()` |
 | `TokenizationResult`, `TokenizationMetadata` | Token stream + metadata returned by `tokenize()` |
-| `CompactTokens`, `RawToken`, `RawKind` | `Tokenizer::tokenize_compact()` returns a `CompactTokens`: 20-byte `RawToken`s (kind, byte span, line, column, section), `text_of(&token)` for the text (the raw text for `StringEscaped` and `StringSingleEscaped`), `string_value(&token)` for the text of a string with its escapes processed (`Cow<str>`), `to_tokens()` for exactly what `tokenize()` returns |
+| `CompactTokens`, `RawToken`, `RawKind` | `Tokenizer::tokenize_compact()` returns a `CompactTokens`: 20-byte `RawToken`s (kind, byte span, line, column, section), `text_of(&token)` for the text (the raw text for `StringEscaped` and `StringSingleEscaped`, the number without its suffix for `Float`), `string_value(&token)` for the text of a string with its escapes processed (`Cow<str>`), `to_tokens()` for exactly what `tokenize()` returns |
 | `PrefixedConstructorInfo`, `StaticCallInfo` | Lexer-level metadata for `b:(...)`/`t:(...)`/`r:(...)` and static calls |
 | `Token`, `TokenType`, `TokenExtensions` | Individual token type, the full `TokenType` enum, and `could_be_static_object_name()` |
 | `split_config_tokens`, `TokenSplitResult` | Splits `@CONFIG` tokens from the rest of the stream (Approach B pipeline) |

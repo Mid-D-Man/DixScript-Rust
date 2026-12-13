@@ -1,400 +1,60 @@
 {
   "build": "55",
   "branch": "master",
-  "commit": "e6b51e16",
-  "date": "2026-02-28T12:16:52+01:00",
+  "commit": "ddb93090",
+  "date": "",
   "summary": {
-    "total": 37,
-    "suites": 4
+    "total": 4,
+    "suites": 2
   },
   "suites": [
     {
-      "name": "throughput_benchmark",
+      "name": "chemistry_db_real_file",
       "benchmarks": [
         {
-          "suite": "throughput_benchmark",
-          "group": "lexer_throughput",
-          "name": "small_file",
-          "full_name": "throughput_benchmark/lexer_throughput/small_file",
-          "lower_ns": 91593.0,
-          "mean_ns": 91782.0,
-          "upper_ns": 91945.0,
-          "std_ns": 88.0
-        },
-        {
-          "suite": "throughput_benchmark",
-          "group": "lexer_throughput",
-          "name": "large_synthetic",
-          "full_name": "throughput_benchmark/lexer_throughput/large_synthetic",
-          "lower_ns": 2111800.0,
-          "mean_ns": 2113400.0,
-          "upper_ns": 2115000.0,
-          "std_ns": 800.0
+          "suite": "chemistry_db_real_file",
+          "group": "chemistry_db_real_file",
+          "name": "mdix_compile_with_real_imports",
+          "full_name": "chemistry_db_real_file/mdix_compile_with_real_imports",
+          "lower_ns": 40210151.35,
+          "mean_ns": 40366665.62,
+          "upper_ns": 40525142.72,
+          "std_ns": 372304.4
         }
       ]
     },
     {
-      "name": "lexer_throughput",
+      "name": "chemistry_db_scaled_vs_toml_json",
       "benchmarks": [
         {
-          "suite": "lexer_throughput",
-          "group": "lexer_performance",
-          "name": "real_mdix_file",
-          "full_name": "lexer_throughput/lexer_performance/real_mdix_file",
-          "lower_ns": 92188.0,
-          "mean_ns": 92314.0,
-          "upper_ns": 92459.0,
-          "std_ns": 67.75
+          "suite": "chemistry_db_scaled_vs_toml_json",
+          "group": "chemistry_db_scaled_vs_toml_json",
+          "name": "json_parse",
+          "full_name": "chemistry_db_scaled_vs_toml_json/json_parse",
+          "lower_ns": 130521.5,
+          "mean_ns": 130630.73,
+          "upper_ns": 130733.88,
+          "std_ns": 182.82
         },
         {
-          "suite": "lexer_throughput",
-          "group": "lexer_performance",
-          "name": "small_10kb",
-          "full_name": "lexer_throughput/lexer_performance/small_10kb",
-          "lower_ns": 93936.0,
-          "mean_ns": 94117.0,
-          "upper_ns": 94324.0,
-          "std_ns": 97.0
+          "suite": "chemistry_db_scaled_vs_toml_json",
+          "group": "chemistry_db_scaled_vs_toml_json",
+          "name": "mdix_compile",
+          "full_name": "chemistry_db_scaled_vs_toml_json/mdix_compile",
+          "lower_ns": 7105685.21,
+          "mean_ns": 7133539.16,
+          "upper_ns": 7165075.63,
+          "std_ns": 51276.41
         },
         {
-          "suite": "lexer_throughput",
-          "group": "lexer_performance",
-          "name": "medium_100kb",
-          "full_name": "lexer_throughput/lexer_performance/medium_100kb",
-          "lower_ns": 931190.0,
-          "mean_ns": 932290.0,
-          "upper_ns": 933580.0,
-          "std_ns": 597.5
-        },
-        {
-          "suite": "lexer_throughput",
-          "group": "lexer_performance",
-          "name": "large_1mb",
-          "full_name": "lexer_throughput/lexer_performance/large_1mb",
-          "lower_ns": 9569800.0,
-          "mean_ns": 9613600.0,
-          "upper_ns": 9660900.0,
-          "std_ns": 22775.0
-        },
-        {
-          "suite": "lexer_throughput",
-          "group": "lexer_performance",
-          "name": "string_heavy",
-          "full_name": "lexer_throughput/lexer_performance/string_heavy",
-          "lower_ns": 604950.0,
-          "mean_ns": 605820.0,
-          "upper_ns": 606760.0,
-          "std_ns": 452.5
-        },
-        {
-          "suite": "lexer_throughput",
-          "group": "lexer_performance",
-          "name": "comment_heavy",
-          "full_name": "lexer_throughput/lexer_performance/comment_heavy",
-          "lower_ns": 586360.0,
-          "mean_ns": 586660.0,
-          "upper_ns": 586960.0,
-          "std_ns": 150.0
-        },
-        {
-          "suite": "lexer_throughput",
-          "group": "lexer_performance/strategy_comparison",
-          "name": "halt",
-          "full_name": "lexer_throughput/lexer_performance/strategy_comparison/halt",
-          "lower_ns": 943650.0,
-          "mean_ns": 946890.0,
-          "upper_ns": 950110.0,
-          "std_ns": 1615.0
-        },
-        {
-          "suite": "lexer_throughput",
-          "group": "lexer_performance/strategy_comparison",
-          "name": "continue",
-          "full_name": "lexer_throughput/lexer_performance/strategy_comparison/continue",
-          "lower_ns": 939040.0,
-          "mean_ns": 941780.0,
-          "upper_ns": 945210.0,
-          "std_ns": 1542.5
-        }
-      ]
-    },
-    {
-      "name": "config_throughput",
-      "benchmarks": [
-        {
-          "suite": "config_throughput",
-          "group": "config_section",
-          "name": "large_all_keys",
-          "full_name": "config_throughput/config_section/large_all_keys",
-          "lower_ns": 15573.0,
-          "mean_ns": 15658.0,
-          "upper_ns": 15799.0,
-          "std_ns": 56.5
-        },
-        {
-          "suite": "config_throughput",
-          "group": "config_section",
-          "name": "empty_config_block",
-          "full_name": "config_throughput/config_section/empty_config_block",
-          "lower_ns": 9658.0,
-          "mean_ns": 9662.8,
-          "upper_ns": 9668.5,
-          "std_ns": 2.62
-        },
-        {
-          "suite": "config_throughput",
-          "group": "config_section",
-          "name": "no_config_section",
-          "full_name": "config_throughput/config_section/no_config_section",
-          "lower_ns": 8899.3,
-          "mean_ns": 8906.2,
-          "upper_ns": 8915.3,
-          "std_ns": 4.0
-        },
-        {
-          "suite": "config_throughput",
-          "group": "config_section",
-          "name": "partial_missing_required",
-          "full_name": "config_throughput/config_section/partial_missing_required",
-          "lower_ns": 12929.0,
-          "mean_ns": 12933.0,
-          "upper_ns": 12937.0,
-          "std_ns": 2.0
-        },
-        {
-          "suite": "config_throughput",
-          "group": "config_section/strategy_comparison",
-          "name": "halt_strategy",
-          "full_name": "config_throughput/config_section/strategy_comparison/halt_strategy",
-          "lower_ns": 12426.0,
-          "mean_ns": 12463.0,
-          "upper_ns": 12522.0,
-          "std_ns": 24.0
-        },
-        {
-          "suite": "config_throughput",
-          "group": "config_section/strategy_comparison",
-          "name": "continue_strategy",
-          "full_name": "config_throughput/config_section/strategy_comparison/continue_strategy",
-          "lower_ns": 12439.0,
-          "mean_ns": 12484.0,
-          "upper_ns": 12557.0,
-          "std_ns": 29.5
-        }
-      ]
-    },
-    {
-      "name": "general_parser_benchmark",
-      "benchmarks": [
-        {
-          "suite": "general_parser_benchmark",
-          "group": "section_parsers/config",
-          "name": "full_7keys",
-          "full_name": "general_parser_benchmark/section_parsers/config/full_7keys",
-          "lower_ns": 14251.0,
-          "mean_ns": 14256.0,
-          "upper_ns": 14263.0,
-          "std_ns": 3.0
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "section_parsers/config",
-          "name": "partial_2keys",
-          "full_name": "general_parser_benchmark/section_parsers/config/partial_2keys",
-          "lower_ns": 12276.0,
-          "mean_ns": 12280.0,
-          "upper_ns": 12284.0,
-          "std_ns": 2.0
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "section_parsers",
-          "name": "enums_small_2decls",
-          "full_name": "general_parser_benchmark/section_parsers/enums_small_2decls",
-          "lower_ns": 449.16,
-          "mean_ns": 449.41,
-          "upper_ns": 449.75,
-          "std_ns": 0.15
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "section_parsers",
-          "name": "enums_large_8decls",
-          "full_name": "general_parser_benchmark/section_parsers/enums_large_8decls",
-          "lower_ns": 2689.2,
-          "mean_ns": 2689.9,
-          "upper_ns": 2690.5,
-          "std_ns": 0.33
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "section_parsers",
-          "name": "quickfuncs_simple_3fns",
-          "full_name": "general_parser_benchmark/section_parsers/quickfuncs_simple_3fns",
-          "lower_ns": 7259.7,
-          "mean_ns": 7263.3,
-          "upper_ns": 7266.8,
-          "std_ns": 1.78
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "section_parsers",
-          "name": "quickfuncs_complex_8fns",
-          "full_name": "general_parser_benchmark/section_parsers/quickfuncs_complex_8fns",
-          "lower_ns": 35277.0,
-          "mean_ns": 35308.0,
-          "upper_ns": 35344.0,
-          "std_ns": 16.75
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "section_parsers/data",
-          "name": "small_30",
-          "full_name": "general_parser_benchmark/section_parsers/data/small_30",
-          "lower_ns": 4875.0,
-          "mean_ns": 4888.4,
-          "upper_ns": 4906.0,
-          "std_ns": 7.75
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "section_parsers/data",
-          "name": "medium_150",
-          "full_name": "general_parser_benchmark/section_parsers/data/medium_150",
-          "lower_ns": 28315.0,
-          "mean_ns": 28328.0,
-          "upper_ns": 28343.0,
-          "std_ns": 7.0
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "section_parsers/data",
-          "name": "large_500",
-          "full_name": "general_parser_benchmark/section_parsers/data/large_500",
-          "lower_ns": 470130.0,
-          "mean_ns": 470460.0,
-          "upper_ns": 470850.0,
-          "std_ns": 180.0
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "section_parsers",
-          "name": "dlm_3modules",
-          "full_name": "general_parser_benchmark/section_parsers/dlm_3modules",
-          "lower_ns": 165.05,
-          "mean_ns": 165.12,
-          "upper_ns": 165.22,
-          "std_ns": 0.04
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "section_parsers",
-          "name": "imports_4paths",
-          "full_name": "general_parser_benchmark/section_parsers/imports_4paths",
-          "lower_ns": 2596.9,
-          "mean_ns": 2600.2,
-          "upper_ns": 2604.3,
-          "std_ns": 1.85
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "section_parsers",
-          "name": "security_3blocks",
-          "full_name": "general_parser_benchmark/section_parsers/security_3blocks",
-          "lower_ns": 454.63,
-          "mean_ns": 454.82,
-          "upper_ns": 455.07,
-          "std_ns": 0.11
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "combined_sections",
-          "name": "all_sections_small",
-          "full_name": "general_parser_benchmark/combined_sections/all_sections_small",
-          "lower_ns": 25251.0,
-          "mean_ns": 26311.0,
-          "upper_ns": 27336.0,
-          "std_ns": 521.25
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "combined_sections",
-          "name": "all_sections_medium_150props",
-          "full_name": "general_parser_benchmark/combined_sections/all_sections_medium_150props",
-          "lower_ns": 151380.0,
-          "mean_ns": 151880.0,
-          "upper_ns": 152380.0,
-          "std_ns": 250.0
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "combined_sections",
-          "name": "all_sections_large_500props",
-          "full_name": "general_parser_benchmark/combined_sections/all_sections_large_500props",
-          "lower_ns": 729350.0,
-          "mean_ns": 732730.0,
-          "upper_ns": 736220.0,
-          "std_ns": 1717.5
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "pipeline_e2e/phase_tokenize_only",
-          "name": "small",
-          "full_name": "general_parser_benchmark/pipeline_e2e/phase_tokenize_only/small",
-          "lower_ns": 5690.7,
-          "mean_ns": 5716.7,
-          "upper_ns": 5746.1,
-          "std_ns": 13.85
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "pipeline_e2e/phase_tokenize_only",
-          "name": "medium",
-          "full_name": "general_parser_benchmark/pipeline_e2e/phase_tokenize_only/medium",
-          "lower_ns": 17829.0,
-          "mean_ns": 17929.0,
-          "upper_ns": 18035.0,
-          "std_ns": 51.5
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "pipeline_e2e",
-          "name": "full_pipeline_small",
-          "full_name": "general_parser_benchmark/pipeline_e2e/full_pipeline_small",
-          "lower_ns": 57643.0,
-          "mean_ns": 59245.0,
-          "upper_ns": 60927.0,
-          "std_ns": 821.0
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "pipeline_e2e",
-          "name": "full_pipeline_medium",
-          "full_name": "general_parser_benchmark/pipeline_e2e/full_pipeline_medium",
-          "lower_ns": 243340.0,
-          "mean_ns": 244360.0,
-          "upper_ns": 245460.0,
-          "std_ns": 530.0
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "pipeline_e2e",
-          "name": "real_file_tokenize_only",
-          "full_name": "general_parser_benchmark/pipeline_e2e/real_file_tokenize_only",
-          "lower_ns": 95086.0,
-          "mean_ns": 95382.0,
-          "upper_ns": 95714.0,
-          "std_ns": 157.0
-        },
-        {
-          "suite": "general_parser_benchmark",
-          "group": "pipeline_e2e",
-          "name": "real_file_full_pipeline",
-          "full_name": "general_parser_benchmark/pipeline_e2e/real_file_full_pipeline",
-          "lower_ns": 3620200.0,
-          "mean_ns": 3666500.0,
-          "upper_ns": 3715200.0,
-          "std_ns": 23750.0
+          "suite": "chemistry_db_scaled_vs_toml_json",
+          "group": "chemistry_db_scaled_vs_toml_json",
+          "name": "toml_parse",
+          "full_name": "chemistry_db_scaled_vs_toml_json/toml_parse",
+          "lower_ns": 1113584.01,
+          "mean_ns": 1115080.39,
+          "upper_ns": 1116857.41,
+          "std_ns": 2811.29
         }
       ]
     }

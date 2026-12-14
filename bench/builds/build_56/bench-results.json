@@ -1,0 +1,62 @@
+{
+  "build": "56",
+  "branch": "master",
+  "commit": "8de0b432",
+  "date": "",
+  "summary": {
+    "total": 4,
+    "suites": 2
+  },
+  "suites": [
+    {
+      "name": "chemistry_db_real_file",
+      "benchmarks": [
+        {
+          "suite": "chemistry_db_real_file",
+          "group": "chemistry_db_real_file",
+          "name": "mdix_compile_with_real_imports",
+          "full_name": "chemistry_db_real_file/mdix_compile_with_real_imports",
+          "lower_ns": 40210151.35,
+          "mean_ns": 40366665.62,
+          "upper_ns": 40525142.72,
+          "std_ns": 372304.4
+        }
+      ]
+    },
+    {
+      "name": "chemistry_db_scaled_vs_toml_json",
+      "benchmarks": [
+        {
+          "suite": "chemistry_db_scaled_vs_toml_json",
+          "group": "chemistry_db_scaled_vs_toml_json",
+          "name": "json_parse",
+          "full_name": "chemistry_db_scaled_vs_toml_json/json_parse",
+          "lower_ns": 130521.5,
+          "mean_ns": 130630.73,
+          "upper_ns": 130733.88,
+          "std_ns": 182.82
+        },
+        {
+          "suite": "chemistry_db_scaled_vs_toml_json",
+          "group": "chemistry_db_scaled_vs_toml_json",
+          "name": "mdix_compile",
+          "full_name": "chemistry_db_scaled_vs_toml_json/mdix_compile",
+          "lower_ns": 7105685.21,
+          "mean_ns": 7133539.16,
+          "upper_ns": 7165075.63,
+          "std_ns": 51276.41
+        },
+        {
+          "suite": "chemistry_db_scaled_vs_toml_json",
+          "group": "chemistry_db_scaled_vs_toml_json",
+          "name": "toml_parse",
+          "full_name": "chemistry_db_scaled_vs_toml_json/toml_parse",
+          "lower_ns": 1113584.01,
+          "mean_ns": 1115080.39,
+          "upper_ns": 1116857.41,
+          "std_ns": 2811.29
+        }
+      ]
+    }
+  ]
+}

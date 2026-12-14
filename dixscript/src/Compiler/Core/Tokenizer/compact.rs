@@ -13,9 +13,9 @@
 //!
 //! The scanner only emits a [`RawToken`] for the common forms (a symbol, an identifier or keyword,
 //! a decimal number, a float with an `f` suffix, a number with an exponent, a date, a timestamp, a
-//! string, a `//` comment, an operator, a hex color). Everything else (sections, hex and binary
-//! numbers, long and underscore numbers, the `b:(` constructors, raw blocks, block comments,
-//! backtick and `$` strings, errors) is scanned by the same code `tokenize` uses and stored,
+//! string, a backtick string, a `$` string, a `//` or `/* */` comment, an operator, a hex color, a
+//! hex or binary number, a long number, a number with separators, a prefixed constructor, a section
+//! header). Everything else (raw blocks, anything unterminated, errors) is scanned by the same code `tokenize` uses and stored,
 //! as the finished `Token`, behind a [`RawKind::Rich`] entry. So the two paths agree token for token
 //! by construction for those, and `tests/lexer_golden.rs` checks that they agree for the rest.
 
@@ -50,6 +50,35 @@ pub enum RawKind {
     String,
     /// A `'...'` string without escapes. Span: the text between the quotes.
     StringSingle,
+    /// A decimal integer that is a `Long`: `[-]digits` with an `L` suffix (the suffix is the byte
+    /// after the span), or one that does not fit an `i32`. `_` separators may be in the span.
+    Long,
+    /// A decimal integer that is an `Integer` but that `Integer` cannot hold: it has `_`
+    /// separators or ten digits or more. Span: the number, `_` included.
+    IntegerWide,
+    /// A decimal with `_` separators. Span: the number, `_` included.
+    DoubleSeparated,
+    /// `0x` and hex digits, `_` among them, no suffix: an `Integer` when it fits an `i32`, a `Long`
+    /// otherwise. Span: the digits after the `0x`.
+    HexInteger,
+    /// `0x`, hex digits and an `L`: a `Long`. Span: the digits (the `L` is the byte after it).
+    HexLong,
+    /// `0b` and binary digits, `_` among them, no suffix; as for [`RawKind::HexInteger`].
+    BinaryInteger,
+    /// `0b`, binary digits and an `L`: a `Long`.
+    BinaryLong,
+    /// `b:` before a `(`. Span: the two bytes. The token carries an empty payload.
+    BlobConstructor,
+    /// `t:` before a `(`. Span: the two bytes.
+    TupleConstructor,
+    /// `r:` before a `(`. Span: the two bytes.
+    RegexConstructor,
+    /// A section header, `@` and its name. Span: the whole header. The `section` of the token is
+    /// the section it opens, and says which token type it is.
+    Section,
+    /// A `$"..."` or `$'...'` string (only in a section that allows one). Span: the raw text
+    /// between the quotes; [`CompactTokens::string_value`] builds the text it stands for.
+    InterpolatedString,
     /// `digits[.digits]` followed by `f` or `F`, or an exponent number followed by it. Span: the
     /// number, the suffix is the byte after the span (`[-]digits[.digits][e[+-]digits]`).
     Float,
@@ -140,8 +169,52 @@ impl<'src> CompactTokens<'src> {
             RawKind::StringEscaped | RawKind::StringSingleEscaped => {
                 Cow::Owned(self.unescape(token.start as usize, token.end as usize))
             }
+            RawKind::InterpolatedString => {
+                Cow::Owned(self.interpolated_text(token.start as usize, token.end as usize))
+            }
             _ => Cow::Borrowed(self.text_of(token)),
         }
+    }
+
+    /// The decimal number `start..end` as a `T`; the `_` separators are stripped when parsing the
+    /// text as it is fails. A hand-made token that is not a number is `T::default()`.
+    fn number<T: std::str::FromStr + Default>(&self, start: usize, end: usize) -> T {
+        let text = self.slice(start, end);
+        match text.parse() {
+            Ok(v)  => v,
+            Err(_) => text.replace('_', "").parse().unwrap_or_default(),
+        }
+    }
+
+    /// The token for the radix literal whose digits are `start..end`: a `Long` with the suffix or
+    /// when the value does not fit an `i32`, an `Integer` otherwise.
+    fn radix_token(&self, start: usize, end: usize, radix: u32, long: bool) -> TokenType {
+        let text  = self.slice(start, end);
+        let value = i64::from_str_radix(&text.replace('_', ""), radix).unwrap_or(0);
+        if long || value > i32::MAX as i64 { TokenType::Long(value) } else { TokenType::Integer(value as i32) }
+    }
+
+    /// The text of an interpolated string whose raw text is `start..end`, the way
+    /// `scan_interpolated_string` builds it: every byte is cast to a `char` (so a byte above 0x7F
+    /// becomes the `char` of that value, not part of a UTF-8 sequence), and a backslash and the byte
+    /// after it become the one `char` `escape_char` gives.
+    fn interpolated_text(&self, start: usize, end: usize) -> String {
+        let end = end.min(self.input.len());
+        let mut content = String::with_capacity(end.saturating_sub(start));
+        let mut pos = start;
+        while pos < end {
+            let b = self.input[pos];
+            if b == b'\\' {
+                // The scanner never ends a span right after a backslash; a hand-built token might.
+                if pos + 1 >= end { break; }
+                content.push(escape_char(self.input[pos + 1] as char));
+                pos += 2;
+            } else {
+                content.push(b as char);
+                pos += 1;
+            }
+        }
+        content
     }
 
     /// Processes the escapes in the source text `start..end`, the way `scan_string_literal` does:
@@ -183,10 +256,25 @@ impl<'src> CompactTokens<'src> {
                     let text = self.slice(start, end);
                     TokenType::Double(parse_plain_decimal(text).unwrap_or_else(|| text.parse().unwrap_or(0.0)))
                 }
-                RawKind::Float        => TokenType::Float(self.slice(start, end).parse().unwrap_or(0.0)),
-                RawKind::ScientificNotation => {
-                    TokenType::ScientificNotation(self.slice(start, end).parse().unwrap_or(0.0))
+                RawKind::InterpolatedString => {
+                    TokenType::InterpolatedString(TokenText::from(self.interpolated_text(start, end)))
                 }
+                RawKind::Float        => TokenType::Float(self.number(start, end)),
+                RawKind::ScientificNotation => TokenType::ScientificNotation(self.number(start, end)),
+                RawKind::Long         => TokenType::Long(self.number(start, end)),
+                RawKind::IntegerWide  => TokenType::Integer(self.number(start, end)),
+                // `parse_plain_decimal` returns the `f64` that `parse` does, so this is the same value
+                // without a second caller of it (see the lexer.rs section: a caller moved the full
+                // scanner by 2 percent)
+                RawKind::DoubleSeparated => TokenType::Double(self.number(start, end)),
+                RawKind::HexInteger    => self.radix_token(start, end, 16, false),
+                RawKind::HexLong       => self.radix_token(start, end, 16, true),
+                RawKind::BinaryInteger => self.radix_token(start, end, 2, false),
+                RawKind::BinaryLong    => self.radix_token(start, end, 2, true),
+                RawKind::BlobConstructor  => TokenType::BlobConstructor(String::new()),
+                RawKind::TupleConstructor => TokenType::TupleConstructor(String::new()),
+                RawKind::RegexConstructor => TokenType::RegexConstructor(String::new()),
+                RawKind::Section      => section_token_type(t.section),
                 RawKind::Date         => TokenType::Date(self.slice(start, end).to_string()),
                 RawKind::Timestamp    => TokenType::Timestamp(self.slice(start, end).to_string()),
                 RawKind::HexColor     => TokenType::HexColor(self.slice(start, end).to_string()),
@@ -260,4 +348,22 @@ fn parse_small_integer(digits: &[u8]) -> i32 {
         value = value * 10 + (d - b'0') as i32;
     }
     if negative { -value } else { value }
+}
+
+/// The token type of a section header that opens `section`: the inverse of what
+/// `try_scan_section_keyword` does with the name. A token whose `section` is `None` is not a
+/// header and does not come from the scanner.
+pub(super) fn section_token_type(section: SectionId) -> TokenType {
+    match section {
+        SectionId::Config     => TokenType::SectionConfig,
+        SectionId::Imports    => TokenType::SectionImports,
+        SectionId::Dlm        => TokenType::SectionDLM,
+        SectionId::Enums      => TokenType::SectionEnums,
+        SectionId::QuickFuncs => TokenType::SectionQuickFuncs,
+        SectionId::Data       => TokenType::SectionData,
+        SectionId::Security   => TokenType::SectionSecurity,
+        SectionId::Raw        => TokenType::SectionRaw,
+        SectionId::Schema     => TokenType::SectionSchema,
+        SectionId::None       => TokenType::Error("not a section header".to_string()),
+    }
 }

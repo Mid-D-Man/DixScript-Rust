@@ -447,6 +447,296 @@ fn the_number_date_and_color_forms_are_compact_and_their_spans_are_what_they_say
 }
 
 #[test]
+fn block_comments() {
+    assert_all(
+        "block comments",
+        &[
+            "/**/", "/* */", "/*a*/", "/*a\nb*/", "/*\n*/", "/*\n\n\n*/ x", "/*/", "/*/ */", "/**/*/", "/* * / */",
+            "/* // */", "/* /* */ */", "/*", "/* unterminated", "/*\n unterminated", "/* a */ /* b */",
+            "x /* c */ y", "/* \u{e9} */", "/*\u{e9}*/", "/*\u{1F600}*/", "a/*b*/c", "1/*c*/2", "// x /* y\n*/",
+            "/* x\r\ny */", "/*\r\n*/", "/*\n*/\n/*\n*/", "x = 1 /* c\n d */ y = 2\nz", "a /*\n*/ /*\n*/ b",
+            "/***/", "/****/", "/*a**/", "/**a*/", "/*/*/", "/* */ */", "*/ /* */", "/ * */", "/* * /",
+            "@DATA(\n /* c */\n a = 1\n)", "@QUICKFUNCS(\n /* c\n d */ ~f() {}\n)", "@RAW(\n /* c */ content -> x\n)",
+            "@CONFIG(\n /*c*/\n)", "@IMPORTS(\n /* c */\n)", "x /* c */\n\n/* d */ y", "/*a\n\nb\n\nc*/ z",
+            "/* c */1.5f", "/* c */ 2024-01-15", "/* c */\"a\\nb\"", "1 /* c */ -2",
+        ],
+    );
+    for input in [&b"/*\xff*/"[..], b"/* \xc3 */", b"/*\xc3\xa9", b"/*\xff", b"x/*\n\xff\n*/", b"/*a\xc3\n\xa9*/"] {
+        assert_same("block comments, invalid utf-8", input);
+    }
+}
+
+#[test]
+fn backtick_strings() {
+    assert_all(
+        "backtick strings",
+        &[
+            "`", "``", "`a`", "`a\nb`", "`\n`", "`\n\n`x", "`a\\nb`", "`a\"b'c`", "`\u{e9}`", "`a", "x = `a b`",
+            "x = `a\nb`\ny = 2", "`a``b`", "`a` `b`", "`a`b`", "`\r\n`", "`{`", "`$\"a\"`", "`\\`", "`\\``",
+            "`/* x */`", "`// x`", "`a\n\nb\n`z", "`\n`\n`\n`", "``` `", "x`a`y",
+            "@DATA(\n  s = `a\nb`\n  t = 1\n)", "@QUICKFUNCS(\n  ~f() { return `a` }\n)", "@RAW(\n  content -> `x`\n)",
+            "@CONFIG(\n  v = `a b`\n)", "@IMPORTS(\n  `a`\n)", "`a\nb\nc` `d\ne`", "1 `a` 2",
+        ],
+    );
+    for input in [&b"`\xff`"[..], b"`\xc3`", b"`a\xc3\xa9\xff`", b"`a\xff", b"x`\n\xff\n`y", b"`\xc3\n\xa9`"] {
+        assert_same("backtick strings, invalid utf-8", input);
+    }
+}
+
+#[test]
+fn interpolated_strings() {
+    let cases = [
+        "$\"a\"", "$\"\"", "$\"x {y} z\"", "$\"{\"", "$\"{}\"", "$\"}\"", "$\"{{}}\"", "$\"{a\"b\"}\"", "$\"{a}b\"",
+        "$\"a\\\"b\"", "$\"a\\nb\"", "$\"a\\{b\"", "$\"a\\\\\"", "$\"\\", "$\"a\\", "$\"a", "$\"a{", "$\"a{b\"",
+        "$\"{\"x\"}\"", "$\"a\nb\"", "$\"a{\nb}\nc\"x", "$\"\u{e9}\"", "$\"\u{e9}\\\u{e9}\"", "$\"\\\u{e9}\"",
+        "$'a'", "$'a\"b'", "$'{'}'", "$ \"a\"", "$", "$\"", "$'", "$a", "$\"}}\"", "$\"}{\"", "$\"{}}\"x",
+        "$\"a\\\nb\"", "$\"\\\n\"", "$\"{\\\"}\"", "$\"{\\\"}\" y", "$\"a\" $\"b\"", "$\"a\"$\"b\"", "$\"a\"\n$\"b\"",
+        "$\"\r\n\"", "$\"\u{1F600}{x}\"", "$\"\\q\\0\\r\\t\"", "$\"{a{b}c}\"", "$\"{a{b\"", "$\"a\\\"", "$\"a}\"",
+    ];
+    // the section decides: only QuickFuncs, Imports and DLM allow a `$` string
+    for section in ["", "@QUICKFUNCS(\n  ", "@IMPORTS(\n  ", "@DLM(\n  ", "@DATA(\n  ", "@CONFIG(\n  ", "@RAW(\n  ", "@ENUMS(\n  "] {
+        let inputs: Vec<String> = cases.iter().map(|c| format!("{}{}", section, c)).collect();
+        let refs: Vec<&str> = inputs.iter().map(|c| c.as_str()).collect();
+        assert_all("interpolated strings", &refs);
+    }
+    assert_all(
+        "interpolated strings, in context",
+        &[
+            "@QUICKFUNCS(\n  ~f() { return $\"x {y} z\" }\n  ~g() { return $'a\\n{b}' + 1 }\n)",
+            "@QUICKFUNCS(\n  $\"a\\nb\" 1.5f 2024-01-15 #fff /* c */ `d`\n  x\n)",
+            "@IMPORTS(\n  $\"a/{b}\"\n  c\n)", "@QUICKFUNCS(\n  x = $\"a\"\n  y = $\"b\"\n)",
+            "@DATA(\n  a = 1\n)\n@QUICKFUNCS(\n  $\"a\"\n)\n@DATA(\n  $\"b\"\n)",
+        ],
+    );
+    for input in [
+        &b"@QUICKFUNCS(\n $\"\xff\"\n)"[..], b"@QUICKFUNCS(\n $\"a\xc3\xa9\"", b"@QUICKFUNCS(\n $\"\\\xff\"",
+        b"@QUICKFUNCS(\n $'{\xc3}'", b"@QUICKFUNCS(\n $\"a\xff", b"@QUICKFUNCS(\n $\"\xc3\n\xa9\"",
+    ] {
+        assert_same("interpolated strings, invalid utf-8", input);
+    }
+}
+
+#[test]
+fn every_short_block_comment_backtick_and_interpolated_string() {
+    sweep_bytes(b"/*", &[b'*', b'/', b'\n', b'a', b' ', 0xFF], 6);
+    sweep_bytes(b"x/*", &[b'*', b'/', b'\n', b'a'], 5);
+    sweep_bytes(b"`", &[b'`', b'\n', b'a', b'\\', b'"', 0xC3, 0xA9], 6);
+    sweep_bytes(b"@QUICKFUNCS(\n$\"", &[b'"', b'{', b'}', b'\\', b'\n', b'a', 0xC3], 6);
+    sweep_bytes(b"@QUICKFUNCS(\n$'", &[b'\'', b'"', b'{', b'}', b'\\', b'\n', 0xA9], 5);
+    sweep_bytes(b"@DATA(\n$\"", &[b'"', b'{', b'\\', b'\n', b'a'], 4);
+}
+
+/// The kinds and spans of the three forms, and the text of an interpolated string.
+#[test]
+fn comments_backtick_and_interpolated_strings_are_compact_and_their_spans_are_what_they_say() {
+    let settings = OperationalSettings::default();
+    let compact = Tokenizer::new_with_error_manager(
+        "/* c\n d */ `s\nt` // e\nx @QUICKFUNCS(\n  $\"a\\n{b}\\\"\" y\n)",
+        &settings,
+        ErrorManager::new_isolated_silent(),
+    )
+    .tokenize_compact();
+    let kinds: Vec<RawKind> = compact.tokens.iter().map(|t| t.kind).collect();
+    assert_eq!(
+        kinds[..4],
+        [RawKind::Comment, RawKind::String, RawKind::Comment, RawKind::Identifier]
+    );
+    assert_eq!(compact.text_of(&compact.tokens[0]), " c\n d ");
+    assert_eq!(compact.text_of(&compact.tokens[1]), "s\nt");
+    let interpolated = compact.tokens.iter().find(|t| t.kind == RawKind::InterpolatedString).expect("compact");
+    assert_eq!(compact.text_of(interpolated), "a\\n{b}\\\"");
+    assert_eq!(&*compact.string_value(interpolated), "a\n{b}\"");
+    // a byte above 0x7F is the char of that value, not a UTF-8 sequence
+    let compact = Tokenizer::new_with_error_manager(
+        "@QUICKFUNCS(\n  $\"\u{e9}\"\n)",
+        &settings,
+        ErrorManager::new_isolated_silent(),
+    )
+    .tokenize_compact();
+    let interpolated = compact.tokens.iter().find(|t| t.kind == RawKind::InterpolatedString).expect("compact");
+    assert_eq!(&*compact.string_value(interpolated), "\u{c3}\u{a9}");
+    // and a hand-made span that ends in a backslash is not read past
+    let mut compact = Tokenizer::new_with_error_manager(
+        "@QUICKFUNCS(\n  $\"a\\nb\"\n)",
+        &settings,
+        ErrorManager::new_isolated_silent(),
+    )
+    .tokenize_compact();
+    let index = compact.tokens.iter().position(|t| t.kind == RawKind::InterpolatedString).expect("compact");
+    assert_eq!(&*compact.string_value(&compact.tokens[index]), "a\nb");
+    compact.tokens[index].end = compact.tokens[index].start + 2;
+    assert_eq!(&*compact.string_value(&compact.tokens[index]), "a");
+}
+
+#[test]
+fn hex_and_binary_numbers() {
+    let long_binaries = [
+        format!("0b{}", "1".repeat(31)),
+        format!("0b1{}", "0".repeat(31)),
+        format!("0b{}", "1".repeat(63)),
+        format!("0b{}", "1".repeat(64)),
+        format!("0b1{}", "0".repeat(63)),
+        format!("0b{}L", "1".repeat(31)),
+        format!("0b{}L", "1".repeat(64)),
+    ];
+    let named: Vec<&str> = vec![
+        "0x0", "0x1", "0xFF", "0xff", "0XfF", "0x_", "0x", "0xG", "0xg1", "0x1g", "0xFFFFFFFF", "0x7FFFFFFF",
+        "0x80000000", "0xFFFFFFFFFFFFFFFF", "0x7FFFFFFFFFFFFFFF", "0x8000000000000000", "0xFFL", "0xFFl",
+        "0xFFLx", "0xFFL1", "0xFFL_", "0xFFLL", "0xF_F", "0x_F", "0xF_", "0xF__F", "0xDEADBEEF",
+        "0xDEAD_BEEF", "0x1.5", "0x1e5", "0x1-2", "-0x1", "0xFF-1", "0xFFf", "0x0L", "0x00000000000000001",
+        "0x 1", "0x\n1", "0xFF 0xEE", "0xFF,0xEE", "a=0xFF\nb=0x10", "0xL", "0x_L", "0xFF\u{e9}",
+        "@DATA(\n  h = 0xFF\n  l = 0xFFL\n)", "@QUICKFUNCS(\n ~f() { return 0xFF + 0b11 }\n)",
+        "0b0", "0b1", "0b101", "0B101", "0b", "0b2", "0b_", "0b1_0", "0b1__0", "0b_1", "0b1_", "0b1L", "0b1l",
+        "0b1Lx", "0b1L1", "0b102", "0b1e5", "0b1.5", "0b1 0b0", "0b1,0b0", "x=0b1", "0bL", "0b_L", "0b1_L",
+        "0b0000000000000000000000000000000000000000000000000000000000000001",
+    ];
+    assert_all("hex and binary", &named);
+    let longs: Vec<&str> = long_binaries.iter().map(|s| s.as_str()).collect();
+    assert_all("long binary", &longs);
+    for input in [&b"0x\xff"[..], b"0xF\xc3", b"0b1\xff", b"0xFFL\xc3\xa9", b"0b1L\xff", b"0xF_\xff"] {
+        assert_same("hex and binary, invalid utf-8", input);
+    }
+}
+
+#[test]
+fn long_and_separated_numbers() {
+    let big = [
+        "1_000", "1_000_000", "1__0", "1_", "_1", "1_.5", "1._5", "1.5_0", "1.5_", "31_557_600.0", "1_0e5",
+        "1_0e_5", "1_0f", "1.5_0f", "1_000L", "1_0_0L", "123L", "123l", "123Lx", "123L5", "123L_", "123LL",
+        "-123L", "-1_0L", "10000000000", "2147483647", "2147483648", "-2147483648", "-2147483649", "1000000000",
+        "0000000001", "9223372036854775807", "9223372036854775808", "-9223372036854775808",
+        "99999999999999999999", "99999999999999999999L", "0L", "5L.5", "1.5L", "1e5L", "1_000-2-3", "1-2_0-3",
+        "1_0_0_0_0_0_0_0_0_0_0", "12345678901f", "12345678901e5", "1_000.5e3", "1_000.5f", "1_2.3_4",
+        "-1_2.3_4", "1 000", "1_000 2_000", "a=1_000\nb=2_000", "[1_000,2_000]", "1000000000L", "5Lx", "5L\n",
+        "@DATA(\n  n = 1_000\n  m = 10000000000\n  k = 5L\n)", "-0_1", "0_1", "00_1", "0_0.0_0",
+        // a dash after a fraction goes on into a date in the full scanner
+        "1.1_1-", "1_0.5-3", "-1_0.5-3", "1.5-3", "1_0.5-3-4", "1.1_1-x", "1_0.5 -3",
+        // a separator after the ten or more digits of a number the plain scanner does not take
+        "12345678901_", "12345678901__1", "12345678901_x", "12345678901_1", "12345678901_.5", "1234567890_1_",
+        // and after a fraction that has a separator
+        "1_0.5_", "1_0.5__0", "1_0.5_x", "1_0.5_.5", "1_0.5_0_",
+    ];
+    assert_all("long and separated", &big);
+    for input in [&b"1_000\xff"[..], b"123L\xc3", b"10000000000\xff", b"1_0.5\xc3\xa9"] {
+        assert_same("long and separated, invalid utf-8", input);
+    }
+}
+
+#[test]
+fn prefixed_constructors() {
+    assert_all(
+        "constructors",
+        &[
+            "t:(1,2)", "b:(\"x\")", "r:(\"^a\")", "x:(", "t:", "t::", "t: (", "T:(", "tt:(", "a.t:(", "t:(t:(1))",
+            "b:(\"\")r:(\"\")", "t:(b:(r:(", "a<tuple<int,int>> = t:(1, 2)", "t:(\n1)", "b:\n(", "t\n:(", "bt:(",
+            "r:(\"[a-z]+\")", "x = r:(\"a\")\n y = t:(1)", "a:(", "b :(", "t:(\u{e9}", "\u{e9}t:(", "t:( t:(",
+            "@DATA(\n  a = t:(1,2)\n  b = b:(\"x\")\n  c = r:(\"y\")\n)",
+            "@QUICKFUNCS(\n  ~f() { return t:(1) }\n)", "@RAW(\n  content -> t:(1)\n)", "t:(1)\nt:(2)\n\nt:(3)",
+            "1 t:(", "t:(1)t:(2)", "t:(", "(t:(", "b:b:(", "t:t:(", "r:(r:(",
+        ],
+    );
+    assert_same("constructor, invalid utf-8", b"t:(\xff)");
+    assert_same("constructor, invalid utf-8", b"b:(\"\xff\")r:(");
+}
+
+#[test]
+fn section_headers() {
+    let names = [
+        "DATA", "data", "Data", "CONFIG", "config", "DLM", "dlm", "ENUMS", "enums", "IMPORTS", "imports",
+        "QUICKFUNCS", "quickfuncs", "SECURITY", "security", "RAW", "raw", "SCHEMA", "schema",
+    ];
+    let mut inputs: Vec<String> = Vec::new();
+    for name in names {
+        inputs.push(format!("@{}(", name));
+        inputs.push(format!("@{}", name));
+        inputs.push(format!("x\n@{}(\n  a = 1\n)\n@{}(\n)", name, name));
+    }
+    let refs: Vec<&str> = inputs.iter().map(|s| s.as_str()).collect();
+    assert_all("section headers", &refs);
+    assert_all(
+        "section headers, near misses",
+        &[
+            "@FOO", "@", "@@", "@DAT", "@DATAX", "@ DATA", "@DATA@CONFIG", "@DATA(@CONFIG(", "@DATA\n@CONFIG\n@RAW\n",
+            "@DATA(\n a = 1\n)\n@ENUMS(\n E { A, B }\n)", "x @DATA y", "1@DATA", "\"@DATA\"", "`@DATA`",
+            "// @DATA", "/* @DATA */", "@Data1", "@DATA_X", "@DATA-X", "@\u{e9}", "@DATA\u{e9}", "@dAtA", "@d",
+            "@QUICKFUNCS(\n $\"a\"\n)\n@DATA(\n $\"b\"\n)\n@IMPORTS(\n $\"c\"\n)", "@RAW(\n  content -> @DATA\n)",
+            "@CONFIG(\n)\n@CONFIG(\n)", "@DATA(\n)\n@CONFIG(\n)\n@DATA(\n)", "@@DATA", "@DATA@", "@ENUMS@ENUMS",
+        ],
+    );
+    assert_same("section header, invalid utf-8", b"@DATA\xff");
+    assert_same("section header, invalid utf-8", b"@\xffDATA(");
+}
+
+#[test]
+fn every_short_radix_and_separated_number() {
+    let pieces = ["1", "0", "f", "_", "L", "x", "g", "."];
+    for prefix in ["0x", "0X", "0b", "0B"] {
+        sweep_pieces(prefix, &pieces, 5);
+    }
+    let pieces = ["1", "_", "L", "l", ".", "e", "f", "x"];
+    for prefix in ["1", "12345678901", "-1", "0", "9999999999"] {
+        sweep_pieces(prefix, &pieces, 5);
+    }
+}
+
+#[test]
+fn every_short_constructor_and_section_header() {
+    sweep_pieces(
+        "",
+        &["@DATA", "@data", "@", "t:(", "t:", "b:(", "r:(", "(", ")", "x", " ", "\n", "$\"a\""],
+        4,
+    );
+    sweep_pieces(
+        "@QUICKFUNCS(\n",
+        &["@DATA", "@", "t:(", "t:", "(", "x", " ", "\n", "$\"a\"", "`a`", "@RAW"],
+        4,
+    );
+    sweep_bytes(b"@", &[b'D', b'A', b'T', b'a', b'(', b'@', b' ', b'\n', b'_'], 5);
+}
+
+/// The new kinds, their spans, and the values `to_tokens` gives.
+#[test]
+fn the_remaining_forms_are_compact_and_their_spans_are_what_they_say() {
+    let settings = OperationalSettings::default();
+    let compact = Tokenizer::new_with_error_manager(
+        "@DATA(\n 0xFF 0b1 0x1L 0b1L 1_000 10000000000 123L 1_0.5 0xFFFFFFFF t:(b:(r:(\n)",
+        &settings,
+        ErrorManager::new_isolated_silent(),
+    )
+    .tokenize_compact();
+    let kinds: Vec<RawKind> = compact.tokens.iter().map(|t| t.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            RawKind::Section, RawKind::Symbol, RawKind::HexInteger, RawKind::BinaryInteger, RawKind::HexLong,
+            RawKind::BinaryLong, RawKind::IntegerWide, RawKind::Long, RawKind::Long, RawKind::DoubleSeparated,
+            RawKind::HexInteger, RawKind::TupleConstructor, RawKind::Symbol, RawKind::BlobConstructor,
+            RawKind::Symbol, RawKind::RegexConstructor, RawKind::Symbol, RawKind::Symbol, RawKind::Eof,
+        ]
+    );
+    // the digits after the prefix, the suffix is the byte after the span, a header is all of it
+    let texts: Vec<&str> = compact.tokens.iter().map(|t| compact.text_of(t)).collect();
+    assert_eq!(texts[0], "@DATA");
+    assert_eq!(&texts[2..6], ["FF", "1", "1", "1"]);
+    assert_eq!(&texts[6..10], ["1_000", "10000000000", "123", "1_0.5"]);
+    assert_eq!(texts[11], "t:");
+    // a header carries the section it opens
+    assert_eq!(compact.tokens[0].section, dixscript::Compiler::Core::Tokenizer::token::SectionId::Data);
+    let tokens = compact.to_tokens().tokens;
+    assert_eq!(tokens[0].token_type, TokenType::SectionData);
+    assert_eq!(tokens[2].token_type, TokenType::Integer(255));
+    assert_eq!(tokens[3].token_type, TokenType::Integer(1));
+    assert_eq!(tokens[4].token_type, TokenType::Long(1));
+    assert_eq!(tokens[5].token_type, TokenType::Long(1));
+    assert_eq!(tokens[6].token_type, TokenType::Integer(1000));
+    assert_eq!(tokens[7].token_type, TokenType::Long(10_000_000_000));
+    assert_eq!(tokens[8].token_type, TokenType::Long(123));
+    assert_eq!(tokens[9].token_type, TokenType::Double(10.5));
+    assert_eq!(tokens[10].token_type, TokenType::Long(0xFFFF_FFFF));
+    assert_eq!(tokens[11].token_type, TokenType::TupleConstructor(String::new()));
+}
+
+#[test]
 fn braces_in_and_out_of_raw_blocks() {
     assert_all(
         "braces",

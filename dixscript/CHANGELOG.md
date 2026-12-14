@@ -157,7 +157,12 @@ Breaking release.
   `Compiler::Core::Tokenizer`. A string with an escape is compact too (`RawKind::StringEscaped`,
   `StringSingleEscaped`); `CompactTokens::string_value` returns the text of a string with its escapes
   processed. So are numbers with an `f` suffix or an exponent, dates, timestamps and hex colors
-  (`RawKind::Float`, `ScientificNotation`, `Date`, `Timestamp`, `HexColor`).
+  (`RawKind::Float`, `ScientificNotation`, `Date`, `Timestamp`, `HexColor`), and block comments,
+  backtick strings and `$` strings (`RawKind::InterpolatedString`; a block comment is a `Comment`
+  and a backtick string a `String`, as in the full scanner), hex and binary numbers, long numbers
+  and numbers with `_` separators, prefixed constructors and section headers (`RawKind::Long`,
+  `IntegerWide`, `DoubleSeparated`, `HexInteger`, `HexLong`, `BinaryInteger`, `BinaryLong`,
+  `BlobConstructor`, `TupleConstructor`, `RegexConstructor`, `Section`).
 - **The line and column study in `lexer_vs_logos`.** `dixscript_compact` and
   `dixscript_compact_to_tokens` next to the existing functions, and six `lc_*` functions per input
   (`benches/support/line_col_model.rs`) that compare six ways of producing line and column on a
@@ -336,12 +341,27 @@ Breaking release.
   4.68M (-24 percent); `tokenize` is unchanged (19.25M on `elements_database`). On `elements_database`
   `tokenize_compact` is 0.2 percent more instructions (9.08M to 9.10M): its tokens that still fall back
   pay one more call. On CI (Xeon 6973P-C) `string_heavy` went from 557 to 2,022 MB/s, 1.86 times
-  `logos` spans (before: 0.42 to 0.52).
+  `logos` spans (before: 0.42 to 0.52), and 1.25 times on a second runner (Xeon Platinum 8573C): the
+  margin on this input, where a SIMD search meets logos' byte-at-a-time state machine, depends on the CPU.
 - **Numbers with a suffix or an exponent, dates, timestamps and hex colors no longer fall back to the
   full scanner in the compact lexer.** `tokenize_compact` goes down by 10 to 17 percent in
   instructions on the generated inputs (`small_10kb` to `large_1mb`: 0.79M to 0.71M, 3.44M to 2.87M,
   30.2M to 25.1M) and by 2 percent on `elements_database` (381 scientific-notation tokens);
-  `tokenize` is unchanged. Wall-clock was not measured for this step.
+  `tokenize` is unchanged. On CI (Xeon Platinum 8573C) compact against `logos` spans went from 0.58,
+  0.62 and 0.70 (another runner) to 0.79 on `small_10kb`, `medium_100kb` and `large_1mb`.
+- **Block comments no longer fall back to the full scanner in the compact lexer** (backtick and `$`
+  strings too, which no bench input has). `tokenize_compact` goes from 2.28M to 2.16M instructions
+  on `comment_heavy` (-5.2 percent; release, callgrind, `fast-lexer`) and is 0.0 to 0.2 percent more
+  on the inputs with none of these forms (the dispatch for a token the compact scanner refuses has
+  three more arms: 4.5 instructions a call); `tokenize` is unchanged. Wall-clock was not measured
+  for this step.
+- **Hex and binary numbers, long and separated numbers, prefixed constructors and section headers no
+  longer fall back to the full scanner in the compact lexer.** On the repo's 84 real `.mdix` files
+  the tokens it stores as `Rich` go from 466 of 134,527 to 1, and none are left on the bench inputs
+  (the section headers were all of them). `tokenize_compact` is 0.1 to 1.0 percent fewer
+  instructions on seven bench inputs and 0.6 percent more on `string_heavy` (release, callgrind,
+  `fast-lexer`); `tokenize` is unchanged. Raw content blocks stay on the full scanner. Wall-clock was
+  not measured for this step.
 
 ### Changed
 

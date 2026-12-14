@@ -75,9 +75,14 @@ the tokens `tokenize` returns.
   closing quote makes it fall back), `//` comments, and operators of one to three characters. Three
   more scanners that only run for a token `scan_compact` refused take numbers with an `f` suffix or an
   exponent, dates and timestamps (`scan_compact_number_forms`, `scan_compact_date`) and hex colors
-  (`scan_compact_hex_color`). Everything else (sections, a newline in a string, hex, binary, long and
-  underscore numbers, a number or a date of a shape those do not take, backtick and `$` strings, raw
-  blocks, constructors, block comments, errors and their recovery) is `RawKind::Rich`: the same `scan_token` that `tokenize`
+  (`scan_compact_hex_color`), and three more take block comments, backtick strings and `$` strings
+  (`scan_compact_block_comment`, `scan_compact_raw_string`, `scan_compact_interpolated_string`).
+  Three more take hex and binary numbers (`scan_compact_radix`), prefixed constructors
+  (`scan_compact_constructor`) and section headers (`scan_compact_section`), and
+  `scan_compact_number_forms` also takes long numbers and numbers with `_` separators. Everything
+  else (a newline in a string, a number or a date of a shape those do not take, a block comment,
+  backtick string or `$` string with no end, raw blocks, errors and their recovery) is
+  `RawKind::Rich`: the same `scan_token` that `tokenize`
   runs scans it and the finished `Token` is kept in a side vector, so those forms have one
   implementation, not two. Modes that read the finished token pool (`debug_config.is_testing`) or gate
   tokens by language version run the full scanner and wrap its result.
@@ -103,6 +108,36 @@ the tokens `tokenize` returns.
   differently: an exponent with no digit, a `_` or a `-` after an exponent, a date after a `-`, a
   second `T`, a `.` with no digit before it, a zone without a colon, a `:`, a sign, a `T`, a `.` or a
   `Z` after a zone, a third dash. Bailing is always safe, taking too much is not.
+- **Comments and strings with a delimiter are spans too.** A block comment is a `RawKind::Comment`,
+  the kind `//` has (span: the text between `/*` and `*/`), and a backtick string a `RawKind::String`
+  (span: the text between the backticks), so `to_tokens` needs nothing new for them. Both count line
+  and column as `scan_multi_line_comment` and `scan_raw_string` do: the line grows by the newlines of
+  the text, after a newline the column is measured from the last one, with none it grows by the text
+  and the delimiters. The search for `*/` starts after the `/*`, so `/*/` does not end itself, and
+  one with no end is the full scanner's, which reports it. A `$` string is
+  `RawKind::InterpolatedString` and only where `is_advanced_section` says so (QuickFuncs, Imports,
+  DLM); `CompactTokens::interpolated_text` builds its text the way `scan_interpolated_string` does:
+  each byte is cast to a `char` (so `é` is the two `char`s `Ã©`, not one) and a backslash and the
+  byte after it go through `escape_char`. Its end is the first quote outside braces (`{` opens a
+  level, `}` closes one if there is one, an escaped byte is skipped); one with no closing quote is
+  the full scanner's, which accepts it silently at the end of the input when the braces balance.
+- **Radix and long numbers, constructors and section headers are spans too.** `RawKind::HexInteger`,
+  `HexLong`, `BinaryInteger` and `BinaryLong` (span: the digits after `0x` or `0b`, `_` included, the
+  `L` is the byte after it): `to_tokens` strips the `_` and gives an `Integer` when the value fits an
+  `i32` and there is no suffix, a `Long` otherwise, as `scan_hex_literal` and `scan_binary_literal`
+  do, and the scanner only takes a literal that parses (an empty one, or one past an `i64`, is the
+  full scanner's error). `Long` (a decimal with an `L`, or too big for an `i32`), `IntegerWide` (an
+  `Integer` written with `_` or with ten digits or more) and `DoubleSeparated`: a `_` is taken only
+  between two digits, in the integer part or the fraction, where the full scanner takes it anywhere,
+  and a `-` after the fraction goes on into a date there, so it is left to it. A constructor is the
+  two bytes `t:`, `b:` or `r:` (the `(` is the next token) and the scanner pushes the same
+  `PrefixedConstructorInfo` the full scanner does, because the metadata counts them. A section header
+  is a `RawKind::Section` whose `section` is the section it opens (the token type comes from it,
+  `section_token_type`), and the scanner moves `current_section` as for a stored token; the metadata
+  lists the sections from a log the scanner keeps as it goes, because looking at every token for
+  them cost 4.6 percent of `tokenize_compact` on `elements_database`. Raw content blocks stay
+  `Rich`: one token a block, the payload is skipped by `memmem` in either scanner, they record
+  ranges and have tag and error logic of their own, and the repo's `.mdix` files have none.
 - **Quirks kept.** Columns count bytes, a `//` comment's text excludes the `//` and the newline is
   consumed with it (at the end of the input without a newline the column advances by 2 only), a text
   span that is not UTF-8 becomes the empty string on the bytes entry point. The tests pin all of them,
@@ -205,11 +240,23 @@ sequence that must not be mistaken for the closer.
   one-byte edit of each and every word of up to three bytes over a keyword alphabet.
 - **The compact loop holds only the compact path.** What `scan_compact` refuses goes to
   `compact_slow_path`, a never-inlined method: a string with an escape (`scan_compact_escaped_string`),
-  a number, a date or a timestamp of the shapes above, a hex color, otherwise `scan_token_fallback` with the full scanner's error handling and recovery. Handling escapes
+  a number, a date or a timestamp of the shapes above, a hex or binary number, a hex color, a block
+  comment, a backtick string, a `$` string, a prefixed constructor, a section header, otherwise
+  `scan_token_fallback` with the full scanner's error handling and recovery. Handling escapes
   inside `scan_compact`, or calling the helper from the loop, made the compact scanner 2.8 to 4.5
   percent more instructions on `elements_database`, which has no escaped string: the loop's register
   use changed (see the Fixes entry "strings with escapes in the compact lexer"). `escape_char` is the
   one escape table; `process_escape_sequence` calls it.
+- **Helpers that two scanners share are `#[inline(always)]` when the full scanner's loop uses
+  them.** `try_scan_section_keyword` got a second caller (`scan_compact_section`) and without the
+  attribute the compiler stopped inlining it into `scan_token`: `tokenize` went up by 91,823
+  instructions on `elements_database` (0.5 percent), a call in its loop. A closure for a digit run in
+  `scan_compact_number_forms` was compiled as a call of its own (592,576 instructions on
+  `large_1mb`, +2.5 percent of `tokenize_compact`): `digit_run` and `digits_from` are
+  `#[inline(always)]` functions, which a closure cannot be on stable. `parse_plain_decimal` is the
+  same kind of case: a second caller (the `DoubleSeparated` arm of `to_tokens`) moved `tokenize` up
+  by 1.2 to 3.8 percent, so that arm reads the number with `str::parse` through `number`, which
+  gives the same `f64` by `parse_plain_decimal`'s own contract.
 - **`scan_token` stays inlined into `tokenize`.** With two callers the compiler stopped inlining it
   and the full scanner got 9 percent slower (21.08M instructions against 19.28M). `scan_token` is
   `#[inline(always)]` and the compact scanner calls it through a never-inlined
@@ -2898,7 +2945,7 @@ cloning version returned. 9 tests.
 ### `tests/lexer_compact.rs`
 
 **What it does:** Checks that `tokenize_compact().to_tokens()` returns what `tokenize()` returns, on the
-cases the compact scanner decides for itself. 19 tests.
+cases the compact scanner decides for itself. 31 tests.
 
 **Decisions:**
 - **Named cases where a wrong decision shows.** Numbers that start with `0` (including `0x` and `0b`
@@ -2922,6 +2969,22 @@ cases the compact scanner decides for itself. 19 tests.
   invalid UTF-8; four sweeps (every sequence of up to five pieces after `1`, `-1`, `0` and `1.5`;
   after `1-1-1`, `1-1`, and two time prefixes; every string of up to five bytes after `#`); and a check
   of the kinds, the spans and the column after a suffix.
+- **Comments and strings with a delimiter.** Named cases for block comments (`/*/`, `/**/`, nested
+  openers, a newline or a carriage return inside, no end), backtick strings (a newline, an escape
+  that is not one, a delimiter next to a delimiter, no end), `$` strings in every kind of section
+  (braces, quotes inside braces, every escape, a backslash at the end, a newline, `é`, no end), the
+  same on invalid UTF-8; six byte sweeps (up to six bytes after `/*`, after a backtick, after `$"` and
+  `$'` in QuickFuncs, and after `$"` in Data, where it is not a string); and a check of the kinds, the
+  spans, the text of a `$` string (`string_value`) and a hand-made span that ends in a backslash.
+- **Radix, long and separated numbers, constructors and sections.** Named cases for hex and binary
+  (no digit, `_` anywhere, the `i32` and `i64` limits on both sides, a suffix with and without a
+  letter after it, a `.` or an `e` after it), long and separated decimals (a `_` before, after and
+  between digits and around a `.`, the limits again, an `L` after a fraction or an exponent, a dash
+  after a fraction), every constructor shape and near miss, every section name in both cases and
+  every near miss; invalid UTF-8 beside each; sweeps of every sequence of up to five pieces after
+  `0x`, `0X`, `0b`, `0B` and five decimal prefixes, of up to four pieces of constructors, section
+  names and strings with and without `@QUICKFUNCS(` before them, and of five bytes after `@`; and a
+  check of the kinds, spans and values.
 - **Sweeps.** Every operator of two and three characters, and every string of up to three pieces over
   32 characters that decide the cases, alone and after `@RAW(content -> `, `@QUICKFUNCS(` and
   `@DATA(` (about 40,000 inputs).
@@ -4930,7 +4993,8 @@ requires the larger to take less than 7 times as long.
   282; `string_heavy` 557, 2,022, 646, 1,089, 610; `comment_heavy` 467, 1,267, 468, 1,625, 440;
   `quickfuncs_heavy` 145, 465, 170, 458, 185; `whitespace_heavy` 371, 768, 369, 934, 279. Compact
   against logos spans: 0.58, 0.62, 0.70, 0.99, 1.86, 0.78, 1.02, 0.82. `string_heavy` went from 0.42 to
-  0.52 of logos spans to 1.86 times it. One runner; the second runner was not run for it.
+  0.52 of logos spans to 1.86 times it. One runner; run 6 of the same workflow (Xeon Platinum 8573C,
+  after the next step) gives 1.25: see the entry "block comments, backtick strings and `$` strings".
 - **How it was checked.** The 4,290 oracle hashes (full and compact path) equal `oracles/tok_gold.txt`
   and the exhaustive set (`tokexh 4 300000`) equals `oracles/exh_old.txt` on both (run again on the final sources after the mutation runs); the four
   lexer test files pass (`tests/lexer_compact.rs`, 19 tests); the whole suite passes with `fast-lexer`
@@ -4941,8 +5005,196 @@ requires the larger to take less than 7 times as long.
   three `to_tokens` arms) and a control run: 28 caught, every one by the named cases (none needed the
   sweeps), and 2 equivalent: taking a `.` with no digit after the seconds, and a zone with no colon,
   give what the full scanner gives, so they are correct extensions that this step leaves out on purpose.
-- **Not measured.** Wall-clock for this step: no `lexer_vs_logos` run and no CI run, so the table above
-  says nothing about how much faster the compact scanner is on the generated inputs. Instruction
+- **Not measured.** Wall-clock for this step: the table above is instruction counts only; run 6 of `lexer-throughput.yml`
+  is in the entry "block comments, backtick strings and `$` strings". Instruction
   counts without `fast-lexer`. Still stored as `Rich`: sections, block comments, backtick and `$`
   strings, hex and binary numbers, `L`-suffixed and underscore numbers, `b:(` constructors, raw
   blocks, and every error.
+
+### Fixes and Problems: block comments, backtick strings and `$` strings in the compact lexer
+
+- **Problem.** The next largest forms still stored as `Rich` were the block comment (200 of the 8,204
+  tokens of `comment_heavy`), the backtick string and the `$` string of a section that allows one.
+- **Fix.** `scan_compact_block_comment`, `scan_compact_raw_string` and
+  `scan_compact_interpolated_string`, called from `compact_slow_path` for a `/` followed by `*`, a
+  backtick, and a `$` followed by a quote in QuickFuncs, Imports or DLM. A block comment is a
+  `RawKind::Comment` and a backtick string a `RawKind::String` (the token types the full scanner
+  gives them, so no new kind); a `$` string is the new `RawKind::InterpolatedString`, with
+  `CompactTokens::interpolated_text` (and `string_value`) building its text. Line, column, the end of
+  the token and what makes a form fall back are in the compact.rs section.
+- **Measured.** Instructions (release, `fast-lexer`, callgrind, same session, the tree before this
+  change against after; 0.65M of process start included):
+
+  | Input and entry point | before | after | change |
+  |---|---:|---:|---:|
+  | `small_10kb`, `tokenize_compact` | 713,860 | 714,386 | +0.1% |
+  | `medium_100kb`, `tokenize_compact` | 2,877,509 | 2,882,038 | +0.2% |
+  | `large_1mb`, `tokenize_compact` | 25,097,840 | 25,142,673 | +0.2% |
+  | `elements_database`, `tokenize_compact` | 8,919,407 | 8,921,836 | +0.0% |
+  | `string_heavy`, `tokenize_compact` | 2,274,875 | 2,278,844 | +0.2% |
+  | `comment_heavy`, `tokenize_compact` | 2,276,826 | 2,158,396 | -5.2% |
+  | `quickfuncs_heavy`, `tokenize_compact` | 2,152,884 | 2,153,053 | +0.0% |
+  | `whitespace_heavy`, `tokenize_compact` | 1,582,910 | 1,582,947 | +0.0% |
+  | `small_10kb`, compact + `to_tokens` | 904,741 | 905,358 | +0.1% |
+  | `medium_100kb`, compact + `to_tokens` | 4,699,125 | 4,702,521 | +0.1% |
+  | `large_1mb`, compact + `to_tokens` | 43,182,683 | 43,208,461 | +0.1% |
+  | `elements_database`, compact + `to_tokens` | 17,154,074 | 17,156,117 | +0.0% |
+  | `string_heavy`, compact + `to_tokens` | 4,669,530 | 4,679,635 | +0.2% |
+  | `comment_heavy`, compact + `to_tokens` | 4,111,691 | 3,992,534 | -2.9% |
+  | `quickfuncs_heavy`, compact + `to_tokens` | 3,380,733 | 3,380,094 | -0.0% |
+  | `whitespace_heavy`, compact + `to_tokens` | 2,271,898 | 2,270,745 | -0.1% |
+
+  Tokens still stored as `Rich` (the section tokens):
+
+  | Input | before | after |
+  |---|---:|---:|
+  | `small_10kb` | 4 of 1,420 | 4 of 1,420 |
+  | `medium_100kb` | 4 of 13,345 | 4 of 13,345 |
+  | `large_1mb` | 4 of 132,595 | 4 of 132,595 |
+  | `elements_database` | 3 of 63,971 | 3 of 63,971 |
+  | `string_heavy` | 1 of 6,004 | 1 of 6,004 |
+  | `comment_heavy` | 201 of 8,204 | 1 of 8,204 |
+  | `quickfuncs_heavy` | 2 of 11,810 | 2 of 11,810 |
+  | `whitespace_heavy` | 1 of 6,004 | 1 of 6,004 |
+
+  The full scanner moved by noise (`large_1mb` 48,717,547 to 48,717,672). The inputs with none of the
+  three forms went up by 0.0 to 0.2 percent, and the cause is exact: the loop in `tokenize_compact`
+  costs the same (13,467,551 instructions on `large_1mb`, before and after) and `compact_slow_path`
+  is called 10,004 times there and costs 4.5 instructions more per call (+45,016), the dispatch on
+  the first byte having three more arms.
+- **Wall-clock from CI, and why `string_heavy` is ahead of logos.** Run 6 (`lexer-throughput.yml`,
+  Intel Xeon Platinum 8573C, 4 vCPU, `fast-lexer`, the tree of the previous step) in MB/s (full
+  scanner, compact, compact + `to_tokens`, logos spans, logos owned): `small_10kb` 211, 499, 193, 633,
+  175; `medium_100kb` 227, 549, 212, 696, 197; `large_1mb` 227, 591, 217, 747, 211;
+  `elements_database` 241, 674, 233, 684, 210; `string_heavy` 448, 1,475, 434, 1,177, 507;
+  `comment_heavy` 351, 959, 318, 1,220, 317; `quickfuncs_heavy` 113, 333, 115, 357, 143;
+  `whitespace_heavy` 276, 662, 261, 741, 193. Compact against logos spans: 0.79, 0.79, 0.79, 0.98,
+  1.25, 0.79, 0.93, 0.89; the full scanner against logos with owned text: 1.21, 1.15, 1.08, 1.14,
+  0.88, 1.11, 0.79, 1.43. `string_heavy` is the only input where compact is ahead of logos spans,
+  and that is the input, not the lexer: its tokens are about 55-byte strings, the logos rule in the
+  bench is the plain regex `"([^"\\\n]|\\.)*"` (a state machine that, as far as is known, steps one
+  byte at a time), and compact finds the end of a string with `memchr3`, which skips 16 to 32 bytes
+  a step. The comparison also gives compact more work than logos (a 20-byte token with line, column
+  and section against a count). A logos callback that searches with `memchr` would probably close
+  the gap; it was not tried. The margin depends on the CPU: run 5 (Xeon 6973P-C, before the previous
+  step) gave 1.86 on this input, run 6 gives 1.25; compact fell from 2,022 to 1,475 MB/s while logos
+  rose from 1,089 to 1,177. The instruction count of `string_heavy` moved by 0.3 percent between the
+  two trees, so the code is unlikely to be the cause, but it was not run on both trees on one
+  runner. Compact against logos spans on `small_10kb`, `medium_100kb` and `large_1mb` went from 0.58,
+  0.62 and 0.70 (run 5) to 0.79 (run 6), the effect of numbers, dates and colors; those ratios are
+  from two different runners. The swings on `quickfuncs_heavy` (1.02 to 0.93) and `whitespace_heavy`
+  (0.82 to 0.89) are runner noise: their instruction counts moved by 0.01 and 0.005 percent.
+- **How it was checked.** The 4,290 oracle hashes (full and compact path) equal `oracles/tok_gold.txt`
+  and the exhaustive set (`tokexh 4 300000`) equals `oracles/exh_old.txt` on both; the four lexer
+  test files pass (`tests/lexer_compact.rs`, 24 tests); the whole suite passes with `fast-lexer`
+  (1,221 passed, 0 failed, 35 ignored) and without (1,220 passed, 0 failed, 35 ignored). 23 guarded mutants (the end of a block comment, its line, column
+  and position, the same for a backtick string and its kind, an interpolated string's brace depth,
+  brace opening, escape skip, line, column and position, the section check, and the text it builds:
+  escapes, the byte-to-`char` cast, the guard, `string_value` and the kind in `to_tokens`) and a
+  control run: all 23 caught, every one by the named cases (none needed the sweeps).
+- **Not measured.** Wall-clock for this step. The payoff of backtick strings and `$` strings: no
+  bench input has either (the `Rich` counts above are unchanged for every input but `comment_heavy`),
+  so they are tested for equality with the full scanner and not measured. Instruction counts without
+  `fast-lexer`. Still stored as `Rich`: sections, hex and binary numbers, `L`-suffixed and underscore
+  numbers, `b:(` constructors, raw blocks, every unterminated block comment, backtick string or `$`
+  string, and every error.
+
+### Fixes and Problems: radix and long numbers, constructors and sections in the compact lexer
+
+- **Problem.** What the compact lexer still stored as `Rich` in the repo's own 84 `.mdix` files
+  (134,527 tokens) was 466 tokens, 0.35 percent: the section headers (about 290), the prefixed
+  constructors (151: 127 `t:`, 12 `b:`, 12 `r:`) and about 24 numbers (hex, and decimals with ten
+  digits or more, `_` separators or an `L`). There are no arrays among them: `[`, `]` and `,` are
+  plain symbols and were compact from the start. The files have no binary literal, no `L` suffix and
+  no raw block, and ten hex numbers.
+- **Fix.** Eleven kinds (`Long`, `IntegerWide`, `DoubleSeparated`, `HexInteger`, `HexLong`,
+  `BinaryInteger`, `BinaryLong`, `BlobConstructor`, `TupleConstructor`, `RegexConstructor`,
+  `Section`) and the scanners `scan_compact_radix`, `scan_compact_constructor` and
+  `scan_compact_section`, with `scan_compact_number_forms` taking long numbers and `_` separators.
+  What each takes, and what it leaves to the full scanner, is in the compact.rs section. Raw
+  content blocks are left on purpose (same section).
+- **Measured.** Instructions (release, `fast-lexer`, callgrind, same session, the tree before this
+  change against after; 0.65M of process start included):
+
+  | Input and entry point | before | after | change |
+  |---|---:|---:|---:|
+  | `small_10kb`, `tokenize_compact` | 711,604 | 710,046 | -0.2% |
+  | `medium_100kb`, `tokenize_compact` | 2,879,271 | 2,872,185 | -0.2% |
+  | `large_1mb`, `tokenize_compact` | 25,139,836 | 25,115,510 | -0.1% |
+  | `elements_database`, `tokenize_compact` | 8,918,893 | 8,892,516 | -0.3% |
+  | `string_heavy`, `tokenize_compact` | 2,276,181 | 2,289,886 | +0.6% |
+  | `comment_heavy`, `tokenize_compact` | 2,155,649 | 2,152,466 | -0.1% |
+  | `quickfuncs_heavy`, `tokenize_compact` | 2,150,228 | 2,129,667 | -1.0% |
+  | `whitespace_heavy`, `tokenize_compact` | 1,580,266 | 1,576,757 | -0.2% |
+  | `small_10kb`, compact + `to_tokens` | 902,617 | 900,112 | -0.3% |
+  | `medium_100kb`, compact + `to_tokens` | 4,699,726 | 4,682,804 | -0.4% |
+  | `large_1mb`, compact + `to_tokens` | 43,205,840 | 43,063,715 | -0.3% |
+  | `elements_database`, compact + `to_tokens` | 17,153,407 | 17,042,124 | -0.6% |
+  | `string_heavy`, compact + `to_tokens` | 4,676,784 | 4,688,368 | +0.2% |
+  | `comment_heavy`, compact + `to_tokens` | 3,989,718 | 3,982,356 | -0.2% |
+  | `quickfuncs_heavy`, compact + `to_tokens` | 3,377,431 | 3,331,111 | -1.4% |
+  | `whitespace_heavy`, compact + `to_tokens` | 2,267,952 | 2,260,437 | -0.3% |
+
+  Tokens stored as `Rich` on the bench inputs, before and after (the section headers were all of
+  them):
+
+  | Input | before | after |
+  |---|---:|---:|
+  | `small_10kb` | 4 of 1,420 | 0 of 1,420 |
+  | `medium_100kb` | 4 of 13,345 | 0 of 13,345 |
+  | `large_1mb` | 4 of 132,595 | 0 of 132,595 |
+  | `elements_database` | 3 of 63,971 | 0 of 63,971 |
+  | `string_heavy` | 1 of 6,004 | 0 of 6,004 |
+  | `comment_heavy` | 1 of 8,204 | 0 of 8,204 |
+  | `quickfuncs_heavy` | 2 of 11,810 | 0 of 11,810 |
+  | `whitespace_heavy` | 1 of 6,004 | 0 of 6,004 |
+
+  On the repo's 84 real `.mdix` files the `Rich` tokens go from 466 of 134,527 to 1 (an integer).
+  The full scanner (`tokenize`) moved by noise (`elements_database` 19,246,723 to 19,246,674).
+  `string_heavy` went up by 0.6 percent: its 2,000 escaped strings pay about 7 instructions each for
+  the dispatch in `compact_slow_path`, which has more arms.
+- **Found on the way.** Four things, each cost something before it was understood. (1) The
+  metadata first looked at every raw token for sections, 64,000 of them on `elements_database`
+  (+4.6 percent); the scanner now keeps the log. (2) The full scanner went up by 0.5 percent without
+  a line of it changing, because a helper gained a second caller and stopped being inlined (see
+  the lexer.rs section); a struct field that I suspected first was not the cause. (3) A digit-run
+  closure was compiled as a call (+2.5 percent). (4) A second caller of `parse_plain_decimal` moved
+  the full scanner by 1.2 to 3.8 percent (`tokenize` on every bench input), found only because a
+  misplaced attribute had been hiding it: when I put the doc comment and `#[inline]` of that
+  function back where they belong (they had landed on a helper I inserted above it, which also
+  raised the library warnings from 118 to 120), the numbers moved. And a bug of mine, found by an older sweep and not
+  by a test written for it: `1.1_1-` was taken as a decimal, where the full scanner reads a dash
+  after a fraction as the first dash of a date; the sweep caught it and named cases now pin it.
+- **Wall-clock from CI, run 7** (`lexer-throughput.yml`, AMD EPYC 9V74, 4 vCPU, `fast-lexer`; the tree
+  of the numbers-dates-colors step, because the comments-strings archive had been uploaded to `.mdix/`
+  and not to `.mdix/replacements/` and was not applied), in MB/s (full scanner, compact, compact +
+  `to_tokens`, logos spans, logos owned): `small_10kb` 224, 607, 231, 690, 229; `medium_100kb` 237,
+  661, 245, 762, 264; `large_1mb` 257, 704, 267, 810, 286; `elements_database` 298, 883, 290, 790,
+  291; `string_heavy` 472, 1,524, 562, 1,330, 664; `comment_heavy` 418, 1,097, 411, 1,382, 459;
+  `quickfuncs_heavy` 127, 378, 127, 378, 167; `whitespace_heavy` 296, 721, 286, 833, 279. Compact
+  against logos spans: 0.88, 0.87, 0.87, 1.12, 1.15, 0.79, 1.00, 0.87; the full scanner against logos
+  with owned text: 0.98, 0.90, 0.90, 1.02, 0.71, 0.91, 0.76, 1.06. `string_heavy` is 1.15 here, 1.25
+  on run 6 and 1.86 on run 5, three CPUs.
+- **How it was checked.** The 4,290 oracle hashes (full and compact path) equal `oracles/tok_gold.txt`
+  and the exhaustive set (`tokexh 4 300000`) equals `oracles/exh_old.txt` on both (run again on the final sources); the four
+  lexer test files pass (`tests/lexer_compact.rs`, 31 tests); the whole suite passes with
+  `fast-lexer` (1,228 passed, 0 failed, 35 ignored) and without (1,227 passed, 0 failed, 35 ignored). 34 guarded mutants (the radix digits and
+  underscores, the suffix guard, validity, kinds, end, column and span; the separator between digits
+  and its bounds, a date after a separator, a dash or a separator after a fraction, the `L` guard,
+  position and column, the kind of a wide integer; a constructor's type, kind, line, column, section,
+  push and width; a section's update, log and field; and `to_tokens`: the `i32` limit, the suffix,
+  the separator strip, the section and constructor kinds) and a control run: 31 caught, and
+  3 equivalent: `radix_bin2` (a `2` in a binary run, which the parse that validates the
+  literal rejects, so the token falls back), `num_us_digit` (a `_` not followed by a digit: the full
+  scanner takes it too, so it is a correct extension left out on purpose) and `sec_field` (the
+  section a header token carries is `current_section` after `update_section_context` has moved it,
+  the same value). The campaign ran before the last three edits (the doc comment and `#[inline]` of
+  `parse_plain_decimal` put back where they belong, an unused variable, and the `DoubleSeparated`
+  arm of `to_tokens`, which now calls `number`): the mutant `tok_dbl_nostrip` was written for the arm
+  that no longer exists, and the new arm is covered by the tests and the oracle, not by a mutant.
+- **Not measured.** Wall-clock for this step. Hex-heavy inputs: the repo's files have ten hex numbers,
+  so the gain on files such as the owner's `mxui` and `msx` is not measured; the bench takes its
+  inputs from code, and logos has no rule for constructors. Instruction counts without
+  `fast-lexer`. Still stored as `Rich`: raw content blocks, every unterminated block comment,
+  backtick string or `$` string, numbers of the shapes left to the full scanner (an exponent with no
+  digit, an `_` anywhere but between digits), and every error.

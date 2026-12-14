@@ -255,6 +255,40 @@ const POW10: [f64; 23] = [
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 ];
 
+/// Digits, then any number of a single `_` between two digits and more digits: `(end, has `_`)`,
+/// `None` when there is no digit at `p`. The plain case is one loop and one comparison. A free
+/// function with `#[inline(always)]` because a closure here was compiled as a call of its own.
+#[inline(always)]
+fn digit_run(bytes: &[u8], mut p: usize) -> Option<(usize, bool)> {
+    let len  = bytes.len();
+    let from = p;
+    while p < len && DIGIT[bytes[p] as usize] { p += 1; }
+    if p == from { return None; }
+    let mut underscore = false;
+    while p + 1 < len && bytes[p] == b'_' && DIGIT[bytes[p + 1] as usize] {
+        underscore = true;
+        p += 1;
+        while p < len && DIGIT[bytes[p] as usize] { p += 1; }
+    }
+    Some((p, underscore))
+}
+
+/// The end of the digits at `p`, `None` when there is none.
+#[inline(always)]
+fn digits_from(bytes: &[u8], mut p: usize) -> Option<usize> {
+    let from = p;
+    while p < bytes.len() && DIGIT[bytes[p] as usize] { p += 1; }
+    if p > from { Some(p) } else { None }
+}
+
+/// Remembers that the section `name` was met, once: `create_metadata_compact` lists them, in this
+/// order, so it does not have to look at every token for them. The list is a local of
+/// `tokenize_compact` and not a field of `Tokenizer`: one more field moved the full scanner's own
+/// loop by 0.5 percent of its instructions.
+fn log_section(seen: &mut Vec<String>, name: &str) {
+    if !seen.iter().any(|s| s == name) { seen.push(name.to_string()); }
+}
+
 /// Parses `[-]digits.digits` to the same `f64` that `str::parse::<f64>` returns, or `None` when
 /// that cannot be done with a single floating point operation.
 ///
@@ -912,6 +946,10 @@ impl<'src> Tokenizer<'src> {
         )))
     }
 
+    /// Inlined on purpose: `scan_compact_section` is a second caller, and without the attribute the
+    /// compiler stops inlining this into `scan_token`, which made the full scanner 0.5 percent more
+    /// instructions (a call in its loop).
+    #[inline(always)]
     fn try_scan_section_keyword(&self, state: &mut TokenizerState) -> Option<Token> {
         let start_pos    = state.position;
         let start_line   = state.line;
@@ -2113,6 +2151,7 @@ impl<'src> Tokenizer<'src> {
         let mut recovery_attempts   = 0usize;
         let mut last_error_position = usize::MAX;
         let mut rich: Vec<Token> = Vec::new();
+        let mut sections_seen: Vec<String> = Vec::new();
         self.raw_pool.reserve_exact(self.estimated_tokens);
 
         loop {
@@ -2129,7 +2168,8 @@ impl<'src> Tokenizer<'src> {
                 continue;
             }
             if !self.compact_slow_path(
-                &mut state, &mut rich, &mut recovery_attempts, &mut last_error_position, line, column, section,
+                &mut state, &mut rich, &mut sections_seen, &mut recovery_attempts, &mut last_error_position,
+                line, column, section,
             ) {
                 break;
             }
@@ -2141,7 +2181,7 @@ impl<'src> Tokenizer<'src> {
             line: state.line as u32, column: state.column as u32,
         });
 
-        let metadata = self.create_metadata_compact(&rich);
+        let metadata = self.create_metadata_compact(&rich, sections_seen);
         CompactTokens {
             tokens:                self.raw_pool,
             metadata,
@@ -2154,8 +2194,10 @@ impl<'src> Tokenizer<'src> {
     }
 
     /// Everything `tokenize_compact` does for a token that `scan_compact` refused: a string with an
-    /// escape, a number with a suffix, an exponent or the shape of a date or a timestamp, or a hex
-    /// color (all scanned here, compactly), or the full scanner's token (stored as a
+    /// escape, a number with a suffix, an exponent or the shape of a date or a timestamp, a hex
+    /// color, a block comment, a backtick string, a `$` string where the section allows one, a hex or
+    /// binary number, a number with separators or too long for the plain scanner, a prefixed
+    /// constructor, or a section header (all scanned here, compactly), or the full scanner's token (stored as a
     /// [`RawKind::Rich`] entry), with the full scanner's error handling and recovery. Returns
     /// `false` when tokenization has to stop.
     ///
@@ -2168,6 +2210,7 @@ impl<'src> Tokenizer<'src> {
         &mut self,
         state: &mut TokenizerState,
         rich: &mut Vec<Token>,
+        sections_seen: &mut Vec<String>,
         recovery_attempts: &mut usize,
         last_error_position: &mut usize,
         line: usize,
@@ -2175,13 +2218,30 @@ impl<'src> Tokenizer<'src> {
         section: SectionId,
     ) -> bool {
         let first = self.input[state.position];
+        if first == b'@' && self.scan_compact_section(state, sections_seen, line, column) {
+            *recovery_attempts = 0;
+            return true;
+        }
         let compact = match first {
-            b'"' | b'\'' => self.scan_compact_escaped_string(state),
             b'0'..=b'9'  => self.scan_compact_number_forms(state),
+            b'"' | b'\'' => self.scan_compact_escaped_string(state),
+            b'#' => Some(self.scan_compact_hex_color(state)),
             b'-' if self.input.get(state.position + 1).map_or(false, |&d| DIGIT[d as usize]) => {
                 self.scan_compact_number_forms(state)
             }
-            b'#' => Some(self.scan_compact_hex_color(state)),
+            b'b' | b't' | b'r'
+                if self.input.get(state.position + 1) == Some(&b':')
+                    && self.input.get(state.position + 2) == Some(&b'(') =>
+            {
+                Some(self.scan_compact_constructor(state))
+            }
+            b'/' if self.input.get(state.position + 1) == Some(&b'*') => self.scan_compact_block_comment(state),
+            b'`' => self.scan_compact_raw_string(state),
+            b'$' if self.is_advanced_section()
+                && matches!(self.input.get(state.position + 1), Some(b'"' | b'\'')) =>
+            {
+                self.scan_compact_interpolated_string(state)
+            }
             _    => None,
         };
         if let Some((kind, start, end)) = compact {
@@ -2194,6 +2254,7 @@ impl<'src> Tokenizer<'src> {
             Ok(Some(token)) => {
                 *recovery_attempts = 0;
                 self.update_section_context(&token);
+                if let Some(name) = token.token_type.get_section_context() { log_section(sections_seen, name); }
                 self.raw_pool.push(RawToken {
                     kind: RawKind::Rich, section: token.section,
                     start: rich.len() as u32, end: 0,
@@ -2236,8 +2297,8 @@ impl<'src> Tokenizer<'src> {
 
     /// The metadata `create_metadata` would build from the finished stream. Only the full scanner
     /// can produce a section token, so the section list comes from `rich` alone.
-    fn create_metadata_compact(&self, rich: &[Token]) -> TokenizationMetadata {
-        let mut sections: Vec<String> = Vec::new();
+    fn create_metadata_compact(&self, rich: &[Token], sections_seen: Vec<String>) -> TokenizationMetadata {
+        let mut sections: Vec<String> = sections_seen;
         for token in rich {
             if let Some(s) = token.token_type.get_section_context() {
                 let owned = s.to_string();
@@ -2406,6 +2467,99 @@ impl<'src> Tokenizer<'src> {
         }
     }
 
+    /// A `/* ... */` comment at `state.position`, when its end is in the input; `None` (with `state`
+    /// untouched) for an unterminated one, which the full scanner reports. The span is the text
+    /// between the delimiters, as the full scanner's comment token has it, and the kind is
+    /// [`RawKind::Comment`], the same as for `//`. The search for `*/` starts after the `/*`, so
+    /// `/*/` is not a comment that ends where it starts.
+    ///
+    /// The line grows by the newlines of the text. After a newline the column is the distance from
+    /// the last one to the end of the closing delimiter, plus one; with none it grows by the text
+    /// and the four delimiter bytes. Both are `scan_multi_line_comment`'s.
+    #[inline(never)]
+    fn scan_compact_block_comment(&self, state: &mut TokenizerState) -> Option<(RawKind, u32, u32)> {
+        let bytes   = self.input;
+        let content = state.position + 2;
+        let end     = content + memchr::memmem::find(&bytes[content..], b"*/")?;
+        let body    = &bytes[content..end];
+        match memchr::memrchr(b'\n', body) {
+            Some(last) => {
+                state.line  += memchr::memchr_iter(b'\n', body).count();
+                state.column = end - (content + last) + 2;
+            }
+            None => state.column += (end - content) + 4,
+        }
+        state.position = end + 2;
+        Some((RawKind::Comment, content as u32, end as u32))
+    }
+
+    /// A backtick string at `state.position`, when its closing backtick is in the input; `None`
+    /// (with `state` untouched) for an unterminated one. No escape is processed and a newline is
+    /// allowed, so the text is the span as it is and the kind is [`RawKind::String`], the same as
+    /// for `"..."`. Line and column as for a block comment, with one delimiter byte on each side.
+    #[inline(never)]
+    fn scan_compact_raw_string(&self, state: &mut TokenizerState) -> Option<(RawKind, u32, u32)> {
+        let bytes   = self.input;
+        let content = state.position + 1;
+        let end     = content + memchr::memchr(b'`', &bytes[content..])?;
+        let body    = &bytes[content..end];
+        match memchr::memrchr(b'\n', body) {
+            Some(last) => {
+                state.line  += memchr::memchr_iter(b'\n', body).count();
+                state.column = end - (content + last) + 1;
+            }
+            None => state.column += (end - content) + 2,
+        }
+        state.position = end + 1;
+        Some((RawKind::String, content as u32, end as u32))
+    }
+
+    /// A `$"..."` or `$'...'` string at `state.position` (the caller checked the section and the
+    /// quote), when its closing quote is in the input; `None` (with `state` untouched) when it is
+    /// not, and for a backslash at the very end: the full scanner's end of input, with its checks.
+    /// The span is the raw text between the quotes. The end is the first quote outside braces: a
+    /// backslash and the byte after it are skipped as a pair, `{` opens a level, and `}` closes one
+    /// if there is one. `CompactTokens::to_tokens` builds the text from the span.
+    ///
+    /// A newline is allowed, and counts as in `scan_interpolated_string` (which advances over every
+    /// byte): the line grows by the newlines of the text, and after the last one the column is the
+    /// distance from it to the closing quote, plus one; with none it grows by the text and the three
+    /// delimiter bytes.
+    #[inline(never)]
+    fn scan_compact_interpolated_string(&self, state: &mut TokenizerState) -> Option<(RawKind, u32, u32)> {
+        let bytes   = self.input;
+        let len     = bytes.len();
+        let quote   = bytes[state.position + 1];
+        let content = state.position + 2;
+        let mut depth = 0u32;
+        let mut pos = content;
+        loop {
+            if pos >= len { return None; }
+            let b = bytes[pos];
+            if b == quote && depth == 0 { break; }
+            match b {
+                b'{'  => depth += 1,
+                b'}'  => depth = depth.saturating_sub(1),
+                b'\\' => {
+                    if pos + 1 >= len { return None; }
+                    pos += 1;
+                }
+                _ => {}
+            }
+            pos += 1;
+        }
+        let body = &bytes[content..pos];
+        match memchr::memrchr(b'\n', body) {
+            Some(last) => {
+                state.line  += memchr::memchr_iter(b'\n', body).count();
+                state.column = pos - (content + last) + 1;
+            }
+            None => state.column += (pos - content) + 3,
+        }
+        state.position = pos + 1;
+        Some((RawKind::InterpolatedString, content as u32, pos as u32))
+    }
+
     /// A hex color at `state.position` (a `#`): the `#` and up to eight hex digits, exactly the
     /// full scanner's `scan_hex_color` (which has no failure case, so this has none either).
     #[inline(never)]
@@ -2422,33 +2576,55 @@ impl<'src> Tokenizer<'src> {
     }
 
     /// The numbers `scan_compact_number` refuses because a byte after the digits continues them,
-    /// when they have one of the plain shapes below; `None` (with `state` untouched) for the rest,
-    /// which the full scanner reads. `state.position` is a digit, or a `-` and then a digit.
+    /// or because they are too long, when they have one of the shapes below; `None` (with `state`
+    /// untouched) for the rest, which the full scanner reads. `state.position` is a digit, or a `-`
+    /// and then a digit.
     ///
+    /// - `0x` and `0b`: see `scan_compact_radix`.
     /// - `[-]digits[.digits]f` or `F`: a [`RawKind::Float`]. The span is the number, the suffix is
     ///   the byte after it. The full scanner takes the suffix whatever follows it.
     /// - `[-]digits[.digits]e[+-]digits` (an `E` too), alone or followed by `f`: a
     ///   [`RawKind::ScientificNotation`], or a `Float` with the suffix. An exponent with no digit is
     ///   an error in the full scanner, and a `_` or a `-` after the exponent goes on into an
     ///   underscore separator or a date there: both are left to it.
+    /// - `[-]digits` and `L` or `l` (not followed by a letter, a digit or `_`): a
+    ///   [`RawKind::Long`]; the suffix is the byte after the span. Without the suffix, an integer
+    ///   that has `_` separators or ten digits or more is a [`RawKind::IntegerWide`] when it fits
+    ///   an `i32` and a `Long` when it fits an `i64`; one that fits neither is an error in the
+    ///   full scanner. A decimal with separators is a [`RawKind::DoubleSeparated`].
     /// - `digits-digits-digits`, with a `T` and a time after it or without: a date or a timestamp
     ///   (see `scan_compact_date`).
+    ///
+    /// A `_` is taken only between two digits, in the integer part or the fraction; the full scanner
+    /// takes it anywhere, and every other place is `None` here.
     #[inline(never)]
     fn scan_compact_number_forms(&self, state: &mut TokenizerState) -> Option<(RawKind, u32, u32)> {
         let bytes = self.input;
         let len   = bytes.len();
         let start = state.position;
+        if bytes[start] == b'0' {
+            match bytes.get(start + 1) {
+                Some(b'x') | Some(b'X') => return self.scan_compact_radix(state, 16),
+                Some(b'b') | Some(b'B') => return self.scan_compact_radix(state, 2),
+                _ => {}
+            }
+        }
         let negative = bytes[start] == b'-';
-        let mut pos = start + negative as usize;
-        let digits_start = pos;
-        while pos < len && DIGIT[bytes[pos] as usize] { pos += 1; }
-        if pos == digits_start { return None; }
+        let (mut pos, mut underscore) = digit_run(bytes, start + negative as usize)?;
         if !negative && bytes.get(pos) == Some(&b'-') {
+            if underscore { return None; }
             return self.scan_compact_date(state, pos);
         }
+        if bytes.get(pos) == Some(&b'_') { return None; }
+        let mut has_dot = false;
         if pos + 1 < len && bytes[pos] == b'.' && DIGIT[bytes[pos + 1] as usize] {
-            pos += 1;
-            while pos < len && DIGIT[bytes[pos] as usize] { pos += 1; }
+            let (p, fraction_underscore) = digit_run(bytes, pos + 1)?;
+            pos = p;
+            underscore |= fraction_underscore;
+            has_dot = true;
+            // a `_` or a `-` after the fraction goes on in the full scanner: into a separator, or
+            // into the first dash of a date
+            if bytes.get(pos) == Some(&b'_') || (!negative && bytes.get(pos) == Some(&b'-')) { return None; }
         }
         let mut exponent = false;
         if pos < len && (bytes[pos] == b'e' || bytes[pos] == b'E') {
@@ -2461,19 +2637,131 @@ impl<'src> Tokenizer<'src> {
             pos = p;
             exponent = true;
         }
-        match bytes.get(pos) {
+        let kind = match bytes.get(pos) {
             Some(b'f') | Some(b'F') => {
                 state.position = pos + 1;
                 state.column  += pos + 1 - start;
-                Some((RawKind::Float, start as u32, pos as u32))
+                return Some((RawKind::Float, start as u32, pos as u32));
             }
-            _ if exponent => {
-                state.position = pos;
-                state.column  += pos - start;
-                Some((RawKind::ScientificNotation, start as u32, pos as u32))
+            _ if exponent => RawKind::ScientificNotation,
+            Some(b'L') | Some(b'l') if !has_dot && !self.is_ident_cont_at(pos + 1) => {
+                self.parse_decimal_span::<i64>(start, pos)?;
+                state.position = pos + 1;
+                state.column  += pos + 1 - start;
+                return Some((RawKind::Long, start as u32, pos as u32));
             }
-            _ => None,
+            _ if has_dot => {
+                if !underscore { return None; }
+                RawKind::DoubleSeparated
+            }
+            _ => {
+                if !underscore && pos - (start + negative as usize) <= 9 { return None; }
+                if self.parse_decimal_span::<i32>(start, pos).is_some() {
+                    RawKind::IntegerWide
+                } else {
+                    self.parse_decimal_span::<i64>(start, pos)?;
+                    RawKind::Long
+                }
+            }
+        };
+        state.position = pos;
+        state.column  += pos - start;
+        Some((kind, start as u32, pos as u32))
+    }
+
+    /// The decimal number `start..end` without its `_`, parsed as a `T`; `None` when it does not
+    /// parse (the full scanner then reports an invalid number).
+    fn parse_decimal_span<T: std::str::FromStr>(&self, start: usize, end: usize) -> Option<T> {
+        let text = self.slice_at(start, end - start);
+        if text.contains('_') { text.replace('_', "").parse().ok() } else { text.parse().ok() }
+    }
+
+    /// `0x` or `0b` (`radix` 16 or 2) at `state.position`: the digits, `_` anywhere among them, and
+    /// an `L` or `l` that no identifier character follows. `None` (with `state` untouched) when the
+    /// digits do not make a value that fits an `i64`, which includes none at all: the full scanner
+    /// reports those. The span is the digits after the prefix, `_` included, without the suffix;
+    /// `to_tokens` strips the `_` and gives an `Integer` when the value fits an `i32` (and there is
+    /// no suffix) and a `Long` otherwise, as `scan_hex_literal` and `scan_binary_literal` do.
+    #[inline(never)]
+    fn scan_compact_radix(&self, state: &mut TokenizerState, radix: u32) -> Option<(RawKind, u32, u32)> {
+        let bytes  = self.input;
+        let len    = bytes.len();
+        let start  = state.position;
+        let digits = start + 2;
+        let mut pos = digits;
+        if radix == 16 {
+            while pos < len && (HEX_DIGIT[bytes[pos] as usize] || bytes[pos] == b'_') { pos += 1; }
+        } else {
+            while pos < len && matches!(bytes[pos], b'0' | b'1' | b'_') { pos += 1; }
         }
+        let long = matches!(bytes.get(pos), Some(b'L' | b'l')) && !self.is_ident_cont_at(pos + 1);
+        let text = self.slice_at(digits, pos - digits);
+        let valid = if text.contains('_') {
+            i64::from_str_radix(&text.replace('_', ""), radix)
+        } else {
+            i64::from_str_radix(text, radix)
+        };
+        valid.ok()?;
+        let kind = match (radix, long) {
+            (16, false) => RawKind::HexInteger,
+            (16, true)  => RawKind::HexLong,
+            (_, false)  => RawKind::BinaryInteger,
+            (_, true)   => RawKind::BinaryLong,
+        };
+        let end = pos + long as usize;
+        state.position = end;
+        state.column  += end - start;
+        Some((kind, digits as u32, pos as u32))
+    }
+
+    /// A prefixed constructor (`b:(`, `t:(` or `r:(`) at `state.position`: the token is the two
+    /// bytes `b:`, `t:` or `r:` (the `(` is the next token), and the scanner records it in
+    /// `prefixed_constructors_found` exactly as `scan_prefixed_constructor` does, because the
+    /// metadata counts them.
+    #[inline(never)]
+    fn scan_compact_constructor(&mut self, state: &mut TokenizerState) -> (RawKind, u32, u32) {
+        let start  = state.position;
+        let prefix = self.input[start] as char;
+        let (kind, constructor_type) = match prefix {
+            'b' => (RawKind::BlobConstructor,  "BLOB_CONSTRUCTOR"),
+            't' => (RawKind::TupleConstructor, "TUPLE_CONSTRUCTOR"),
+            _   => (RawKind::RegexConstructor, "REGEX_CONSTRUCTOR"),
+        };
+        self.prefixed_constructors_found.push(PrefixedConstructorInfo {
+            constructor_type: constructor_type.to_string(),
+            prefix:           prefix.to_string(),
+            line:             state.line,
+            column:           state.column,
+            section:          self.current_section,
+        });
+        state.position += 2;
+        state.column   += 2;
+        (kind, start as u32, (start + 2) as u32)
+    }
+
+    /// A section header (`@DATA`, `@quickfuncs`, ...) at `state.position`, when
+    /// `try_scan_section_keyword` finds one; `false` (with `state` untouched) when it does not. The
+    /// token is a [`RawKind::Section`] whose `section` is the section it opens, which is what
+    /// `to_tokens` builds the token type from, and the scanner moves `current_section` as it does
+    /// for a stored token.
+    #[inline(never)]
+    fn scan_compact_section(
+        &mut self,
+        state: &mut TokenizerState,
+        sections_seen: &mut Vec<String>,
+        line: usize,
+        column: usize,
+    ) -> bool {
+        let start = state.position;
+        let Some(token) = self.try_scan_section_keyword(state) else { return false; };
+        self.update_section_context(&token);
+        if let Some(name) = token.token_type.get_section_context() { log_section(sections_seen, name); }
+        self.raw_pool.push(RawToken {
+            kind: RawKind::Section, section: token.section,
+            start: start as u32, end: state.position as u32,
+            line: line as u32, column: column as u32,
+        });
+        true
     }
 
     /// `digits-digits-digits` (the first group ended at `first_dash`, and the number does not start
@@ -2488,33 +2776,27 @@ impl<'src> Tokenizer<'src> {
     #[inline(never)]
     fn scan_compact_date(&self, state: &mut TokenizerState, first_dash: usize) -> Option<(RawKind, u32, u32)> {
         let bytes = self.input;
-        let len   = bytes.len();
         let start = state.position;
-        let digits = |mut p: usize| -> Option<usize> {
-            let from = p;
-            while p < len && DIGIT[bytes[p] as usize] { p += 1; }
-            if p > from { Some(p) } else { None }
-        };
-        let mut pos = digits(first_dash + 1)?;
+        let mut pos = digits_from(bytes, first_dash + 1)?;
         if bytes.get(pos) != Some(&b'-') { return None; }
-        pos = digits(pos + 1)?;
+        pos = digits_from(bytes, pos + 1)?;
         if bytes.get(pos) != Some(&b'T') {
             state.position = pos;
             state.column  += pos - start;
             return Some((RawKind::Date, start as u32, pos as u32));
         }
-        pos = digits(pos + 1)?;
+        pos = digits_from(bytes, pos + 1)?;
         if bytes.get(pos) != Some(&b':') { return None; }
-        pos = digits(pos + 1)?;
+        pos = digits_from(bytes, pos + 1)?;
         if bytes.get(pos) != Some(&b':') { return None; }
-        pos = digits(pos + 1)?;
-        if bytes.get(pos) == Some(&b'.') { pos = digits(pos + 1)?; }
+        pos = digits_from(bytes, pos + 1)?;
+        if bytes.get(pos) == Some(&b'.') { pos = digits_from(bytes, pos + 1)?; }
         match bytes.get(pos) {
             Some(b'Z') => pos += 1,
             Some(b'+') | Some(b'-') => {
-                pos = digits(pos + 1)?;
+                pos = digits_from(bytes, pos + 1)?;
                 if bytes.get(pos) != Some(&b':') { return None; }
-                pos = digits(pos + 1)?;
+                pos = digits_from(bytes, pos + 1)?;
                 if matches!(bytes.get(pos), Some(b':' | b'+' | b'-' | b'T' | b'.' | b'Z')) { return None; }
             }
             Some(b'T') | Some(b'.') => return None,

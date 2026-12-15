@@ -20,11 +20,29 @@ name: Lexer throughput (DixScript vs logos)
 #   * `lexer_throughput` (benches/lexer_throughput.rs), optional: the existing suite, so a number
 #     from here can be set next to the table the bench publisher produces.
 #
+# Which machines (input `runners`, default `linux-x64`, which is what this workflow always did):
+#   linux-x64      ubuntu-latest      4 vCPU, whatever x64 CPU the pool hands out (AMD EPYC or Intel Xeon)
+#   linux-arm64    ubuntu-24.04-arm   4 vCPU, Arm (runs the NEON path of Tokenizer/platform)
+#   windows-x64    windows-latest     4 vCPU
+#   windows-arm64  windows-11-arm     4 vCPU, Arm
+#   macos-arm64    macos-latest       3 vCPU, Apple M1
+#   macos-x64      macos-15-intel     4 vCPU, Intel
+#   all            the six above
+# Several can be listed, separated by commas or spaces: `linux-x64,linux-arm64,macos-arm64`. All of
+# them are free and unlimited for a public repository. The legs run side by side, one job each, and
+# one failing does not stop the others. `repeat` runs every chosen runner 2 or 3 times: each run
+# gets a fresh machine, which is how the x64 Linux pool shows more than one CPU model.
+#
+# When more than one leg runs, the last job (`compare`) downloads their results and writes one
+# report with every ratio for every runner, the median and the spread
+# (scripts/lexer_throughput_compare.py). That script must be in the commit being run.
+#
 # logos is a dev-dependency of the dixscript crate at 0.15.x (see dixscript/Cargo.toml: 0.16 needs
 # Rust 1.80 and the MSRV job runs 1.75). Nothing here changes the crate's Rust version.
 #
 # Shared runners are noisy. Compare numbers from one run with each other; across runs, look at the
-# DixScript / logos ratio columns, which move much less than the absolute figures do.
+# DixScript / logos ratio columns, which move much less than the absolute figures do, or at the
+# comparison job's median and spread.
 on:
   workflow_dispatch:
     inputs:
@@ -49,18 +67,88 @@ on:
         required: false
         default: false
         type: boolean
+      runners:
+        description: 'Runners, comma separated: linux-x64, linux-arm64, windows-x64, windows-arm64, macos-arm64, macos-x64, or all'
+        required: false
+        default: 'linux-x64'
+        type: string
+      repeat:
+        description: 'Run each chosen runner this many times (a fresh machine each time)'
+        required: false
+        default: '1'
+        type: choice
+        options: ['1', '2', '3']
 
 permissions:
   contents: read
 
 jobs:
-  lexer-throughput:
+  plan:
+    name: Plan the legs
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - id: plan
+        env:
+          RUNNERS: ${{ github.event.inputs.runners }}
+          REPEAT: ${{ github.event.inputs.repeat }}
+        run: |
+          set -euo pipefail
+          wanted="${RUNNERS:-linux-x64}"
+          wanted="${wanted//,/ }"
+          repeat="${REPEAT:-1}"
+          case "$repeat" in 1|2|3) ;; *) echo "repeat must be 1, 2 or 3, not '$repeat'" >&2; exit 1 ;; esac
+          chosen=""
+          for item in $wanted; do
+            case "$item" in
+              all) chosen="$chosen linux-x64 linux-arm64 windows-x64 windows-arm64 macos-arm64 macos-x64" ;;
+              linux-x64|linux-arm64|windows-x64|windows-arm64|macos-arm64|macos-x64) chosen="$chosen $item" ;;
+              *) echo "unknown runner '$item'" >&2; exit 1 ;;
+            esac
+          done
+          [ -n "$chosen" ] || { echo "no runner chosen" >&2; exit 1; }
+          legs=""
+          for name in $(printf '%s\n' $chosen | sort -u); do
+            case "$name" in
+              linux-x64)     label="ubuntu-latest" ;;
+              linux-arm64)   label="ubuntu-24.04-arm" ;;
+              windows-x64)   label="windows-latest" ;;
+              windows-arm64) label="windows-11-arm" ;;
+              macos-arm64)   label="macos-latest" ;;
+              macos-x64)     label="macos-15-intel" ;;
+            esac
+            for attempt in $(seq 1 "$repeat"); do
+              legs="${legs}$(jq -nc --arg name "$name" --arg label "$label" --argjson attempt "$attempt" '{name: $name, label: $label, attempt: $attempt}')"$'\n'
+            done
+          done
+          matrix="$(printf '%s' "$legs" | jq -sc '{include: .}')"
+          count="$(printf '%s' "$legs" | jq -s 'length')"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          echo "$count leg(s): $matrix"
+
+  lexer-throughput:
+    name: ${{ matrix.name }} #${{ matrix.attempt }}
+    needs: plan
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
 
       - uses: actions/cache@v4
         with:
@@ -68,9 +156,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ubuntu-latest-lexer-bench-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ matrix.name }}-lexer-bench-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ubuntu-latest-lexer-bench-
+            ${{ matrix.name }}-lexer-bench-
 
       - name: Pick the feature set
         id: features
@@ -78,6 +166,52 @@ jobs:
           FAST: ${{ github.event.inputs.fast_lexer }}
         run: |
           if [ "${FAST:-true}" = "true" ]; then echo "flags=--features fast-lexer" >> "$GITHUB_OUTPUT"; else echo "flags=" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Describe the runner
+        id: runner
+        env:
+          LEG: ${{ matrix.name }}
+          LABEL: ${{ matrix.label }}
+          ATTEMPT: ${{ matrix.attempt }}
+          FLAGS: ${{ steps.features.outputs.flags }}
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              CPU="$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2 | xargs || true)"
+              [ -n "$CPU" ] || CPU="$(lscpu 2>/dev/null | sed -n 's/^Model name:[[:space:]]*//p' | head -n1 || true)"
+              CORES="$(nproc)" ;;
+            macOS)
+              CPU="$(sysctl -n machdep.cpu.brand_string)"
+              CORES="$(sysctl -n hw.ncpu)" ;;
+            Windows)
+              CPU="$(powershell.exe -NoProfile -Command "(Get-CimInstance Win32_Processor | Select-Object -First 1).Name" | tr -d '\r' || true)"
+              CORES="${NUMBER_OF_PROCESSORS:-0}" ;;
+            *)
+              CPU="unknown"; CORES=0 ;;
+          esac
+          [ -n "$CPU" ] || CPU="unknown"
+          export CPU CORES RUSTC_VERSION="$(rustc --version)"
+          python - <<'PY'
+          import json, os
+          info = {
+              "name": os.environ["LEG"],
+              "label": os.environ["LABEL"],
+              "attempt": int(os.environ["ATTEMPT"]),
+              "os": os.environ.get("RUNNER_OS", ""),
+              "arch": os.environ.get("RUNNER_ARCH", ""),
+              "cpu": os.environ["CPU"],
+              "vcpus": int(os.environ["CORES"]),
+              "rustc": os.environ["RUSTC_VERSION"],
+              "features": os.environ.get("FLAGS", ""),
+              "run_number": os.environ.get("GITHUB_RUN_NUMBER", ""),
+              "sha": os.environ.get("GITHUB_SHA", ""),
+          }
+          with open("runner.json", "w", encoding="utf-8") as handle:
+              json.dump(info, handle, indent=2)
+          PY
+          echo "cpu=$CPU" >> "$GITHUB_OUTPUT"
+          echo "cores=$CORES" >> "$GITHUB_OUTPUT"
+          echo "Runner: $LEG #$ATTEMPT ($LABEL): $CORES vCPU, $CPU"
 
       - name: Parity check (both lexers find the same tokens)
         run: cargo test --locked -p dixscript ${{ steps.features.outputs.flags }} --test lexer_logos_parity --release
@@ -102,22 +236,60 @@ jobs:
           cargo bench --locked -p dixscript ${{ steps.features.outputs.flags }} --bench lexer_throughput 2>&1 | tee lexer-throughput-raw.txt
 
       - name: Summarise
+        env:
+          LEG: ${{ matrix.name }}
+          ATTEMPT: ${{ matrix.attempt }}
+          CPU: ${{ steps.runner.outputs.cpu }}
+          CORES: ${{ steps.runner.outputs.cores }}
         run: |
           {
+            echo "Leg: $LEG #$ATTEMPT"
+            echo
             echo "Features: ${{ steps.features.outputs.flags }}"
-            echo "Rust: $(rustc --version)  |  runner: $(nproc) vCPU, $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs)"
+            echo "Rust: $(rustc --version)  |  runner: $CORES vCPU, $CPU"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
-          python3 scripts/lexer_throughput_summary.py target/criterion --out lexer-throughput
+          python scripts/lexer_throughput_summary.py target/criterion --out lexer-throughput
 
       - name: Upload results
         uses: actions/upload-artifact@v4
         with:
-          name: lexer-throughput-${{ github.run_number }}
+          name: lexer-throughput-${{ github.run_number }}-${{ matrix.name }}-${{ matrix.attempt }}
           path: |
+            runner.json
             lexer-throughput.md
             lexer-throughput.json
             lexer-vs-logos-raw.txt
             lexer-throughput-raw.txt
             target/criterion/lexer_vs_logos_meta.json
+          if-no-files-found: ignore
+
+  compare:
+    name: Compare the runners
+    needs: [plan, lexer-throughput]
+    # Runs when some legs failed (their results are missing from the tables), and only when there is
+    # more than one leg to compare.
+    if: ${{ always() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.count) > 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lexer-throughput-${{ github.run_number }}-*
+          path: legs
+
+      - name: Put the runners side by side
+        env:
+          EXPECTED: ${{ needs.plan.outputs.count }}
+        run: python3 scripts/lexer_throughput_compare.py legs --out cross-runner --expected "$EXPECTED"
+
+      - name: Upload the comparison
+        uses: actions/upload-artifact@v4
+        with:
+          name: cross-runner-${{ github.run_number }}
+          path: |
+            cross-runner.md
+            cross-runner.json
           if-no-files-found: ignore

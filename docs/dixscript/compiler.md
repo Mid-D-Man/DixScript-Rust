@@ -3067,7 +3067,15 @@ cases the compact scanner decides for itself. 31 tests.
   functions still render.
 - **Workflow.** `.github/workflows/lexer-throughput.yml` (manual) runs the parity test, the bench, the
   existing `lexer_throughput` bench when asked, and writes the tables to the run summary and an
-  artifact. `lexer_vs_logos` is also a target of `scripts/run_benches.py` and a choice of the bench
+  artifact. The `runners` input chooses the machines (`linux-x64`, the default, `linux-arm64`,
+  `windows-x64`, `windows-arm64`, `macos-arm64`, `macos-x64`, or `all`) and `repeat` (1 to 3) runs each
+  one again on a fresh machine: one job per leg, and the shared x64 Linux pool hands out different
+  CPUs (run 9, three repeats: an Intel Xeon Platinum 8573C, an AMD EPYC 9V74 and an EPYC 7763). When
+  more than one leg ran, a last job runs `scripts/lexer_throughput_compare.py`, which puts every
+  ratio for every machine in one report with the median and the spread. The absolute MB/s of a run
+  depend on the machine and the ratios move much less, but not by nothing: compact / logos (spans) on
+  `elements_database` was 0.94, 1.07 and 1.20 on those three CPUs, so a change smaller than the
+  spread needs more than one run to be believed. `lexer_vs_logos` is also a target of `scripts/run_benches.py` and a choice of the bench
   publisher.
 - **logos is a dev-dependency, version 0.15.** logos 0.16 needs Rust 1.80 and the MSRV job runs 1.75;
   0.15.1 declares 1.74 and builds on 1.75 (checked). Only this file and the parity test name the crate.

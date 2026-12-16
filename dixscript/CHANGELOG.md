@@ -148,7 +148,9 @@ Breaking release.
 - **`benches/lexer_vs_logos.rs`, `tests/lexer_logos_parity.rs`, `scripts/lexer_throughput_summary.py` and
   the workflow `lexer-throughput.yml`.** The lexer's throughput next to a `logos` lexer for the same
   tokens, a test that keeps the two finding the same tokens, and a manual workflow that writes MB/s and
-  tokens/s tables. `logos` 0.15 is a new dev-dependency (0.16 needs Rust 1.80; 0.15.1 builds on 1.75).
+  tokens/s tables. `logos` 0.15 is a new dev-dependency (0.16 needs Rust 1.80; 0.15.1 builds on 1.75). The workflow takes
+  a `runners` input (Linux, Windows and macOS, x64 and Arm) and a `repeat` input, runs one job per
+  machine, and `scripts/lexer_throughput_compare.py` lines the machines up in one report.
 
 - **`Tokenizer::tokenize_compact` and `CompactTokens`.** The lexer can return a stream of 20-byte
   `RawToken`s (a kind, a byte span, a line, a column and a section, no text copied, no number parsed)

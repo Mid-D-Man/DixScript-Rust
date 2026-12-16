@@ -91,6 +91,15 @@ the tokens `tokenize` returns.
   tested property, not an intention (`tests/lexer_golden.rs`, `tests/lexer_compact.rs`,
   `tests/lexer_logos_parity.rs`), and it is what lets a consumer move to the compact stream one step at
   a time.
+- **Each arm of `to_tokens` pushes its own token.** The match has one arm per kind. A single push
+  after the match made every arm build a `TokenType` in a temporary and copy it into the vector, and
+  once the rare kinds (hex, long and separated numbers, constructors, sections) had arms of their own
+  that copy cost 10 to 25 percent of the conversion (measurements: the last Fixes entry in this
+  file). `to_tokens` now defines a local macro, `emit!`, that does the push, and every arm calls it;
+  the `Rich` arm pushes the stored token. The match is still exhaustive with no `_` arm, so a new
+  `RawKind` is a compile error here. It is a macro and not a closure because a closure in this lexer
+  compiled as a call. Moving the rare kinds into a `#[inline(never)]` function recovered about half
+  of the loss and a wider hot set recovered none; only dropping the temporary did.
 - **A string with an escape is a span too.** `RawKind::StringEscaped` and `StringSingleEscaped` keep
   the raw text between the quotes, backslashes included (`text_of` returns it as it is). The text the
   string stands for is built when somebody asks: `CompactTokens::string_value` (borrowed for a plain
@@ -5206,3 +5215,74 @@ requires the larger to take less than 7 times as long.
   `fast-lexer`. Still stored as `Rich`: raw content blocks, every unterminated block comment,
   backtick string or `$` string, numbers of the shapes left to the full scanner (an exponent with no
   digit, an `_` anywhere but between digits), and every error.
+
+### Fixes and Problems: `to_tokens` was 10 to 25 percent slower after the rare forms went compact
+
+- **Problem.** After the compact scanner took every form the repo's files use, wall-clock for
+  `CompactTokens::to_tokens` (the route that builds the same tokens as `tokenize`) was 10 to 25
+  percent above the tree from before that work (commit 02d5a9dc), while the instruction count had
+  gone down by 0.2 to 1.4 percent. On CI the route compact plus `to_tokens` was 0.78 to 1.00 of the
+  full scanner. Slice B (the compile pipeline reading the compact stream) builds full tokens with
+  this same work, so the loss had to go first. The arms that run for most tokens were not touched
+  by that work: only arms were added to the same match.
+- **Cause.** Every arm produced a `TokenType` and one `out.push(Token::new(token_type, ...))` after
+  the match copied it into the vector. With about a dozen more arms (string allocation, generic
+  number parsing, radix numbers, constructors, sections) the compiler kept that temporary in a stack
+  slot and copied it for every token, including the plain ones: on `elements_database` 99 percent of
+  the tokens are symbols, identifiers, decimals, integers, strings and comments, and the loss was
+  still 11 percent there, so it is not the work of the rare arms.
+- **Fix.** A local macro `emit!` inside the loop pushes the token, and each arm calls it, so each
+  arm writes its token where it belongs. The `Rich` arm pushes the stored token. No cold function and
+  no `_` arm. Six variants of `to_tokens` were compiled into one binary, run interleaved (rotated
+  each iteration) and compared; `to_tokens` time as a fraction of the unchanged version, best of
+  three processes, over the six inputs below:
+
+  | Variant | Fraction of before |
+  |---|---:|
+  | The 14 common kinds in the hot match, the rest in an `#[inline(never)]` function, shared push | 0.89 to 0.94 |
+  | The kinds the old tree had in the hot match, only the newer ones in a cold function, shared push | 1.00 to 1.01 |
+  | The whole conversion of one token in an `#[inline(never)]` function | 0.91 to 0.97 |
+  | The first variant with `Symbol` and `Identifier` tested before the match | 0.90 to 0.93 |
+  | Per-arm push, rare kinds in a cold function | 0.79 to 0.95 |
+  | Per-arm push, a wider hot set (7 kinds more, or 6 kinds more) | 0.77 to 0.88 |
+  | **Per-arm push, every arm inline (shipped)** | **0.77 to 0.89** |
+
+- **Measured.** Wall-clock, release with LTO off, `fast-lexer`, one shared 1-vCPU machine, best
+  median of three alternating runs, microseconds for `to_tokens` alone, the tree from before the
+  rare forms (02d5a9dc), the tree before this change, and this change:
+
+  | Input | before the rare forms | before this change | this change | compact plus `to_tokens` over full scanner, before and after |
+  |---|---:|---:|---:|---:|
+  | `small_10kb` | 19.1 | 22.1 | 19.0 | 0.79, 0.72 |
+  | `medium_100kb` | 135.8 | 162.8 | 132.8 | 1.01, 0.89 |
+  | `large_1mb` | 1,457 | 1,752 | 1,425 | 0.89, 0.81 |
+  | `elements_database` | 720 | 809 | 688 | 0.94, 0.85 |
+  | `string_heavy` | 185 | 205 | 182 | 1.55, 1.41 |
+  | `quickfuncs_heavy` | 109 | 135 | 115 | 0.87, 0.80 |
+
+  `to_tokens` is 11 to 19 percent faster than before this change, and within 6 percent of the tree
+  from before the rare forms (below it on five inputs, 6 percent above on `quickfuncs_heavy`). The
+  full scanner and `tokenize_compact` did not move (within 3 percent). On `string_heavy`, `to_tokens`
+  alone takes about as long as the whole full scanner: the cost there is building the `String` of
+  every escaped string, which both routes do.
+- **How it was checked.** The 4,290 oracle hashes through `tokenize_compact().to_tokens()` and
+  through `tokenize` equal `oracles/tok_gold.txt`, and `tokexh 4 300000` equals `oracles/exh_old.txt`.
+  The four lexer test files pass (`lexer_compact` 31, `lexer_golden` 1, `lexer_logos_parity` 6,
+  `lexer_fast_paths` 7). The whole suite without `fast-lexer`: 1,194 passed, 0 failed, 9 ignored,
+  and 33 doctests passed, 26 ignored. With `fast-lexer` the same targets passed, except that
+  `dix_data_document` failed in 4 of 13 runs of that target: `Enum.getValues` returns the keys
+  of a `std` `HashMap`, whose order changes from run to run, and the test only skips files whose
+  result differs between two compiles in a row, which two runs agree on by chance for a short array.
+  It has nothing to do with the lexer (nothing outside the tokenizer calls `to_tokens`) and it passed
+  in the other nine runs. Lib warnings 118 and rustdoc warnings 32, as before. 77 guarded mutants (the output
+  of each of the 33 kinds replaced; the radix and long flags, the number kinds, the operator tables,
+  the constructor, date and string kinds; line and column swapped, the section field, the `Rich`
+  entry dropped or doubled, the end of file dropped, and the two lists of the result) and a control
+  run: 75 caught by the oracle, 1 (`hexlong_int`: an `L` hex number as an `Integer`, no file in the
+  corpus has one) caught by `hex_and_binary_numbers`, and 1 not caught: `drop_sc`. `static_calls`
+  is only filled in the testing analysis, where `tokenize_compact` returns the full scanner's result
+  and `to_tokens` passes the list through; no test or oracle input goes through that mode, and that
+  line was not changed here.
+- **Not measured.** Instruction counts for this step. CI (`lexer-throughput.yml`) and the criterion
+  bench. Hex-heavy inputs. Anything on Windows, Arm or macOS. Whether the `quickfuncs_heavy`
+  remainder (6 percent) is layout or work.

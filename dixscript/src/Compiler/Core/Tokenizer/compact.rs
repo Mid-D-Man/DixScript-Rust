@@ -244,60 +244,64 @@ impl<'src> CompactTokens<'src> {
         for t in &self.tokens {
             let (line, column) = (t.line as usize, t.column as usize);
             let (start, end)   = (t.start as usize, t.end as usize);
-            let token_type = match t.kind {
-                RawKind::Symbol       => TokenType::Symbol(self.input[start] as char),
-                RawKind::Identifier   => TokenType::Identifier(TokenText::new(self.slice(start, end))),
-                RawKind::Keyword      => super::lexer::keyword_token(self.slice(start, end))
-                    .expect("a Keyword span is a reserved word"),
-                RawKind::BoolTrue     => TokenType::Bool(true),
-                RawKind::BoolFalse    => TokenType::Bool(false),
-                RawKind::Integer      => TokenType::Integer(parse_small_integer(&self.input[start..end])),
+            // Each arm pushes its own token. One shared push after the match makes every arm build
+            // a `TokenType` in a temporary first and copy it into the vector, which is measurably
+            // slower once the match has many arms. A macro and not a closure: it has to inline.
+            macro_rules! emit {
+                ($token_type:expr) => {
+                    out.push(Token::new($token_type, line, column, t.section))
+                };
+            }
+            match t.kind {
+                RawKind::Symbol       => emit!(TokenType::Symbol(self.input[start] as char)),
+                RawKind::Identifier   => emit!(TokenType::Identifier(TokenText::new(self.slice(start, end)))),
+                RawKind::Keyword      => emit!(super::lexer::keyword_token(self.slice(start, end))
+                    .expect("a Keyword span is a reserved word")),
+                RawKind::BoolTrue     => emit!(TokenType::Bool(true)),
+                RawKind::BoolFalse    => emit!(TokenType::Bool(false)),
+                RawKind::Integer      => emit!(TokenType::Integer(parse_small_integer(&self.input[start..end]))),
                 RawKind::Double       => {
                     let text = self.slice(start, end);
-                    TokenType::Double(parse_plain_decimal(text).unwrap_or_else(|| text.parse().unwrap_or(0.0)))
+                    emit!(TokenType::Double(parse_plain_decimal(text).unwrap_or_else(|| text.parse().unwrap_or(0.0))))
                 }
                 RawKind::InterpolatedString => {
-                    TokenType::InterpolatedString(TokenText::from(self.interpolated_text(start, end)))
+                    emit!(TokenType::InterpolatedString(TokenText::from(self.interpolated_text(start, end))))
                 }
-                RawKind::Float        => TokenType::Float(self.number(start, end)),
-                RawKind::ScientificNotation => TokenType::ScientificNotation(self.number(start, end)),
-                RawKind::Long         => TokenType::Long(self.number(start, end)),
-                RawKind::IntegerWide  => TokenType::Integer(self.number(start, end)),
+                RawKind::Float        => emit!(TokenType::Float(self.number(start, end))),
+                RawKind::ScientificNotation => emit!(TokenType::ScientificNotation(self.number(start, end))),
+                RawKind::Long         => emit!(TokenType::Long(self.number(start, end))),
+                RawKind::IntegerWide  => emit!(TokenType::Integer(self.number(start, end))),
                 // `parse_plain_decimal` returns the `f64` that `parse` does, so this is the same value
                 // without a second caller of it (see the lexer.rs section: a caller moved the full
                 // scanner by 2 percent)
-                RawKind::DoubleSeparated => TokenType::Double(self.number(start, end)),
-                RawKind::HexInteger    => self.radix_token(start, end, 16, false),
-                RawKind::HexLong       => self.radix_token(start, end, 16, true),
-                RawKind::BinaryInteger => self.radix_token(start, end, 2, false),
-                RawKind::BinaryLong    => self.radix_token(start, end, 2, true),
-                RawKind::BlobConstructor  => TokenType::BlobConstructor(String::new()),
-                RawKind::TupleConstructor => TokenType::TupleConstructor(String::new()),
-                RawKind::RegexConstructor => TokenType::RegexConstructor(String::new()),
-                RawKind::Section      => section_token_type(t.section),
-                RawKind::Date         => TokenType::Date(self.slice(start, end).to_string()),
-                RawKind::Timestamp    => TokenType::Timestamp(self.slice(start, end).to_string()),
-                RawKind::HexColor     => TokenType::HexColor(self.slice(start, end).to_string()),
-                RawKind::String       => TokenType::String(TokenText::new(self.slice(start, end))),
-                RawKind::StringSingle => TokenType::StringSingle(TokenText::new(self.slice(start, end))),
-                RawKind::StringEscaped       => TokenType::String(TokenText::from(self.unescape(start, end))),
-                RawKind::StringSingleEscaped => TokenType::StringSingle(TokenText::from(self.unescape(start, end))),
-                RawKind::Comment      => TokenType::Comment(TokenText::new(self.slice(start, end))),
-                RawKind::Operator     => operator_type(&self.input[start..end])
-                    .expect("an Operator span is a two or three character operator"),
-                RawKind::Arith1       => TokenType::ArithmeticOp(match self.input[start] {
+                RawKind::DoubleSeparated => emit!(TokenType::Double(self.number(start, end))),
+                RawKind::HexInteger    => emit!(self.radix_token(start, end, 16, false)),
+                RawKind::HexLong       => emit!(self.radix_token(start, end, 16, true)),
+                RawKind::BinaryInteger => emit!(self.radix_token(start, end, 2, false)),
+                RawKind::BinaryLong    => emit!(self.radix_token(start, end, 2, true)),
+                RawKind::BlobConstructor  => emit!(TokenType::BlobConstructor(String::new())),
+                RawKind::TupleConstructor => emit!(TokenType::TupleConstructor(String::new())),
+                RawKind::RegexConstructor => emit!(TokenType::RegexConstructor(String::new())),
+                RawKind::Section      => emit!(section_token_type(t.section)),
+                RawKind::Date         => emit!(TokenType::Date(self.slice(start, end).to_string())),
+                RawKind::Timestamp    => emit!(TokenType::Timestamp(self.slice(start, end).to_string())),
+                RawKind::HexColor     => emit!(TokenType::HexColor(self.slice(start, end).to_string())),
+                RawKind::String       => emit!(TokenType::String(TokenText::new(self.slice(start, end)))),
+                RawKind::StringSingle => emit!(TokenType::StringSingle(TokenText::new(self.slice(start, end)))),
+                RawKind::StringEscaped       => emit!(TokenType::String(TokenText::from(self.unescape(start, end)))),
+                RawKind::StringSingleEscaped => emit!(TokenType::StringSingle(TokenText::from(self.unescape(start, end)))),
+                RawKind::Comment      => emit!(TokenType::Comment(TokenText::new(self.slice(start, end)))),
+                RawKind::Operator     => emit!(operator_type(&self.input[start..end])
+                    .expect("an Operator span is a two or three character operator")),
+                RawKind::Arith1       => emit!(TokenType::ArithmeticOp(match self.input[start] {
                     b'+' => "+", b'-' => "-", b'*' => "*", b'/' => "/", _ => "%",
-                }),
-                RawKind::Bitwise1     => TokenType::BitwiseOp(match self.input[start] {
+                })),
+                RawKind::Bitwise1     => emit!(TokenType::BitwiseOp(match self.input[start] {
                     b'^' => "^", b'&' => "&", _ => "|",
-                }),
-                RawKind::Rich => {
-                    out.push(rich.next().expect("one stored token per Rich entry").clone());
-                    continue;
-                }
-                RawKind::Eof => TokenType::EndOfFile,
-            };
-            out.push(Token::new(token_type, line, column, t.section));
+                })),
+                RawKind::Rich => out.push(rich.next().expect("one stored token per Rich entry").clone()),
+                RawKind::Eof  => emit!(TokenType::EndOfFile),
+            }
         }
         TokenizationResult {
             tokens: out,

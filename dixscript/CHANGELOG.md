@@ -364,6 +364,15 @@ Breaking release.
   instructions on seven bench inputs and 0.6 percent more on `string_heavy` (release, callgrind,
   `fast-lexer`); `tokenize` is unchanged. Raw content blocks stay on the full scanner. Wall-clock was
   not measured for this step.
+- **`CompactTokens::to_tokens` is 11 to 19 percent faster.** Each arm of the conversion pushes its
+  own token instead of building a `TokenType` that one shared push copies into the vector; that copy
+  had made `to_tokens` 10 to 25 percent slower once hex, long and separated numbers, constructors and
+  section headers went compact. Wall-clock (release, `fast-lexer`, one shared 1-vCPU machine, best
+  median of three alternating runs): `to_tokens` takes 19.0, 132.8, 1,425, 688, 182 and 115
+  microseconds on `small_10kb`, `medium_100kb`, `large_1mb`, `elements_database`, `string_heavy` and
+  `quickfuncs_heavy`, against 22.1, 162.8, 1,752, 809, 205 and 135 before. The tokens are identical
+  (the oracles and the lexer tests); `tokenize` and `tokenize_compact` are unchanged. Not measured on
+  CI, in the criterion bench or by instruction count.
 
 ### Changed
 

@@ -56,7 +56,9 @@ LABELS = {
     "lc_table_all_positions": "table + all positions",
 }
 INPUT_ORDER = ("small_10kb", "medium_100kb", "large_1mb", "elements_database",
-               "string_heavy", "comment_heavy", "quickfuncs_heavy", "whitespace_heavy")
+               "string_heavy", "comment_heavy", "quickfuncs_heavy", "whitespace_heavy", "hex_heavy")
+# What an input without a logos lexer is run with (the drop-in fixtures).
+DIXSCRIPT_ONLY_FUNCTIONS = ["dixscript", "dixscript_compact", "dixscript_compact_to_tokens"]
 
 
 def load_json(path):
@@ -164,12 +166,60 @@ def render(means, sizes, tokens):
     lines.append(note)
     lines.append("")
 
+    only = render_dixscript_only(means, sizes, tokens, order, result)
+    if only:
+        lines.extend(only)
+
     study = render_line_column(means, sizes, order)
     if study:
         report, study_result = study
         lines.extend(report)
         result["line_column_study"] = study_result
     return "\n".join(lines), result
+
+
+def render_dixscript_only(means, sizes, tokens, order, result):
+    """The inputs that have no logos column: the files in benches/fixtures/lexer/.
+
+    They are run with DixScript's three functions only, because logos has no rule for some forms a
+    real file uses (the prefixed constructors). Each one is added to `result` (with "dixscript_only":
+    true) so the cross-runner report has its compact and compact + to_tokens ratios.
+    """
+    names = [n for n in order
+             if n not in result and sizes.get(n) and all(f in means[n] for f in DIXSCRIPT_ONLY_FUNCTIONS)]
+    if not names:
+        return None
+    funcs = DIXSCRIPT_ONLY_FUNCTIONS
+    lines = ["## Inputs without a logos column", "",
+             "Files from `dixscript/benches/fixtures/lexer/`, run with DixScript's three functions only "
+             "(`logos` has no rule for some forms a real file uses). A ratio above 1.0 means the first is faster.",
+             "", "### MB/s", "",
+             "| Input | KB | " + " | ".join(LABELS[f] for f in funcs) + " | compact / DixScript | compact + to_tokens / DixScript |",
+             "|---|---:|" + "---:|" * (len(funcs) + 2)]
+    for name in names:
+        nbytes = sizes[name]
+        speeds = {f: mb_per_s(nbytes, means[name][f]) for f in funcs}
+        r_compact = speeds["dixscript_compact"] / speeds["dixscript"]
+        r_tokens = speeds["dixscript_compact_to_tokens"] / speeds["dixscript"]
+        lines.append(f"| {name} | {nbytes / 1000:,.0f} | " + " | ".join(f"{speeds[f]:,.0f}" for f in funcs) +
+                     f" | {r_compact:.2f} | {r_tokens:.2f} |")
+        result[name] = {"bytes": nbytes, "dixscript_only": True, "mb_per_s": speeds,
+                        "mean_ns": {f: means[name][f] for f in funcs}}
+    lines.append("")
+    with_tokens = [n for n in names if n in tokens and tokens[n].get("dixscript_tokens")]
+    if with_tokens:
+        lines.append("### Million tokens per second")
+        lines.append("")
+        lines.append("| Input | Tokens | " + " | ".join(LABELS[f] for f in funcs) + " |")
+        lines.append("|---|---:|" + "---:|" * len(funcs))
+        for name in with_tokens:
+            count = tokens[name]["dixscript_tokens"]
+            rates = {f: count / (means[name][f] * 1e-9) / 1e6 for f in funcs}
+            lines.append(f"| {name} | {count:,} | " + " | ".join(f"{rates[f]:.1f}" for f in funcs) + " |")
+            result[name]["tokens"] = count
+            result[name]["mtokens_per_s"] = rates
+        lines.append("")
+    return lines
 
 
 def render_line_column(means, sizes, order):

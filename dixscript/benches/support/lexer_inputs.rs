@@ -4,15 +4,21 @@
 // ============================================================================
 //! The inputs the lexer benchmarks run on.
 //!
-//! The generators below are copied unchanged from `benches/lexer_throughput.rs`, so a number from
-//! `lexer_vs_logos` and a number from `lexer_throughput` are measured on the same bytes. The real
-//! file is `mdix_files/chemistry_db/elements_database.mdix`, when the checkout has it.
+//! The generators below, apart from `generate_hex_heavy_input`, are copied unchanged from
+//! `benches/lexer_throughput.rs`, so a number from `lexer_vs_logos` and a number from
+//! `lexer_throughput` are measured on the same bytes. The real file is
+//! `mdix_files/chemistry_db/elements_database.mdix`, when the checkout has it.
+//!
+//! [`all_inputs`] are the inputs every lexer is run on and compared on. [`fixture_inputs`] are the
+//! files somebody dropped into `benches/fixtures/lexer/`: the benchmark runs DixScript's lexer on
+//! them and nothing else, because `logos` has no rule for some forms a real file uses (the
+//! prefixed constructors).
 //!
 //! Included with `#[path]` by `benches/lexer_vs_logos.rs` and by `tests/lexer_logos_parity.rs`.
 
 #![allow(dead_code)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // ── Input generators ──────────────────────────────────────────────────────────
 
@@ -93,6 +99,27 @@ fn generate_whitespace_heavy_input(count: usize) -> String {
     input
 }
 
+fn generate_hex_heavy_input(count: usize) -> String {
+    // Hex and binary numbers with and without the `L` suffix, and hex colors: the forms a file
+    // full of bit masks, addresses and colors is made of, and that the repo's own files have ten
+    // of. A number that fits an `i32` and one that does not are both here.
+    let mut input = String::with_capacity(count * 28);
+    input.push_str("@DATA(\n");
+    for i in 0..count {
+        let v = (i as u64).wrapping_mul(2_654_435_761) & 0xFFFF_FFFF;
+        match i % 6 {
+            0 => input.push_str(&format!("  mask_{i} = 0x{:X}\n", v & 0x7FFF_FFFF)),
+            1 => input.push_str(&format!("  addr_{i} = 0x{:08x}\n", v & 0x7FFF_FFFF)),
+            2 => input.push_str(&format!("  big_{i} = 0x{:X}L\n", v | 0x1_0000_0000)),
+            3 => input.push_str(&format!("  bits_{i} = 0b{:b}\n", v & 0xFFFF)),
+            4 => input.push_str(&format!("  flags_{i} = 0b{:b}L\n", v & 0xFF_FFFF)),
+            _ => input.push_str(&format!("  color_{i} = #{:06X}\n", v & 0xFF_FFFF)),
+        }
+    }
+    input.push_str(")\n");
+    input
+}
+
 /// Every input, by name, in the order the benchmark reports them.
 pub fn all_inputs() -> Vec<(&'static str, String)> {
     let mut inputs = vec![
@@ -103,6 +130,7 @@ pub fn all_inputs() -> Vec<(&'static str, String)> {
         ("comment_heavy", generate_comment_heavy_input(2_000)),
         ("quickfuncs_heavy", generate_quickfuncs_heavy_input(200)),
         ("whitespace_heavy", generate_whitespace_heavy_input(2_000)),
+        ("hex_heavy", generate_hex_heavy_input(4_000)),
     ];
     if let Some(real) = elements_database() {
         inputs.push(("elements_database", real));
@@ -118,4 +146,57 @@ pub fn elements_database() -> Option<String> {
         .join("chemistry_db")
         .join("elements_database.mdix");
     std::fs::read_to_string(path).ok()
+}
+
+// ── Drop-in fixtures ──────────────────────────────────────────────────────────
+
+/// The directory the benchmark reads fixtures from: `benches/fixtures/lexer/`.
+pub fn fixture_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("benches").join("fixtures").join("lexer")
+}
+
+/// The fixtures the benchmark runs: `fixture_inputs_in(&fixture_dir())`.
+pub fn fixture_inputs() -> Vec<(String, String)> {
+    fixture_inputs_in(&fixture_dir())
+}
+
+/// Every `*.mdix` file directly inside `dir`, as `(name, text)`, sorted by path.
+///
+/// The name is `fixture_` and the file stem with every character other than a letter, a digit, `_`
+/// and `-` replaced by `_` (it becomes a Criterion group name, so it has to be a file name too); a
+/// name that an earlier file already took gets `_` added until it is free. A file that is not valid
+/// UTF-8 or that is empty is skipped with a line on stderr, a directory that does not exist gives
+/// no fixtures, and a name that is not an `.mdix` file is ignored (the extension may be in any
+/// case).
+pub fn fixture_inputs_in(dir: &Path) -> Vec<(String, String)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file() && path.extension().map_or(false, |ext| ext.eq_ignore_ascii_case("mdix"))
+        })
+        .collect();
+    files.sort();
+
+    let mut fixtures: Vec<(String, String)> = Vec::new();
+    for path in files {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let clean: String = stem
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .collect();
+        let mut name = format!("fixture_{clean}");
+        while fixtures.iter().any(|(taken, _)| *taken == name) {
+            name.push('_');
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(text) if text.is_empty() => eprintln!("lexer fixtures: skipping {}: it is empty", path.display()),
+            Ok(text) => fixtures.push((name, text)),
+            Err(error) => eprintln!("lexer fixtures: skipping {}: {}", path.display(), error),
+        }
+    }
+    fixtures
 }

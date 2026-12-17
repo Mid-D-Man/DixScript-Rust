@@ -16,6 +16,9 @@
 //! - the six line and column strategies of `benches/support/line_col_model.rs` find the same
 //!   tokens, and the position the newline table gives for a token, by cursor and by binary
 //!   search, equals the one tracked in the scan loop and a plain count of the bytes.
+//! - the drop-in fixtures of `benches/fixtures/lexer/` (which have no `logos` column) are read as
+//!   documented, and the compact scanner agrees with `tokenize` on every one of them and on a
+//!   sample of the forms they are likely to have.
 
 use dixscript::Compiler::Core::Config::OperationalSettings;
 use dixscript::Compiler::Core::Tokenizer::{RawKind, TokenType, Tokenizer};
@@ -285,5 +288,67 @@ fn the_newline_table_gives_the_position_the_scan_loop_tracks() {
                 );
             }
         }
+    }
+}
+
+// ── The drop-in fixtures ───────────────────────────────────────────
+
+/// The forms a file full of masks, colors and blobs has, and that the committed fixtures may not:
+/// hex and binary numbers with and without `L` and `_`, a number too big for an `i32`, a color, the
+/// three prefixed constructors and a section header.
+const FIXTURE_SAMPLE: &str = "@DATA(\n  mask = 0xFF00\n  addr = 0x7FFFFFFF\n  big = 0xFFFFFFFFFFL\n  \
+    sep = 0xFF_00\n  bits = 0b1010_1100\n  wide = 0b1111111111111111111111111111111111L\n  \
+    color = #FF8800\n  n = 1_000_000\n  l = 123456789012L\n  d = 1_000.5\n  \
+    when = t:(2025-01-15)\n  data = b:(\"SGVsbG8=\")\n  re = r:(\"\\\\d{3}\")\n)\n";
+
+#[test]
+fn the_fixture_loader_reads_the_files_the_bench_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, bytes: &[u8]| std::fs::write(dir.path().join(name), bytes).unwrap();
+    write("b.mdix", b"b = 1\n");
+    write("a one.mdix", b"a = 1\n");
+    write("a_one.mdix", b"a = 2\n");
+    write("UPPER.MDIX", b"u = 1\n");
+    write("x-y.mdix", b"x = 1\n");
+    write("notes.txt", b"not a fixture\n");
+    write("empty.mdix", b"");
+    write("latin1.mdix", &[0x61, 0x20, 0x3D, 0x20, 0xE9, 0x0A]); // 0xE9 alone is not UTF-8
+    std::fs::create_dir(dir.path().join("folder.mdix")).unwrap();
+
+    let loaded = lexer_inputs::fixture_inputs_in(dir.path());
+    let names: Vec<&str> = loaded.iter().map(|(name, _)| name.as_str()).collect();
+    // Sorted by path ("U" is below "a", a space is below "_"); `a one` and `a_one` both clean to
+    // `a_one`, so the second one gets a `_` added; a dash is kept; the other four names are
+    // skipped or ignored.
+    assert_eq!(names, ["fixture_UPPER", "fixture_a_one", "fixture_a_one_", "fixture_b", "fixture_x-y"]);
+    assert_eq!(loaded[1].1, "a = 1\n");
+    assert_eq!(loaded[2].1, "a = 2\n");
+    assert!(lexer_inputs::fixture_inputs_in(&dir.path().join("missing")).is_empty());
+}
+
+#[test]
+fn the_compact_scanner_agrees_with_tokenize_on_every_fixture_and_on_a_sample_of_their_forms() {
+    for (name, input) in lexer_inputs::fixture_inputs() {
+        assert_compact_equals_rich(&name, &input);
+    }
+    assert_compact_equals_rich("fixture_sample", FIXTURE_SAMPLE);
+
+    // The sample has to reach the forms it is there for, or the check above says nothing about them.
+    let settings = OperationalSettings::default();
+    let compact = Tokenizer::new(FIXTURE_SAMPLE, &settings).tokenize_compact();
+    for kind in [
+        RawKind::HexInteger,
+        RawKind::HexLong,
+        RawKind::BinaryInteger,
+        RawKind::BinaryLong,
+        RawKind::HexColor,
+        RawKind::Long,
+        RawKind::DoubleSeparated,
+        RawKind::BlobConstructor,
+        RawKind::TupleConstructor,
+        RawKind::RegexConstructor,
+        RawKind::Section,
+    ] {
+        assert!(compact.tokens.iter().any(|t| t.kind == kind), "the sample has no {:?} token", kind);
     }
 }

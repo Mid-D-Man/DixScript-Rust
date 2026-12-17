@@ -170,6 +170,15 @@ Breaking release.
   (`benches/support/line_col_model.rs`) that compare six ways of producing line and column on a
   stand-in scanner. `lexer-throughput.yml` has an input, `line_column_study`, for the six.
   `tests/lexer_logos_parity.rs` checks that all of it does the same work.
+- **Drop-in fixtures and a `hex_heavy` input for the lexer bench.** The `.mdix` files in
+  `dixscript/benches/fixtures/lexer/` are run by `lexer_vs_logos` as inputs named
+  `fixture_<file name>` with DixScript's three functions only (`logos` has no rule for the prefixed
+  constructors a real file uses). `scripts/lexer_throughput_summary.py` reports them in a table of
+  their own and keeps them in its JSON, so the cross-runner report has their compact and
+  compact + to_tokens ratios. A generated `hex_heavy` input (hex and binary numbers with and
+  without `L`, hex colors) joins the other eight inputs, with `logos` columns.
+  `tests/lexer_logos_parity.rs` checks the loader, and that the compact scanner agrees with
+  `tokenize` on every fixture and on a sample of hex, binary, long, separated and constructor forms.
 - **`tests/lexer_compact.rs`**, and the compact scanner checked against `tokenize` in
   `tests/lexer_golden.rs`.
 
@@ -371,8 +380,9 @@ Breaking release.
   median of three alternating runs): `to_tokens` takes 19.0, 132.8, 1,425, 688, 182 and 115
   microseconds on `small_10kb`, `medium_100kb`, `large_1mb`, `elements_database`, `string_heavy` and
   `quickfuncs_heavy`, against 22.1, 162.8, 1,752, 809, 205 and 135 before. The tokens are identical
-  (the oracles and the lexer tests); `tokenize` and `tokenize_compact` are unchanged. Not measured on
-  CI, in the criterion bench or by instruction count.
+  (the oracles and the lexer tests); `tokenize` and `tokenize_compact` are unchanged. On CI (runs 10 and 11
+  of `lexer-throughput.yml`) compact plus `to_tokens` is 1.02 to 1.16 times the speed of the full scanner
+  on three x64 CPUs (0.78 to 1.00 before) and 1.14 to 1.27 on arm64. Not measured by instruction count.
 
 ### Changed
 

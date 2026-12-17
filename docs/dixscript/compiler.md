@@ -3023,12 +3023,12 @@ cases the compact scanner decides for itself. 31 tests.
 
 ### `tests/lexer_logos_parity.rs`
 
-**What it does:** Checks that everything `benches/lexer_vs_logos.rs` times does the same work. 6 tests.
+**What it does:** Checks that everything `benches/lexer_vs_logos.rs` times does the same work. 8 tests.
 
 **Decisions:**
 - **Why it exists.** A throughput comparison is only worth reading if everything timed does the same
   work. The test fails when the `logos` lexer stops finding the same tokens as DixScript's in the same
-  order on any input of the bench (the seven synthetic inputs of `lexer_throughput` and, when
+  order on any input of the bench (the seven synthetic inputs of `lexer_throughput`, the generated `hex_heavy` and, when
   `mdix_files` is present, `elements_database.mdix`), when the compact scanner stops agreeing with
   `tokenize`, or when the line and column strategies stop agreeing with each other. The bench workflow
   runs it first, in release.
@@ -3048,6 +3048,18 @@ cases the compact scanner decides for itself. 31 tests.
   `\r\n`.
 - **Small cases.** Seven hand-written strings (numbers, dates, strings, words, operators, comments,
   colors) pin the families the generated inputs do not reach.
+- **Fixtures.** `fixture_inputs_in` reads the `*.mdix` files of a folder: sorted by path, named
+  `fixture_` and the file stem with every character other than a letter, a digit, `_` and `-`
+  replaced by `_` (a name that is taken gets `_` added), empty and non-UTF-8 files skipped. One test
+  writes a temporary folder with eight files (two that clean to the same name, an upper-case
+  extension, a dash, a `.txt`, an empty file and one that is not UTF-8) and a folder named
+  `folder.mdix`, and checks the names and texts, and that a missing folder gives none. A second test
+  runs the compact-equals-rich check on every real fixture and on a sample with hex, binary, `L`,
+  `_`, a number too big for an `i32`, a color, the three prefixed constructors and a section, and
+  checks that the sample's compact stream has each of those kinds (a sample that does not reach them
+  would say nothing about them). Thirteen mutants of the loader were run: twelve caught, one
+  equivalent (a folder named `*.mdix` is skipped anyway, because reading it fails). The first run
+  left the dash one alive, and the test got a file with a dash in its name.
 
 ### `benches/lexer_vs_logos.rs`
 
@@ -3090,14 +3102,40 @@ cases the compact scanner decides for itself. 31 tests.
   0.15.1 declares 1.74 and builds on 1.75 (checked). Only this file and the parity test name the crate.
   Adding it added four packages to `Cargo.lock` (`logos`, `logos-derive`, `logos-codegen`, `beef`) and
   changed nothing else in it.
+- **Drop-in fixtures.** A `.mdix` file put in `benches/fixtures/lexer/` (its README says how) is run
+  as `fixture_<file name>` with `dixscript`, `dixscript_compact` and `dixscript_compact_to_tokens`,
+  in a group of its own after the others: no `logos` function (it has no rule for the prefixed
+  constructors a real file uses) and no `lc_*` (the stand-in scans a subset of the language). The
+  meta file gets the fixture's byte and token counts with `dixscript_only`; the summary script reports
+  the fixtures in a table called `Inputs without a logos column` and keeps them in its JSON, and the
+  cross-runner report shows them in every metric they have a value for. Added so that files that are
+  not in the repo's corpus, such as hex-heavy UI files, can be timed without editing the bench. With
+  no file in the folder nothing changes.
+- **Every runner, run 11.** One leg each of `linux-x64`, `linux-arm64`, `windows-x64`,
+  `windows-arm64`, `macos-x64` and `macos-arm64` (commit 8364fd6): five legs produced results;
+  `macos-arm64` was never given a machine (`The job was not acquired by Runner of type hosted even
+  after multiple attempts`, a GitHub capacity message), so the run is marked failed though no leg
+  failed. On the Arm leg (Neoverse-N2) the compact scan is 0.61 to 0.85 of `logos` (spans), the
+  weakest leg (the x64 ones: 0.79 to 1.53). The macOS x64 leg (an i7-8700B) swings by 40 percent in
+  both directions between strategies in the stand-in study, so it is not readable.
 
 ### `benches/support/lexer_inputs.rs`
 
-**What it does:** The inputs of the lexer benchmarks: the five generators of `lexer_throughput.rs`, copied unchanged, and the real chemistry file.
+**What it does:** The inputs of the lexer benchmarks: the generators of `lexer_throughput.rs`, copied unchanged, `generate_hex_heavy_input`, the real chemistry file, and the drop-in fixtures.
 
 **Decisions:**
 - The generators are copied, not shared, so `lexer_throughput.rs` is untouched and a number from either
   bench is measured on the same bytes. Included with `#[path]` by the bench and the parity test.
+- **`hex_heavy`.** 4,000 entries in rotation: a hex number that fits an `i32`, a lower-case hex
+  address, a hex number too big for one with the `L` suffix, a binary number, a binary number with
+  `L`, and a hex color (about 114 KB, 12,003 tokens). The repo's own files have ten hex numbers, so
+  before this input the hex and binary forms, which the compact scanner reads from its slow path,
+  had no throughput number. It is in `all_inputs`, so `logos` has a column for it and the parity
+  test checks it.
+- **Fixtures.** `fixture_dir()` is `benches/fixtures/lexer/` and `fixture_inputs()` reads it with
+  `fixture_inputs_in(dir)` (the rules are in the parity test section). They are not in `all_inputs`:
+  nothing compares them with `logos`, and the parity test must not ask `logos` to lex a prefixed
+  constructor.
 
 ### `benches/support/logos_lexer.rs`
 
@@ -5283,6 +5321,22 @@ requires the larger to take less than 7 times as long.
   is only filled in the testing analysis, where `tokenize_compact` returns the full scanner's result
   and `to_tokens` passes the list through; no test or oracle input goes through that mode, and that
   line was not changed here.
-- **Not measured.** Instruction counts for this step. CI (`lexer-throughput.yml`) and the criterion
-  bench. Hex-heavy inputs. Anything on Windows, Arm or macOS. Whether the `quickfuncs_heavy`
-  remainder (6 percent) is layout or work.
+- **On CI.** Runs 10 (`runners=linux-x64 repeat=3`) and 11 (`runners=all`) of `lexer-throughput.yml`,
+  both on commit 8364fd6, which has this change. Speed of compact plus `to_tokens` over the full
+  scanner, the range over the eight inputs (before this change, run 9: 0.78 to 1.00 on three x64
+  CPUs):
+
+  | Runner (CPU) | Range |
+  |---|---:|
+  | x64, Xeon Platinum 8573C | 1.02 to 1.15 |
+  | x64, Xeon 6975P-C (two runs) | 1.02 to 1.15 and 1.03 to 1.14 |
+  | x64, EPYC 9V74 | 1.06 to 1.16 |
+  | arm64, Neoverse-N2 | 1.14 to 1.27 |
+  | macOS x64, i7-8700B | 0.94 to 1.84, too noisy to read |
+
+  The Xeon 6975P-C ran in both runs and agrees within 0.01 on every input. The gain is smaller than
+  the timer above gives for `to_tokens` alone; the criterion bench also times the drop of the
+  result, which the timer does not (not separated out). The compact scan itself did not move.
+- **Not measured.** Instruction counts for this step. Hex-heavy inputs (the bench has one now, with
+  no CI number yet). The numbers of the Windows legs. Whether the `quickfuncs_heavy` remainder
+  (6 percent) is layout or work.

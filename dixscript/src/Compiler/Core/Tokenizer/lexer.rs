@@ -2695,13 +2695,20 @@ impl<'src> Tokenizer<'src> {
             while pos < len && matches!(bytes[pos], b'0' | b'1' | b'_') { pos += 1; }
         }
         let long = matches!(bytes.get(pos), Some(b'L' | b'l')) && !self.is_ident_cont_at(pos + 1);
-        let text = self.slice_at(digits, pos - digits);
-        let valid = if text.contains('_') {
-            i64::from_str_radix(&text.replace('_', ""), radix)
-        } else {
-            i64::from_str_radix(text, radix)
-        };
-        valid.ok()?;
+        // Up to 15 hex digits or 63 binary ones always fit an `i64` (a `_` only makes the number
+        // shorter), as long as the run does not start with a `_` (it could be all `_`: no digits).
+        // Everything else gets the exact check.
+        let run = pos - digits;
+        let fits_for_sure = run != 0 && bytes[digits] != b'_' && run <= if radix == 16 { 15 } else { 63 };
+        if !fits_for_sure {
+            let text = self.slice_at(digits, run);
+            let valid = if text.contains('_') {
+                i64::from_str_radix(&text.replace('_', ""), radix)
+            } else {
+                i64::from_str_radix(text, radix)
+            };
+            valid.ok()?;
+        }
         let kind = match (radix, long) {
             (16, false) => RawKind::HexInteger,
             (16, true)  => RawKind::HexLong,

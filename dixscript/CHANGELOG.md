@@ -384,6 +384,15 @@ Breaking release.
   (the oracles and the lexer tests); `tokenize` and `tokenize_compact` are unchanged. On CI (runs 10 and 11
   of `lexer-throughput.yml`) compact plus `to_tokens` is 1.02 to 1.16 times the speed of the full scanner
   on three x64 CPUs (0.78 to 1.00 before) and 1.14 to 1.27 on arm64. Not measured by instruction count.
+- **Hex and binary numbers are scanned and converted about twice as fast.** `scan_compact_radix` skips
+  `i64::from_str_radix` for a run of at most 15 hex or 63 binary digits (it always fits), and
+  `to_tokens` sums the digits in a checked loop instead of copying the span without its `_` and
+  calling `from_str_radix`. On the generated `hex_heavy` input (release, `fast-lexer`, one shared
+  1-vCPU machine, best median of three alternating runs) the compact scan takes 148 microseconds
+  instead of 272 and `to_tokens` 150 instead of 298; callgrind: -22.6 percent instructions for
+  `tokenize_compact`, -30.9 percent with `to_tokens`. The other inputs and the full scanner do not
+  change (instruction counts within 0.02 percent), and neither do the five fixtures from the `msx`
+  and `mid-engine` repositories, which have no `0x` or binary number. Not measured on CI.
 
 ### Changed
 

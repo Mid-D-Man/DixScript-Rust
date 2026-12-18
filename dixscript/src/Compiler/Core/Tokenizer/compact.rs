@@ -189,8 +189,7 @@ impl<'src> CompactTokens<'src> {
     /// The token for the radix literal whose digits are `start..end`: a `Long` with the suffix or
     /// when the value does not fit an `i32`, an `Integer` otherwise.
     fn radix_token(&self, start: usize, end: usize, radix: u32, long: bool) -> TokenType {
-        let text  = self.slice(start, end);
-        let value = i64::from_str_radix(&text.replace('_', ""), radix).unwrap_or(0);
+        let value = parse_radix(&self.input[start..end], radix).unwrap_or(0);
         if long || value > i32::MAX as i64 { TokenType::Long(value) } else { TokenType::Integer(value as i32) }
     }
 
@@ -357,6 +356,28 @@ fn parse_small_integer(digits: &[u8]) -> i32 {
 /// The token type of a section header that opens `section`: the inverse of what
 /// `try_scan_section_keyword` does with the name. A token whose `section` is `None` is not a
 /// header and does not come from the scanner.
+/// The value of `digits` (hex digits or binary digits, with `_` among them) in `radix`, or `None`
+/// where `i64::from_str_radix` on the text with the `_` taken out is an error: no digit, a byte that
+/// is not a digit of the radix, a value that does not fit. A loop and not that call, because the call
+/// needs the text copied without its `_` and costs more than the scan that found the digits.
+fn parse_radix(digits: &[u8], radix: u32) -> Option<i64> {
+    let mut value: i64 = 0;
+    let mut seen = false;
+    for &byte in digits {
+        let digit = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'f' => byte - b'a' + 10,
+            b'A'..=b'F' => byte - b'A' + 10,
+            b'_'        => continue,
+            _           => return None,
+        } as u32;
+        if digit >= radix { return None; }
+        value = value.checked_mul(radix as i64)?.checked_add(digit as i64)?;
+        seen = true;
+    }
+    if seen { Some(value) } else { None }
+}
+
 pub(super) fn section_token_type(section: SectionId) -> TokenType {
     match section {
         SectionId::Config     => TokenType::SectionConfig,

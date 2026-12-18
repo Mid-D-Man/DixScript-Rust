@@ -100,6 +100,14 @@ the tokens `tokenize` returns.
   `RawKind` is a compile error here. It is a macro and not a closure because a closure in this lexer
   compiled as a call. Moving the rare kinds into a `#[inline(never)]` function recovered about half
   of the loss and a wider hot set recovered none; only dropping the temporary did.
+- **A hex or binary value is summed by a loop.** `radix_token` used to copy the span without its `_`
+  and call `i64::from_str_radix`; on `hex_heavy` that call and the `_` search were about a sixth of
+  the instructions of compact plus `to_tokens`. `parse_radix` sums the digits in a checked loop and
+  gives what the call gave for every span the scanner can produce, and `None` (so 0, as before) for
+  a byte that is not a digit of the radix, a value that does not fit and a span with no digit.
+  `scan_compact_radix` does the same for its check that the digits fit an `i64`: a run of at most 15
+  hex digits or 63 binary digits that does not start with `_` fits for sure and skips the call, and
+  every other run gets the exact check as before.
 - **A string with an escape is a span too.** `RawKind::StringEscaped` and `StringSingleEscaped` keep
   the raw text between the quotes, backslashes included (`text_of` returns it as it is). The text the
   string stands for is built when somebody asks: `CompactTokens::string_value` (borrowed for a plain
@@ -5343,3 +5351,56 @@ requires the larger to take less than 7 times as long.
 - **Not measured.** Instruction counts for this step. Hex-heavy inputs (the bench has one now, with
   no CI number yet). The numbers of the Windows legs. Whether the `quickfuncs_heavy` remainder
   (6 percent) is layout or work.
+
+### Fixes and Problems: hex and binary numbers cost about 30 ns each in the compact scan
+
+- **Problem.** The first run of the `hex_heavy` input on CI (run 12; 114 KB, 12,003 tokens, a third
+  of them hex or binary numbers or colors) put the compact scan at 0.52 of `logos` (spans) on x64
+  (EPYC 9V45), 0.41 on arm64 and 0.84 on macOS x64, against 0.8 to 1.2 for the other inputs on x64,
+  and compact plus `to_tokens` at 0.94 of the full scanner on x64. In the sandbox a hex token took
+  about 30 ns in the compact scan and a plain one about 5 ns.
+- **Cause.** callgrind on `hex_heavy`: `core::num::from_str_radix` and the search for `_` were 19
+  percent of the instructions of compact plus `to_tokens` (the scanner called it to check that the
+  digits fit an `i64`, and `to_tokens` called it again to get the value, each time on a copy of the
+  text), and `scan_compact_radix` was 7 percent.
+- **Fix.** `scan_compact_radix` skips the call for a run of at most 15 hex digits or 63 binary digits
+  that does not start with `_` (such a run always fits), and `to_tokens` sums the digits in a checked
+  loop (`parse_radix` in `compact.rs`). No change to `scan_compact`, the loop in `tokenize_compact`
+  or the full scanner.
+- **Measured.** Wall-clock, release with LTO off, `fast-lexer`, one shared 1-vCPU machine, best
+  median of three alternating runs, microseconds, before and after: on `hex_heavy` the compact scan
+  272.3 and 148.4, `to_tokens` 298.2 and 150.1. On the other thirteen inputs (the eight of the bench
+  and the five files in `benches/fixtures/lexer/`) the compact scan and `to_tokens` are within 2
+  percent, which is inside what moving the code does (below). callgrind, instructions before and
+  after: `hex_heavy` `tokenize_compact` 4,678,902 and 3,619,372 (-22.6 percent), with `to_tokens`
+  8,389,592 and 5,798,472 (-30.9 percent); `elements_database`, `msx_all` and `small_10kb` within
+  0.02 percent in both modes, and `tokenize` within 0.01 percent on all four inputs checked. The
+  full scanner's time on `hex_heavy` also read 15 percent lower in the timer, which its identical
+  instruction count says is the order of the timer's loops (the allocator), not the change.
+- **Tried and not kept.** Calling `scan_compact_radix` and `scan_compact_hex_color` straight from
+  `scan_compact` (for `0x`, `0b` and `#`), which skips the detour through `compact_slow_path`:
+  `hex_heavy` compact 149.1 to 132.9 microseconds (-11 percent) and -10.7 percent instructions, but
+  the instruction count of the compact scan rose elsewhere (+4.5 percent on `elements_database`, +3.1
+  on `msx_all`, +3.0 on `quickfuncs_heavy`, +0.8 on `small_10kb`), and on `msx_all`, a real file, the
+  wall-clock was 2.2 percent worse. A control that only moves the code (the same tree with a function
+  nothing calls, same instruction counts) moved the compact scan by -3.1 to +3.6 percent, so the
+  -4 to -7 percent on the generated inputs is above the noise, but a hot loop that executes more
+  instructions on real files is not worth 4 ns on a hex token. Left out.
+- **Real files.** The five files in `benches/fixtures/lexer/` have no `0x` or binary number, only 469
+  bare `#rrggbb` colors (1.4 percent of the tokens of `msx_all`), so this change does nothing for them:
+  the compact scan of `msx_all` is 310 microseconds before and after.
+- **How it was checked.** The oracles through `tokenize_compact().to_tokens()` and `tokenize` equal
+  the recorded hashes (`tokhash` 4,290 lines, `tokexh 4 300000` 14 lines, no difference). The four
+  lexer test files pass; `hex_and_binary_numbers` got fifteen names on both sides of the 15 digit line,
+  nine edge binaries around 63 digits and a generated sweep of about 10,000 literals (run lengths 0 to
+  20 hex or 66 binary digits, four shapes, `_` first, in the middle, last or none, with and without
+  `L`), each checked against the full scanner. Whole suite with `fast-lexer`: 53 targets, 1,197
+  passed, 0 failed, 9 ignored, and 33 doctests passed; without it, 1,196 passed. Lib warnings 118 and
+  rustdoc warnings 32, as before. Sixteen guarded mutants: ten caught (both limits, the `_` and empty
+  run guards, the digit values, `_` as an error, a wrong multiplier, a lost result), six that give the
+  same output: a smaller limit and a check that is never skipped (the exact check gives the same
+  answer), an exact check one byte longer (it can only fail, and a failure takes the full scanner), and
+  three guards for inputs the scanner cannot hand over (a digit outside the radix, no digit, a value
+  that overflows).
+- **Not measured.** CI. Arm (0.41 on `hex_heavy` is the weakest number of any leg). The cost of a
+  `#rrggbb` color in the compact scan, which the detour through `compact_slow_path` still adds to.

@@ -589,7 +589,63 @@ fn hex_and_binary_numbers() {
         "0b0", "0b1", "0b101", "0B101", "0b", "0b2", "0b_", "0b1_0", "0b1__0", "0b_1", "0b1_", "0b1L", "0b1l",
         "0b1Lx", "0b1L1", "0b102", "0b1e5", "0b1.5", "0b1 0b0", "0b1,0b0", "x=0b1", "0bL", "0b_L", "0b1_L",
         "0b0000000000000000000000000000000000000000000000000000000000000001",
+        // the line the fast check draws: 15 hex digits fit for sure, 16 are checked, with and
+        // without `_` (a leading `_` or a run of `_` alone is never a fit-for-sure)
+        "0x7FFFFFFFFFFFFFF", "0xFFFFFFFFFFFFFFF", "0x1000000000000000", "0x0FFFFFFFFFFFFFFF",
+        "0xFFFF_FFFF_FFFF_FFFF", "0x7FFF_FFFF_FFFF_FFFF", "0x_FFFFFFFFFFFFFFFF", "0x_7FFFFFFFFFFFFFFF",
+        "0xF_FFFFFFFFFFFFFFF", "0x__", "0x___F", "0x_0", "0x0_0", "0xF_FFFF_FFFF_FFFF", "0xF_FFFF_FFFF_FFFFL",
+        "0x7FFFFFFFFFFFFFFL", "0x7FFFFFFFFFFFFFFFL", "0x8000000000000000L", "0xdeadBEEFcafeF00d",
     ];
+    let edge_binaries = [
+        format!("0b{}", "1".repeat(62)),
+        format!("0b{}", "1".repeat(63)),
+        format!("0b_{}", "1".repeat(63)),
+        format!("0b{}_{}", "1".repeat(31), "1".repeat(32)),
+        format!("0b{}_{}", "1".repeat(32), "1".repeat(32)),
+        format!("0b0{}", "1".repeat(63)),
+        format!("0b{}L", "1".repeat(62)),
+        format!("0b_{}", "_".repeat(70)),
+        format!("0b1{}", "_".repeat(70)),
+    ];
+    let edges: Vec<&str> = edge_binaries.iter().map(|s| s.as_str()).collect();
+    assert_all("edge binaries", &edges);
+
+    // Every run length around the lines the fast check draws (15 hex digits, 63 binary ones), in
+    // four shapes (all one digit, the smallest value that is too big, the largest that fits, a
+    // zero in front), with a `_` first, in the middle, last or none, with and without the `L`.
+    let mut swept: Vec<String> = Vec::new();
+    for (prefix, max_len, nine, top, below) in [
+        ("0x", 20usize, 'F', "8", "7F"),
+        ("0X", 20, 'f', "8", "7f"),
+        ("0b", 66, '1', "1", "01"),
+        ("0B", 66, '1', "1", "01"),
+    ] {
+        for len in 0..=max_len {
+            let ones: String = std::iter::repeat(nine).take(len).collect();
+            let too_big = if len == 0 { String::new() } else { format!("{top}{}", "0".repeat(len - 1)) };
+            let fits = if len == 0 { String::new() } else { format!("{}{}", &below[..1], below[1..].repeat(len.saturating_sub(1)).chars().take(len - 1).collect::<String>()) };
+            let zero_first = if len == 0 { String::new() } else { format!("0{}", ones.chars().take(len - 1).collect::<String>()) };
+            for body in [ones, too_big, fits, zero_first] {
+                let n = body.chars().count();
+                let mut variants = vec![body.clone()];
+                if n > 0 {
+                    for at in [0, n / 2, n - 1] {
+                        let mut with_gap: Vec<char> = body.chars().collect();
+                        with_gap[at] = '_';
+                        variants.push(with_gap.into_iter().collect());
+                    }
+                }
+                variants.push(format!("{body}_"));
+                for variant in variants {
+                    for suffix in ["", "L", "l"] {
+                        swept.push(format!("{prefix}{variant}{suffix}"));
+                    }
+                }
+            }
+        }
+    }
+    let swept: Vec<&str> = swept.iter().map(|s| s.as_str()).collect();
+    assert_all("radix runs around the fast check", &swept);
     assert_all("hex and binary", &named);
     let longs: Vec<&str> = long_binaries.iter().map(|s| s.as_str()).collect();
     assert_all("long binary", &longs);

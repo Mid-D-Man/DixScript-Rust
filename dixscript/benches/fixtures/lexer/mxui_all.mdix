@@ -1,0 +1,241 @@
+// Brought to u by MidManStudio
+
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "MidManStudio"
+  features -> "quickfuncs,enums,data"
+)
+
+@ENUMS(
+  UiKind   { Label, Button }
+  UiAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight }
+  UiFlow   { Stack, Row, Column }
+)
+
+@QUICKFUNCS(
+  // { fill = weight }: a share of the space left over in a row or column.
+  ~fill<object>(_weight<float>) {
+    return { fill = _weight }
+  }
+
+  // A container node. Enum values come in as typed parameters.
+  ~box<object>(_id<string>, _anchor<enum>, _flow<enum>, _width, _height, _margin, _padding, _gap, _bg, _radius, _clip<bool>, _children<array>) {
+    return { id = _id, anchor = _anchor, flow = _flow, width = _width, height = _height, margin = _margin, padding = _padding, gap = _gap, background = _bg, radius = _radius, clip = _clip, children = _children }
+  }
+
+  // A label or a button: a leaf that carries text and a binding key.
+  ~leaf<object>(_id<string>, _kind<enum>, _anchor<enum>, _width, _height, _margin, _text<string>, _bind<string>, _interactive<bool>) {
+    return { id = _id, kind = _kind, anchor = _anchor, width = _width, height = _height, margin = _margin, text = _text, bind = _bind, interactive = _interactive }
+  }
+)
+
+@DATA(
+  screen<string> = "hud"
+
+  root::
+    box("hud_root", UiAnchor.TopLeft, UiFlow.Row, fill(1.0), 96, 0, 0, 0, #0000, 0, false, [
+      leaf("hp_label", UiKind.Label, UiAnchor.TopLeft, 120, 24, 0, "HP", "player_health", false),
+      leaf("pause_btn", UiKind.Button, UiAnchor.TopLeft, 80, 24, 0, "Pause", "ui_pause", true)
+    ])
+)
+// Brought to u by MidManStudio
+// Styled text in one .mdix file: the tree, the font, the styles and the spans. In the playground (web/ui) the engine's own text stack
+// measures and draws it; the page fetches DejaVuSans (the raw block named below) and hands its bytes to the engine.
+// Plain keys first, group arrays after: DixScript 1.0.0 drops the whole data section when a plain key follows a group array.
+
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "MidManStudio"
+  features -> "quickfuncs,enums,data"
+)
+
+@ENUMS(
+  UiAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight }
+  UiFlow   { Stack, Row, Column }
+)
+
+@QUICKFUNCS(
+  ~box<object>(_id<string>, _anchor<enum>, _flow<enum>, _width, _height, _pad, _bg, _children<array>) {
+    return { id = _id, anchor = _anchor, flow = _flow, width = _width, height = _height, padding = _pad, background = _bg, children = _children }
+  }
+  // A text that is as big as its spans, or wraps in a width and is as high as its lines.
+  ~note<object>(_id<string>, _spans<string>) { return { id = _id, spans = _spans, width = "fit", height = "fit", padding = 4 } }
+  ~para<object>(_id<string>, _width, _spans<string>) { return { id = _id, spans = _spans, width = _width, height = "fit", padding = 4 } }
+
+  // The pieces of a list of spans: one function for each style, and `plain` for the pieces with none.
+  ~plain<object>(t<string>) { return { text = t } }
+  ~key<object>(t<string>)   { return { text = t, style = "key" } }
+  ~bad<object>(t<string>)   { return { text = t, style = "bad" } }
+  ~big<object>(t<string>)   { return { text = t, style = "big" } }
+  ~dim<object>(t<string>)   { return { text = t, style = "dim" } }
+  ~gone<object>(t<string>)  { return { text = t, style = "gone" } }
+)
+
+@DATA(
+  fonts::
+    { id = "ui", source_raw = "DejaVuSans" }
+
+  styles::
+    { id = "key",  color = #ffc040, underline = true },
+    { id = "bad",  color = #ff7b72, highlight = #5c1a1a99 },
+    { id = "big",  color = #ffffff, scale = 1.6 },
+    { id = "dim",  color = #8b949e, scale = 0.85 },
+    { id = "gone", color = #8b949e, strike = true }
+
+  root::
+    box("panel", UiAnchor.TopLeft, UiFlow.Column, 420, 240, 12, #161b22, [
+      note("heading", "heading"),
+      note("hint", "hint"),
+      para("body", 380, "body"),
+      note("footer", "footer")
+    ])
+
+  heading:: big("Engine text")
+  hint::    plain("Press "), key("Esc"), plain(" to pause")
+  body::    plain("This paragraph wraps inside a box 380 pixels wide, and a word may run through "), bad("several"), plain(" spans. A "), gone("struck"), plain(" word and an "), key("underlined"), plain(" one sit on the same lines as the rest.")
+  footer::  dim("drawn by mid-ui-text through the CPU backend")
+)
+// Brought to u by MidManStudio
+// "widht" is a typo for "width"; the loader must reject it at root.widht.
+
+@DATA(
+  root:
+    widht = 100
+)
+// Brought to u by MidManStudio
+// The smallest useful file: root as a plain table, no QuickFuncs.
+// Laid out at 200x100: a 100x40 node centered.
+
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "MidManStudio"
+  features -> "enums,data"
+)
+
+@ENUMS(
+  UiAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight }
+)
+
+@DATA(
+  root:
+    id = "solo"
+    anchor<enum> = UiAnchor.Center
+    width = 100
+    height = 40
+)
+// Brought to u by MidManStudio
+// Valid DixScript with no `root` entry.
+
+@DATA(
+  other = 1
+)
+// Brought to u by MidManStudio
+// A realistic screen: top bar, centered pause menu, corner hint.
+// Laid out at 800x600 by the tests.
+
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "MidManStudio"
+  features -> "quickfuncs,enums,data"
+)
+
+@ENUMS(
+  UiKind   { Label, Button }
+  UiAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight }
+  UiFlow   { Stack, Row, Column }
+)
+
+@QUICKFUNCS(
+  // { fill = weight }: a share of the space left over in a row or column.
+  ~fill<object>(_weight<float>) {
+    return { fill = _weight }
+  }
+
+  // A container node. Enum values come in as typed parameters.
+  ~box<object>(_id<string>, _anchor<enum>, _flow<enum>, _width, _height, _margin, _padding, _gap, _bg, _radius, _clip<bool>, _children<array>) {
+    return { id = _id, anchor = _anchor, flow = _flow, width = _width, height = _height, margin = _margin, padding = _padding, gap = _gap, background = _bg, radius = _radius, clip = _clip, children = _children }
+  }
+
+  // A label or a button: a leaf that carries text and a binding key.
+  ~leaf<object>(_id<string>, _kind<enum>, _anchor<enum>, _width, _height, _margin, _text<string>, _bind<string>, _interactive<bool>) {
+    return { id = _id, kind = _kind, anchor = _anchor, width = _width, height = _height, margin = _margin, text = _text, bind = _bind, interactive = _interactive }
+  }
+)
+
+@DATA(
+  screen<string> = "main"
+
+  root::
+    box("screen", UiAnchor.TopLeft, UiFlow.Stack, fill(1.0), fill(1.0), 0, 0, 0, #0B0F14, 0, false, [
+      box("top_bar", UiAnchor.Top, UiFlow.Row, fill(1.0), 48, 0, [12, 8], 8, #151B23, 0, false, [
+        leaf("hp_label", UiKind.Label, UiAnchor.TopLeft, 100, fill(1.0), 0, "HP", "player_health", false),
+        leaf("score_label", UiKind.Label, UiAnchor.TopLeft, fill(1.0), fill(1.0), 0, "Score", "player_score", false),
+        leaf("pause_btn", UiKind.Button, UiAnchor.TopLeft, 80, fill(1.0), 0, "Pause", "ui_pause", true)
+      ]),
+      box("menu", UiAnchor.Center, UiFlow.Column, 300, 220, 0, 16, 8, #1E2430, 8, true, [
+        leaf("menu_title", UiKind.Label, UiAnchor.TopLeft, fill(1.0), 32, 0, "Paused", "menu_title_text", false),
+        leaf("play_btn", UiKind.Button, UiAnchor.TopLeft, fill(1.0), 40, 0, "Resume", "ui_resume", true),
+        leaf("options_btn", UiKind.Button, UiAnchor.TopLeft, fill(1.0), 40, 0, "Options", "ui_options", true),
+        leaf("quit_btn", UiKind.Button, UiAnchor.TopLeft, fill(1.0), 40, 0, "Quit", "ui_quit", true)
+      ]),
+      leaf("hint", UiKind.Label, UiAnchor.BottomRight, 200, 20, 12, "Press Esc to pause", "hint_text", false)
+    ])
+)
+// Brought to u by MidManStudio
+// A row sharing leftover width 1:3 beside a fixed 50. Laid out at 250x100.
+
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "MidManStudio"
+  features -> "quickfuncs,enums,data"
+)
+
+@ENUMS(
+  UiKind   { Label, Button }
+  UiAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight }
+  UiFlow   { Stack, Row, Column }
+)
+
+@QUICKFUNCS(
+  // { fill = weight }: a share of the space left over in a row or column.
+  ~fill<object>(_weight<float>) {
+    return { fill = _weight }
+  }
+
+  // A container node. Enum values come in as typed parameters.
+  ~box<object>(_id<string>, _anchor<enum>, _flow<enum>, _width, _height, _margin, _padding, _gap, _bg, _radius, _clip<bool>, _children<array>) {
+    return { id = _id, anchor = _anchor, flow = _flow, width = _width, height = _height, margin = _margin, padding = _padding, gap = _gap, background = _bg, radius = _radius, clip = _clip, children = _children }
+  }
+
+  // A label or a button: a leaf that carries text and a binding key.
+  ~leaf<object>(_id<string>, _kind<enum>, _anchor<enum>, _width, _height, _margin, _text<string>, _bind<string>, _interactive<bool>) {
+    return { id = _id, kind = _kind, anchor = _anchor, width = _width, height = _height, margin = _margin, text = _text, bind = _bind, interactive = _interactive }
+  }
+)
+
+@DATA(
+  root::
+    box("row", UiAnchor.TopLeft, UiFlow.Row, fill(1.0), fill(1.0), 0, 0, 0, #0000, 0, false, [
+      leaf("fixed", UiKind.Label, UiAnchor.TopLeft, 50, fill(1.0), 0, "fixed", "w_fixed", false),
+      leaf("one", UiKind.Label, UiAnchor.TopLeft, fill(1.0), fill(1.0), 0, "one", "w_one", false),
+      leaf("three", UiKind.Label, UiAnchor.TopLeft, fill(3.0), fill(1.0), 0, "three", "w_three", false)
+    ])
+)
+// Brought to u by MidManStudio
+// anchor wants a UiAnchor; a UiFlow value must be rejected at root.anchor.
+
+@CONFIG(
+  version  -> "1.0.0"
+  author   -> "MidManStudio"
+  features -> "enums,data"
+)
+
+@ENUMS(
+  UiAnchor { TopLeft, Center }
+  UiFlow   { Stack, Row }
+)
+
+@DATA(
+  root:
+    anchor<enum> = UiFlow.Row
+)

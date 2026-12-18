@@ -179,6 +179,7 @@ Breaking release.
   without `L`, hex colors) joins the other eight inputs, with `logos` columns.
   `tests/lexer_logos_parity.rs` checks the loader, and that the compact scanner agrees with
   `tokenize` on every fixture and on a sample of hex, binary, long, separated and constructor forms.
+  Five files from the `msx` and `mid-engine` repositories are there to start with.
 - **`tests/lexer_compact.rs`**, and the compact scanner checked against `tokenize` in
   `tests/lexer_golden.rs`.
 

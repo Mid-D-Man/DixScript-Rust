@@ -3110,7 +3110,10 @@ cases the compact scanner decides for itself. 31 tests.
   the fixtures in a table called `Inputs without a logos column` and keeps them in its JSON, and the
   cross-runner report shows them in every metric they have a value for. Added so that files that are
   not in the repo's corpus, such as hex-heavy UI files, can be timed without editing the bench. With
-  no file in the folder nothing changes.
+  no file in the folder nothing changes. Five files from the `msx` and `mid-engine` repositories are
+  committed there (the README says which and at what commit): the compact scanner stores none of
+  their tokens as `Rich`, 469 of the 32,448 tokens of `msx_all` are bare `#rrggbb` colors, and none
+  of them has a `0x` or binary number, so `hex_heavy` stays the only input that has those.
 - **Every runner, run 11.** One leg each of `linux-x64`, `linux-arm64`, `windows-x64`,
   `windows-arm64`, `macos-x64` and `macos-arm64` (commit 8364fd6): five legs produced results;
   `macos-arm64` was never given a machine (`The job was not acquired by Runner of type hosted even

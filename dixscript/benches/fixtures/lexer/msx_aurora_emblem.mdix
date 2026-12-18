@@ -1,0 +1,194 @@
+// examples/aurora_emblem.msx
+// The showcase scene: one source file that uses nearly every part of MSX at
+// once, built around three WGSL shaders. It is a night sky with an emblem in it.
+//
+//   - aurora.wgsl      fills the whole canvas with a moving sky (a shader on a rect)
+//   - portal.wgsl      fills an SDF ring with three beads (a shader on a signed distance field)
+//   - liquid_metal.wgsl fills the title text, and its reflection (a shader on text)
+//   - splats           are the stars, the bokeh and the lens streak
+//   - gradients        make the halo, the vignette and the fade of the reflection
+//   - a mask           fades the reflection, a blend mode and a blur make the glow
+//   - text on a path   circles the emblem and turns with it
+//   - keyframes        spin the ring, turn the caption, pulse the glow and twinkle the stars
+//
+// The loop is 8 seconds. Each shader closes over 4, the ring has three beads so
+// 240 degrees is a whole turn of its symmetry, and the caption turns a full 360.
+//
+// Rendering status, as for every shader example: only the GPU renderer runs the
+// WGSL (`msx rasterize-gpu`, `msx animate-gpu`, built with --features gpu). The CPU
+// rasterizer and the SVG renderer paint each shader's fallback_color, so the same
+// file still renders there, as a calm flat version of the scene.
+@CONFIG( version -> "1.0.0" )
+@DATA(
+  scene = { width = 640, height = 360, background = #02030a }
+  duration = 8.0
+  loop_mode = "loop"
+  defs::
+    { type = "shader", id = "aurora", source_ref = "shaders/aurora.wgsl", entry_point = "fs_main",
+      fallback_color = #0b2a3a,
+      uniforms = [ { name = "speed", type = "float", value = 1.0 },
+                   { name = "resolution", type = "vec2", value = [640.0, 360.0] } ] }
+    { type = "shader", id = "metal", source_ref = "shaders/liquid_metal.wgsl", entry_point = "fs_main",
+      fallback_color = #c9d6e8,
+      uniforms = [ { name = "speed", type = "float", value = 1.0 },
+                   { name = "resolution", type = "vec2", value = [640.0, 360.0] } ] }
+    { type = "shader", id = "portal", source_ref = "shaders/portal.wgsl", entry_point = "fs_main",
+      fallback_color = #b24cff,
+      uniforms = [ { name = "speed", type = "float", value = 1.0 },
+                   { name = "resolution", type = "vec2", value = [640.0, 360.0] },
+                   { name = "center", type = "vec2", value = [320.0, 170.0] },
+                   { name = "radius", type = "float", value = 112.0 } ] }
+    { type = "radial_gradient", id = "halo", cx = 0.5, cy = 0.5, r = 0.5,
+      stops = [ { offset = 0.0, color = #7cf0ff, opacity = 0.55 },
+                { offset = 0.55, color = #8a5cff, opacity = 0.18 },
+                { offset = 1.0, color = #8a5cff, opacity = 0.0 } ] }
+    { type = "radial_gradient", id = "vignette", cx = 0.5, cy = 0.5, r = 0.72,
+      stops = [ { offset = 0.55, color = #000000, opacity = 0.0 },
+                { offset = 1.0, color = #000000, opacity = 0.85 } ] }
+    { type = "linear_gradient", id = "fade", x1 = 0.0, y1 = 0.0, x2 = 0.0, y2 = 1.0,
+      stops = [ { offset = 0.0, color = #ffffff }, { offset = 1.0, color = #000000 } ] }
+  elements::
+    // The sky: a shader on a plain rect.
+    { type = "rect", x = 0, y = 0, width = 640, height = 360, style = { fill = "url(#aurora)" } }
+
+    // Bokeh and stars, added to the sky with the screen blend mode.
+    { type = "layer", blend_mode = "screen", elements = [
+      { type = "splat", id = "bokeh_0", x = 309.9, y = 315.7, sigma_x = 16.93, color = #78e6ff, opacity = 0.15 },
+      { type = "splat", id = "bokeh_1", x = 408.7, y = 261.9, sigma_x = 10.10, color = #ff8cd2, opacity = 0.11 },
+      { type = "splat", id = "bokeh_2", x = 255.4, y = 236.3, sigma_x = 11.59, color = #78e6ff, opacity = 0.14 },
+      { type = "splat", id = "bokeh_3", x = 398.8, y = 55.2, sigma_x = 21.30, color = #ff8cd2, opacity = 0.14 },
+      { type = "splat", id = "bokeh_4", x = 262.8, y = 304.6, sigma_x = 18.42, color = #78e6ff, opacity = 0.20 },
+      { type = "splat", id = "bokeh_5", x = 46.0, y = 201.3, sigma_x = 15.05, color = #ff8cd2, opacity = 0.11 },
+      { type = "splat", id = "bokeh_6", x = 509.4, y = 314.3, sigma_x = 17.54, color = #b478ff, opacity = 0.12 },
+      { type = "splat", id = "bokeh_7", x = 348.0, y = 36.2, sigma_x = 19.39, color = #ff8cd2, opacity = 0.16 },
+      { type = "splat", id = "star_0", x = 210.1, y = 45.9, sigma_x = 1.68, color = #ffffff, opacity = 0.92 },
+      { type = "splat", x = 66.7, y = 154.4, sigma_x = 1.99, color = #beebff, opacity = 0.57 },
+      { type = "splat", x = 278.6, y = 25.5, sigma_x = 1.01, color = #c8ffe1, opacity = 0.58 },
+      { type = "splat", id = "star_3", x = 46.6, y = 155.1, sigma_x = 0.96, color = #beebff, opacity = 0.57 },
+      { type = "splat", x = 543.7, y = 80.7, sigma_x = 1.07, color = #ffffff, opacity = 0.81 },
+      { type = "splat", x = 72.3, y = 151.5, sigma_x = 1.13, color = #ffffff, opacity = 0.80 },
+      { type = "splat", id = "star_6", x = 47.2, y = 23.0, sigma_x = 1.15, color = #c8ffe1, opacity = 0.90 },
+      { type = "splat", x = 233.6, y = 70.4, sigma_x = 1.12, color = #beebff, opacity = 0.59 },
+      { type = "splat", x = 195.4, y = 132.4, sigma_x = 1.31, color = #c8ffe1, opacity = 0.68 },
+      { type = "splat", id = "star_9", x = 619.6, y = 37.7, sigma_x = 1.40, color = #ffcdeb, opacity = 0.62 },
+      { type = "splat", x = 313.1, y = 17.8, sigma_x = 1.70, color = #ffcdeb, opacity = 0.70 },
+      { type = "splat", x = 505.3, y = 25.3, sigma_x = 1.01, color = #ffcdeb, opacity = 0.76 },
+      { type = "splat", id = "star_12", x = 422.4, y = 23.2, sigma_x = 1.74, color = #c8ffe1, opacity = 0.68 },
+      { type = "splat", x = 22.1, y = 124.0, sigma_x = 1.10, color = #ffffff, opacity = 0.77 },
+      { type = "splat", x = 144.2, y = 80.2, sigma_x = 1.79, color = #c8ffe1, opacity = 0.73 },
+      { type = "splat", id = "star_15", x = 551.8, y = 28.2, sigma_x = 1.44, color = #ffcdeb, opacity = 0.95 },
+      { type = "splat", x = 519.2, y = 225.0, sigma_x = 1.23, color = #c8ffe1, opacity = 0.99 },
+      { type = "splat", x = 434.0, y = 103.6, sigma_x = 1.18, color = #ffffff, opacity = 0.63 },
+      { type = "splat", id = "star_18", x = 152.7, y = 66.6, sigma_x = 1.48, color = #beebff, opacity = 0.67 },
+      { type = "splat", x = 10.6, y = 113.2, sigma_x = 1.34, color = #ffcdeb, opacity = 0.98 },
+      { type = "splat", x = 41.7, y = 234.0, sigma_x = 1.84, color = #c8ffe1, opacity = 0.73 },
+      { type = "splat", id = "star_21", x = 257.9, y = 55.9, sigma_x = 2.08, color = #c8ffe1, opacity = 0.62 },
+      { type = "splat", x = 220.2, y = 21.2, sigma_x = 0.90, color = #beebff, opacity = 0.79 },
+      { type = "splat", x = 600.1, y = 162.2, sigma_x = 0.98, color = #beebff, opacity = 0.83 },
+      { type = "splat", id = "star_24", x = 100.7, y = 71.4, sigma_x = 1.32, color = #ffcdeb, opacity = 0.76 },
+      { type = "splat", x = 80.0, y = 130.6, sigma_x = 2.07, color = #c8ffe1, opacity = 0.77 },
+      { type = "splat", x = 61.6, y = 33.7, sigma_x = 1.31, color = #ffcdeb, opacity = 0.77 },
+      { type = "splat", id = "star_27", x = 136.1, y = 247.1, sigma_x = 1.33, color = #ffffff, opacity = 0.89 },
+      { type = "splat", x = 64.8, y = 220.4, sigma_x = 1.52, color = #beebff, opacity = 0.71 },
+      { type = "splat", x = 147.0, y = 144.0, sigma_x = 1.50, color = #beebff, opacity = 0.83 },
+      { type = "splat", id = "star_30", x = 500.0, y = 198.5, sigma_x = 1.13, color = #beebff, opacity = 0.92 },
+      { type = "splat", x = 469.7, y = 65.0, sigma_x = 1.52, color = #ffcdeb, opacity = 0.88 },
+      { type = "splat", x = 625.5, y = 206.5, sigma_x = 1.47, color = #beebff, opacity = 0.86 },
+      { type = "splat", id = "star_33", x = 604.9, y = 120.3, sigma_x = 2.02, color = #ffcdeb, opacity = 0.98 },
+      { type = "splat", x = 235.5, y = 63.4, sigma_x = 1.17, color = #beebff, opacity = 0.70 }
+    ] }
+
+    // The glow behind the emblem: a radial gradient, blurred, screened in, and pulsing.
+    { type = "layer", blend_mode = "screen", effects = [ { type = "blur", radius = 10 } ], elements = [
+      { type = "group", transform = { type = "translate", x = 320, y = 170 }, elements = [
+        { type = "group", id = "halo_pulse", elements = [
+          { type = "circle", cx = 0, cy = 0, r = 160, style = { fill = "url(#halo)" } }
+        ] }
+      ] }
+    ] }
+
+    // The ring with three beads: a smooth union of signed distance primitives,
+    // filled by the portal shader. The group turns it, the group around that places it.
+    { type = "group", transform = { type = "translate", x = 320, y = 170 }, elements = [
+      { type = "group", id = "spin", elements = [
+        { type = "sdf", fill = "url(#portal)", stroke = #e8fbff, stroke_width = 1.2,
+          tree = { type = "smooth_union", k = 0.2, children = [
+            { type = "ring", cx = 0, cy = 0, r = 100, thickness = 11 },
+            { type = "circle", cx = 100.000, cy = 0.000, r = 15 },
+            { type = "circle", cx = -50.000, cy = 86.603, r = 15 },
+            { type = "circle", cx = -50.000, cy = -86.603, r = 15 }
+          ] } }
+      ] },
+      // A thin ring with three tick arcs, turning the other way.
+      { type = "group", id = "spin_back", elements = [
+        { type = "sdf", fill = #cfeeff, tree = { type = "ring", cx = 0, cy = 0, r = 112, thickness = 0.9 } },
+        { type = "sdf", fill = #7cf0ff, tree = { type = "union", children = [
+          { type = "arc", cx = 0, cy = 0, r = 134, angle_start = 0.2, angle_end = 0.9, thickness = 2.2 },
+          { type = "arc", cx = 0, cy = 0, r = 134, angle_start = 2.29, angle_end = 2.99, thickness = 2.2 },
+          { type = "arc", cx = 0, cy = 0, r = 134, angle_start = 4.39, angle_end = 5.09, thickness = 2.2 }
+        ] } }
+      ] },
+      // The caption runs around the ring on a circular path and turns with a track.
+      { type = "group", id = "caption_spin", elements = [
+        { type = "text", x = 0, y = 0, content = "ONE FILE  ·  SVG  ·  CPU  ·  GPU  ·  WGSL  ·  SDF  ·  SPLATS  ·  MASKS  ·  KEYFRAMES  ·",
+          path = "M -124 0 A 124 124 0 1 1 124 0 A 124 124 0 1 1 -124 0",
+          style = { fill = #bfe9ff, opacity = 0.85, font_size = 10, letter_spacing = 1.6, font_weight = "bold" } }
+      ] }
+    ] }
+
+    // A soft shadow under the title: black text, blurred.
+    { type = "layer", opacity = 0.6, effects = [ { type = "blur", radius = 7 } ], elements = [
+      { type = "text", x = 320, y = 222, content = "MSX",
+        style = { fill = #000000, font_size = 112, font_weight = "bold", text_anchor = "middle", letter_spacing = 4 } }
+    ] }
+
+    // The reflection: the title again, flipped under its baseline, faded out by a luminance mask.
+    { type = "layer", opacity = 0.4, mask_type = "luminance",
+      mask = [ { type = "rect", x = 0, y = 214, width = 640, height = 78, style = { fill = "url(#fade)" } } ],
+      elements = [
+        { type = "text", x = 320, y = -214, content = "MSX", transform = { type = "scale", x = 1, y = -1 },
+          style = { fill = "url(#metal)", font_size = 112, font_weight = "bold", text_anchor = "middle", letter_spacing = 4 } }
+      ] }
+
+    // The title: text filled by the liquid metal shader.
+    { type = "text", x = 320, y = 214, content = "MSX",
+      style = { fill = "url(#metal)", stroke = #ffffff, stroke_width = 0.8, font_size = 112,
+                font_weight = "bold", text_anchor = "middle", letter_spacing = 4 } }
+    { type = "text", x = 320, y = 332, content = "ONE SOURCE FILE  ·  EVERY RENDERER",
+      style = { fill = #9bdcff, opacity = 0.8, font_size = 12, letter_spacing = 5, text_anchor = "middle" } }
+
+    // The anamorphic streak across the ring: a very wide, very thin splat that breathes.
+    { type = "layer", blend_mode = "screen", elements = [
+      { type = "splat", id = "flare", x = 320.0, y = 170.0, sigma_x = 175.00, sigma_y = 1.50, color = #9fefff, opacity = 0.90 }
+    ] }
+
+    // The vignette closes the frame.
+    { type = "rect", x = 0, y = 0, width = 640, height = 360, style = { fill = "url(#vignette)" } }
+  animations::
+    { target_id = "spin", property = "rotate", keyframes = [ { time = 0.0, value = 0.0 }, { time = 8.0, value = 240.0 } ] }
+    { target_id = "spin_back", property = "rotate", keyframes = [ { time = 0.0, value = 0.0 }, { time = 8.0, value = -360.0 } ] }
+    { target_id = "caption_spin", property = "rotate", keyframes = [ { time = 0.0, value = 0.0 }, { time = 8.0, value = 360.0 } ] }
+    { target_id = "flare", property = "opacity", keyframes = [ { time = 0.0, value = 0.45, easing = "ease_in_out" }, { time = 2.0, value = 1.0, easing = "ease_in_out" }, { time = 4.0, value = 0.45, easing = "ease_in_out" }, { time = 6.0, value = 1.0, easing = "ease_in_out" }, { time = 8.0, value = 0.45 } ] }
+    { target_id = "halo_pulse", property = "scale_x", keyframes = [ { time = 0.0, value = 1.0, easing = "ease_in_out" }, { time = 4.0, value = 1.12, easing = "ease_in_out" }, { time = 8.0, value = 1.0 } ] }
+    { target_id = "halo_pulse", property = "scale_y", keyframes = [ { time = 0.0, value = 1.0, easing = "ease_in_out" }, { time = 4.0, value = 1.12, easing = "ease_in_out" }, { time = 8.0, value = 1.0 } ] }
+    { target_id = "star_0", property = "opacity", keyframes = [ { time = 0.0, value = 0.35, easing = "ease_in_out" }, { time = 2.0, value = 1.0, easing = "ease_in_out" }, { time = 4.0, value = 0.35, easing = "ease_in_out" }, { time = 6.0, value = 1.0, easing = "ease_in_out" }, { time = 8.0, value = 0.35 } ] }
+    { target_id = "star_3", property = "opacity", keyframes = [ { time = 0.0, value = 0.35, easing = "ease_in_out" }, { time = 2.0, value = 1.0, easing = "ease_in_out" }, { time = 4.0, value = 0.35, easing = "ease_in_out" }, { time = 6.0, value = 1.0, easing = "ease_in_out" }, { time = 8.0, value = 0.35 } ] }
+    { target_id = "star_6", property = "opacity", keyframes = [ { time = 0.0, value = 0.35, easing = "ease_in_out" }, { time = 2.0, value = 1.0, easing = "ease_in_out" }, { time = 4.0, value = 0.35, easing = "ease_in_out" }, { time = 6.0, value = 1.0, easing = "ease_in_out" }, { time = 8.0, value = 0.35 } ] }
+    { target_id = "star_9", property = "opacity", keyframes = [ { time = 0.0, value = 0.35, easing = "ease_in_out" }, { time = 2.0, value = 1.0, easing = "ease_in_out" }, { time = 4.0, value = 0.35, easing = "ease_in_out" }, { time = 6.0, value = 1.0, easing = "ease_in_out" }, { time = 8.0, value = 0.35 } ] }
+    { target_id = "star_12", property = "opacity", keyframes = [ { time = 0.0, value = 1.0, easing = "ease_in_out" }, { time = 2.0, value = 0.35, easing = "ease_in_out" }, { time = 4.0, value = 1.0, easing = "ease_in_out" }, { time = 6.0, value = 0.35, easing = "ease_in_out" }, { time = 8.0, value = 1.0 } ] }
+    { target_id = "star_15", property = "opacity", keyframes = [ { time = 0.0, value = 1.0, easing = "ease_in_out" }, { time = 2.0, value = 0.35, easing = "ease_in_out" }, { time = 4.0, value = 1.0, easing = "ease_in_out" }, { time = 6.0, value = 0.35, easing = "ease_in_out" }, { time = 8.0, value = 1.0 } ] }
+    { target_id = "star_18", property = "opacity", keyframes = [ { time = 0.0, value = 0.35, easing = "ease_in_out" }, { time = 2.0, value = 1.0, easing = "ease_in_out" }, { time = 4.0, value = 0.35, easing = "ease_in_out" }, { time = 6.0, value = 1.0, easing = "ease_in_out" }, { time = 8.0, value = 0.35 } ] }
+    { target_id = "star_21", property = "opacity", keyframes = [ { time = 0.0, value = 1.0, easing = "ease_in_out" }, { time = 2.0, value = 0.35, easing = "ease_in_out" }, { time = 4.0, value = 1.0, easing = "ease_in_out" }, { time = 6.0, value = 0.35, easing = "ease_in_out" }, { time = 8.0, value = 1.0 } ] }
+    { target_id = "star_24", property = "opacity", keyframes = [ { time = 0.0, value = 0.35, easing = "ease_in_out" }, { time = 2.0, value = 1.0, easing = "ease_in_out" }, { time = 4.0, value = 0.35, easing = "ease_in_out" }, { time = 6.0, value = 1.0, easing = "ease_in_out" }, { time = 8.0, value = 0.35 } ] }
+    { target_id = "star_27", property = "opacity", keyframes = [ { time = 0.0, value = 1.0, easing = "ease_in_out" }, { time = 2.0, value = 0.35, easing = "ease_in_out" }, { time = 4.0, value = 1.0, easing = "ease_in_out" }, { time = 6.0, value = 0.35, easing = "ease_in_out" }, { time = 8.0, value = 1.0 } ] }
+    { target_id = "star_30", property = "opacity", keyframes = [ { time = 0.0, value = 1.0, easing = "ease_in_out" }, { time = 2.0, value = 0.35, easing = "ease_in_out" }, { time = 4.0, value = 1.0, easing = "ease_in_out" }, { time = 6.0, value = 0.35, easing = "ease_in_out" }, { time = 8.0, value = 1.0 } ] }
+    { target_id = "star_33", property = "opacity", keyframes = [ { time = 0.0, value = 0.35, easing = "ease_in_out" }, { time = 2.0, value = 1.0, easing = "ease_in_out" }, { time = 4.0, value = 0.35, easing = "ease_in_out" }, { time = 6.0, value = 1.0, easing = "ease_in_out" }, { time = 8.0, value = 0.35 } ] }
+    { target_id = "bokeh_0", property = "opacity", keyframes = [ { time = 0.0, value = 1.0, easing = "ease_in_out" }, { time = 4.0, value = 0.35, easing = "ease_in_out" }, { time = 8.0, value = 1.0 } ] }
+    { target_id = "bokeh_1", property = "opacity", keyframes = [ { time = 0.0, value = 0.35, easing = "ease_in_out" }, { time = 4.0, value = 1.0, easing = "ease_in_out" }, { time = 8.0, value = 0.35 } ] }
+    { target_id = "bokeh_2", property = "opacity", keyframes = [ { time = 0.0, value = 1.0, easing = "ease_in_out" }, { time = 4.0, value = 0.35, easing = "ease_in_out" }, { time = 8.0, value = 1.0 } ] }
+    { target_id = "bokeh_3", property = "opacity", keyframes = [ { time = 0.0, value = 0.35, easing = "ease_in_out" }, { time = 4.0, value = 1.0, easing = "ease_in_out" }, { time = 8.0, value = 0.35 } ] }
+    { target_id = "bokeh_4", property = "opacity", keyframes = [ { time = 0.0, value = 1.0, easing = "ease_in_out" }, { time = 4.0, value = 0.35, easing = "ease_in_out" }, { time = 8.0, value = 1.0 } ] }
+    { target_id = "bokeh_5", property = "opacity", keyframes = [ { time = 0.0, value = 0.35, easing = "ease_in_out" }, { time = 4.0, value = 1.0, easing = "ease_in_out" }, { time = 8.0, value = 0.35 } ] }
+    { target_id = "bokeh_6", property = "opacity", keyframes = [ { time = 0.0, value = 1.0, easing = "ease_in_out" }, { time = 4.0, value = 0.35, easing = "ease_in_out" }, { time = 8.0, value = 1.0 } ] }
+    { target_id = "bokeh_7", property = "opacity", keyframes = [ { time = 0.0, value = 0.35, easing = "ease_in_out" }, { time = 4.0, value = 1.0, easing = "ease_in_out" }, { time = 8.0, value = 0.35 } ] }
+)

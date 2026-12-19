@@ -392,8 +392,18 @@ Breaking release.
   instead of 272 and `to_tokens` 150 instead of 298; callgrind: -22.6 percent instructions for
   `tokenize_compact`, -30.9 percent with `to_tokens`. The other inputs and the full scanner do not
   change (instruction counts within 0.02 percent), and neither do the five fixtures from the `msx`
-  and `mid-engine` repositories, which have no `0x` or binary number. Not measured on CI.
+  and `mid-engine` repositories, which have no `0x` or binary number. On CI (run 13, other CPUs than
+  run 12) compact over the full scanner on `hex_heavy` went from 2.24, 2.66 and 2.75 to 3.16, 3.16 and
+  3.22 (x64, arm64, macOS x64), compact plus `to_tokens` from 0.94, 1.22 and 1.06 to 1.46, 1.51 and 1.52.
 
+- **The compact scan is 1 to 10 percent faster, the full scanner 2 to 9 percent, and no token behind a
+  single space costs a call any more.** `skip_whitespace` is its two common answers (no whitespace, one
+  space) as an `#[inline(always)]` front part, and the loop over longer whitespace is a never-inlined
+  `skip_whitespace_run`, unchanged. Wall-clock (release, `fast-lexer`, one shared 1-vCPU machine, best
+  median of three alternating runs): the compact scan of `msx_all`, a real file from the `msx`
+  repository, 310.8 to 285.1 microseconds, `msx_aurora_emblem` 30.8 to 27.5, `msx_anim_motion_path`
+  34.4 to 31.0; faster on all fourteen inputs. Instructions: compact `msx_all` -8.6 percent, full scanner
+  -6.5 percent. The tokens are identical (the oracles and the lexer tests). Not measured on CI.
 ### Changed
 
 - **The loader keeps its `Document` to the end of the pipeline.** Stage 6 stores the enhanced

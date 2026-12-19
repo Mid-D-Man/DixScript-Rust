@@ -220,8 +220,10 @@ the tokens `tokenize` returns.
     the operator test.
   - The reserved words are `keyword_token`, a `match` on length and then text. The `phf` map it
     replaced hashed every identifier with SipHash-1-3.
-  - `skip_whitespace` answers "no whitespace" and "one space" before any setup, scans runs of up to
-    16 bytes with a plain loop, and only longer runs take the SSE2/NEON path and a `memchr` count.
+  - `skip_whitespace` answers "no whitespace" and "one space" before any setup, and it is
+    `#[inline(always)]` for exactly those two answers, so a token that follows a single space costs
+    no call. Everything else is `skip_whitespace_run` (never inlined): runs of up to 16 bytes with a
+    plain loop, and only longer runs take the SSE2/NEON path and a `memchr` count.
   - Identifier, numeric and hex color scans keep the position in a local and write line and column
     once (none of their bytes is a newline). A number is parsed in place from the source slice; it
     is copied only to strip underscores or to become the text of a date or timestamp.
@@ -281,6 +283,13 @@ sequence that must not be mistaken for the closer.
 - **One table for operators.** `operator_type2` and `operator_type3` serve both scanners. The full
   scanner passes `current as u8`; its characters are bytes cast to `char` (see above), so nothing is
   truncated.
+- **`skip_whitespace` is split in two: the common answers inline, the loop not.** The compact loop
+  calls it for almost every token (about 33,800 calls for the 32,447 tokens of `msx_all`), and 16 or so
+  instructions of each call were the call itself and the two early answers. The front part is
+  `#[inline(always)]` at its seven callers (the compact loop and the full scanner's), the run handler
+  is `#[inline(never)]`. See the last Fixes entry for the numbers, and for the two ways of speeding up
+  the run itself that did not pay. The full scanner got faster too (-6.5 and -7.2 percent
+  instructions on `msx_all` and `elements_database`), so the inlining list above is not disturbed.
 
 ### `Compiler/Core/Tokenizer/config_token_splitter.rs`
 
@@ -5402,5 +5411,62 @@ requires the larger to take less than 7 times as long.
   answer), an exact check one byte longer (it can only fail, and a failure takes the full scanner), and
   three guards for inputs the scanner cannot hand over (a digit outside the radix, no digit, a value
   that overflows).
-- **Not measured.** CI. Arm (0.41 on `hex_heavy` is the weakest number of any leg). The cost of a
-  `#rrggbb` color in the compact scan, which the detour through `compact_slow_path` still adds to.
+- **On CI.** Run 13 of `lexer-throughput.yml` (commit 7d1479d). The runners were other CPUs than in
+  run 12 (x64 EPYC 7763 and not 9V45, arm64 Neoverse-V3 and not N2), so the ratios inside a run are
+  compared and not the MB/s. On `hex_heavy`, compact over the full scanner, run 12 and run 13: x64
+  2.24 and 3.16, arm64 2.66 and 3.16, macOS x64 2.75 and 3.22 (the other eight inputs of each leg are
+  between 2.3 and 3.5 on x64, 2.3 and 3.2 on arm64); compact plus `to_tokens` over the full scanner:
+  x64 0.94 and 1.46, arm64 1.22 and 1.51, macOS x64 1.06 and 1.52 (the other inputs 1.0 to 1.2 on
+  x64 and arm64). `hex_heavy` went from the weakest input on both ratios to the strongest. Against
+  `logos` (spans) it is still the lowest input on x64 and arm64 (0.66 and 0.68; `logos` is itself
+  fast on hex), and 1.04 on macOS x64.
+- **Not measured.** The cost of a `#rrggbb` color in the compact scan, which the detour through
+  `compact_slow_path` still adds to (a hex token still costs more than a plain one).
+
+### Fixes and Problems: a function call for every space between two tokens
+
+- **Problem.** The first CI run on the real `msx` and `mid-engine` files (run 13; compact scan 2.4 to
+  3.2 times the full scanner, compact plus `to_tokens` 0.96 to 1.22 times) left the compact scan of
+  `msx_all` at about 160 instructions per token. callgrind by function: `tokenize_compact` 2.61M of
+  5.19M instructions and `skip_whitespace` 1.04M (20 percent), for 32,447 tokens.
+- **Cause.** By line, half of `skip_whitespace` is the answer for one space before a token (the
+  function's entry and exit, `bytes.get`, the two table lookups, the stores: about 16 instructions a
+  call, at about 33,800 calls), and about a third is the loop over a line break and its indent (about
+  100 instructions at each of the 3,221 line breaks). The function is not inlined into the compact
+  loop, so every token behind a space paid for a call. A first guess, that the loop over the indent
+  was the cost, was wrong.
+- **Fix.** `skip_whitespace` is now the two early answers, `#[inline(always)]`, followed by a call to
+  `skip_whitespace_run` (`#[inline(never)]`), which is the old loop unchanged. No other code moved.
+- **Measured.** Wall-clock, release with LTO off, `fast-lexer`, one shared 1-vCPU machine, best
+  median of three alternating runs, microseconds, before and after, for the compact scan: `msx_all`
+  310.8 and 285.1, `msx_aurora_emblem` 30.8 and 27.5, `msx_anim_motion_path` 34.4 and 31.0,
+  `msx_mid_qr_k` 2.3 and 2.1, `mxui_all` 15.1 and 14.9; `small_10kb` 13.8 and 13.1, `medium_100kb`
+  127.7 and 119.4, `large_1mb` 1,330 and 1,258, `elements_database` 644.0 and 628.5, `string_heavy`
+  86.7 and 82.0, `comment_heavy` 80.7 and 79.5, `quickfuncs_heavy` 75.2 and 70.0,
+  `whitespace_heavy` 50.9 and 49.4, `hex_heavy` 150.0 and 140.0: faster on all fourteen inputs, by 1.3
+  to 10.7 percent (the real files by 1.3 to 10.7, most by 8 to 10). The full scanner is faster on
+  thirteen of fourteen (2 to 8.6 percent; `large_1mb` +0.4) and compact plus `to_tokens` on thirteen
+  of fourteen (0.6 to 4.7 percent; `mxui_all` +0.6). Instructions before and after: compact
+  `msx_all` 5,187,553 and 4,740,288 (-8.6 percent), `elements_database` -3.9, `whitespace_heavy`
+  -4.8, `small_10kb` -2.6; full scanner `msx_all` 10,808,979 and 10,105,872 (-6.5), `elements_database`
+  -7.2, `whitespace_heavy` -3.6, `small_10kb` -2.4. The code-moving control of the radix entry (same
+  instruction counts, -3.1 to +3.6 percent) is the noise this has to beat; it does on every input.
+- **Tried and not kept.** Taking a run of only spaces and newlines eight bytes at a time (a `u64` xor
+  with a word of spaces) in front of the loop: with the word built from eight indexed bytes the
+  instruction count went up on every input (+4.5 percent compact `msx_all`, +32 on `whitespace_heavy`);
+  with one 8-byte load and the newline tested first it came down to -1.4 percent on `msx_all`, -0.6 on
+  `elements_database` and +4.5 on `whitespace_heavy` (whose runs have tabs and `\r`, which send the run
+  back to the old loop after the work was done). Typical indents are shorter than eight bytes, so the
+  loop is not the cost. Left out.
+- **How it was checked.** The oracles through both scanners equal the recorded hashes (`tokhash` 4,290
+  lines and `tokexh 4 300000` 14 lines, no difference, `skip_whitespace` being shared). The whole
+  suite with `fast-lexer`: 53 targets, 1,197 passed, 0 failed, 9 ignored, and 33 doctests; without
+  it 1,196 passed. Lib warnings 118, rustdoc warnings 32, as before. Eleven guarded mutants of the
+  whitespace code (the two early answers, the fallthrough, the run handler's newline count, last
+  newline and column, the scalar limit, the guard on column 0): nine caught (eight by the oracles, one
+  that takes the first newline of a long run and not the last by `lexer_fast_paths`), two that give
+  the same output (a smaller scalar limit, which the vector path answers the same, and the guard on
+  column 0, which cannot fire).
+- **Not measured.** CI for this change. Arm, where `skip_whitespace` may weigh differently (the NEON
+  path is for runs above 16 bytes only). Whether a longer front part (the line break and an indent
+  shorter than 8 bytes) pays.

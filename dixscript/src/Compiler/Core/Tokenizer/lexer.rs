@@ -523,7 +523,7 @@ impl<'src> Tokenizer<'src> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn skip_whitespace(&self, state: &mut TokenizerState) {
         let bytes = self.input;
         let start = state.position;
@@ -548,6 +548,15 @@ impl<'src> Tokenizer<'src> {
             },
             _ => {}
         }
+        self.skip_whitespace_run(state);
+    }
+
+    /// The rest of `skip_whitespace`: a run of more than one whitespace byte, or one that is not a
+    /// single space. Not inlined, so that the two answers above cost no call.
+    #[inline(never)]
+    fn skip_whitespace_run(&self, state: &mut TokenizerState) {
+        let bytes = self.input;
+        let start = state.position;
 
         // Whitespace in a config file is short: one space, or a newline and an indent. A plain
         // loop over the first bytes beats setting up a vector load; a run that is still going

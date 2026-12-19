@@ -258,6 +258,25 @@ const POW10: [f64; 23] = [
 /// Digits, then any number of a single `_` between two digits and more digits: `(end, has `_`)`,
 /// `None` when there is no digit at `p`. The plain case is one loop and one comparison. A free
 /// function with `#[inline(always)]` because a closure here was compiled as a call of its own.
+/// The length of the run of `[A-Za-z0-9_]` bytes at `from`, as `logos` does it: one bounds check
+/// for eight bytes, then a chain of table tests that leaves at the first byte that is not one.
+#[inline(always)]
+fn ident_run(bytes: &[u8], from: usize) -> usize {
+    let mut pos = from;
+    while let Some(c) = bytes.get(pos..pos + 8) {
+        if IDENT_CONT[c[0] as usize] { if IDENT_CONT[c[1] as usize] { if IDENT_CONT[c[2] as usize] {
+        if IDENT_CONT[c[3] as usize] { if IDENT_CONT[c[4] as usize] { if IDENT_CONT[c[5] as usize] {
+        if IDENT_CONT[c[6] as usize] { if IDENT_CONT[c[7] as usize] {
+            pos += 8;
+            continue;
+        } return pos + 7 - from; } return pos + 6 - from; } return pos + 5 - from; }
+        return pos + 4 - from; } return pos + 3 - from; } return pos + 2 - from; }
+        return pos + 1 - from; } return pos - from;
+    }
+    while pos < bytes.len() && IDENT_CONT[bytes[pos] as usize] { pos += 1; }
+    pos - from
+}
+
 #[inline(always)]
 fn digit_run(bytes: &[u8], mut p: usize) -> Option<(usize, bool)> {
     let len  = bytes.len();
@@ -2360,14 +2379,16 @@ impl<'src> Tokenizer<'src> {
                 }
                 let in_expression_ctx = matches!(self.current_section, SectionId::QuickFuncs);
                 let mut end = pos;
-                while end < len {
-                    let c = bytes[end];
-                    if IDENT_CONT[c as usize] {
+                loop {
+                    end += ident_run(bytes, end);
+                    // A `-` followed by a letter or `_` continues the word (`kebab-case`), except
+                    // in an expression, where it is a minus.
+                    if !in_expression_ctx
+                        && end + 1 < len
+                        && bytes[end] == b'-'
+                        && ALPHA_UNDERSCORE[bytes[end + 1] as usize]
+                    {
                         end += 1;
-                    } else if c == b'-' {
-                        let next = end + 1;
-                        let valid = next < len && ALPHA_UNDERSCORE[bytes[next] as usize];
-                        if !in_expression_ctx && valid { end += 1; } else { break; }
                     } else {
                         break;
                     }
@@ -2963,3 +2984,57 @@ mod decimal_fast_path_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod ident_run_tests {
+    use super::*;
+
+    /// What `ident_run` replaced: one byte at a time against the `IDENT_CONT` table.
+    fn by_table(bytes: &[u8], from: usize) -> usize {
+        let mut pos = from;
+        while pos < bytes.len() && IDENT_CONT[bytes[pos] as usize] { pos += 1; }
+        pos - from
+    }
+
+    #[test]
+    fn every_byte_value_ends_a_run_at_every_place_in_a_chunk() {
+        for byte in 0..=255u8 {
+            for place in 0..20 {
+                for fill in [b'a', b'Z', b'0', b'9', b'_'] {
+                    let mut buf = vec![fill; 24];
+                    buf[place] = byte;
+                    for from in 0..=place.min(9) {
+                        assert_eq!(ident_run(&buf, from), by_table(&buf, from),
+                            "byte {byte:#04x} at {place}, from {from}, fill {fill:#04x}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn runs_of_every_length_before_every_byte_value_and_before_the_end() {
+        for len in 0..=40usize {
+            let word: Vec<u8> = (0..len).map(|i| b"aZ_09bY"[i % 7]).collect();
+            // at the end of the input
+            assert_eq!(ident_run(&word, 0), len, "length {len} at the end");
+            // before every byte value
+            for byte in 0..=255u8 {
+                let mut buf = word.clone();
+                buf.push(byte);
+                buf.extend_from_slice(b"abc");
+                assert_eq!(ident_run(&buf, 0), by_table(&buf, 0), "length {len}, then {byte:#04x}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_empty_and_the_short_input() {
+        assert_eq!(ident_run(b"", 0), 0);
+        assert_eq!(ident_run(b"a", 0), 1);
+        assert_eq!(ident_run(b"a", 1), 0);
+        assert_eq!(ident_run(b"abc-def", 0), 3);
+        assert_eq!(ident_run(b"abc def", 4), 3);
+    }
+}
+

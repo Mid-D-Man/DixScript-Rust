@@ -403,7 +403,20 @@ Breaking release.
   median of three alternating runs): the compact scan of `msx_all`, a real file from the `msx`
   repository, 310.8 to 285.1 microseconds, `msx_aurora_emblem` 30.8 to 27.5, `msx_anim_motion_path`
   34.4 to 31.0; faster on all fourteen inputs. Instructions: compact `msx_all` -8.6 percent, full scanner
-  -6.5 percent. The tokens are identical (the oracles and the lexer tests). Not measured on CI.
+  -6.5 percent. The tokens are identical (the oracles and the lexer tests). On CI (run 14, against run 13,
+  both with a Neoverse-V3 on the arm64 leg and `logos` at 1.000 of its earlier speed) the compact scan is
+  13.5 percent faster, the full scanner 6.0 percent and compact plus `to_tokens` 4.1 percent.
+- **Identifiers are scanned the way `logos` scans them: the compact scan is 7 to 14 percent faster.**
+  The identifier arm took one byte at a time; `ident_run` takes eight with one bounds check and a
+  chain of table tests that returns at the first byte that is not `[A-Za-z0-9_]`, the shape of
+  `logos`' `_fast_loop!`. Wall-clock (release, `fast-lexer`, one shared 1-vCPU machine, best median of
+  three alternating runs): the compact scan of `msx_all`, a real file from the `msx` repository, 284.6
+  to 265.4 microseconds, `msx_aurora_emblem` 27.3 to 25.0, `msx_anim_motion_path` 30.8 to 27.6, the
+  generated `elements_database` 619.8 to 534.0; faster on thirteen of fourteen inputs (6.7 to 13.9
+  percent), the full scanner unchanged. Instructions: -13.0 percent on a file of identifiers, -8.7 on
+  `elements_database`, -2.5 on `msx_all`. A word-at-a-time scan with arithmetic was slower and is not
+  in. The tokens are identical (the oracles, the lexer tests and three new unit tests). Not measured
+  on CI.
 ### Changed
 
 - **The loader keeps its `Document` to the end of the pipeline.** Stage 6 stores the enhanced

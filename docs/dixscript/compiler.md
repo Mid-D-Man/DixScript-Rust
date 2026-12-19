@@ -290,6 +290,14 @@ sequence that must not be mistaken for the closer.
   is `#[inline(never)]`. See the last Fixes entry for the numbers, and for the two ways of speeding up
   the run itself that did not pay. The full scanner got faster too (-6.5 and -7.2 percent
   instructions on `msx_all` and `elements_database`), so the inlining list above is not disturbed.
+- **An identifier is scanned the way `logos` scans one.** The identifier arm of `scan_compact` used
+  to loop a byte at a time over `IDENT_CONT` (a bounds check and two tests per byte). `ident_run`
+  takes the run eight bytes at a time: one bounds check for the chunk, then a chain of table tests
+  that returns at the first byte that is not `[A-Za-z0-9_]`, the shape of `logos`' `_fast_loop!`
+  (which does it 16 at a time). The rule that a `-` before a letter or `_` continues a word, outside
+  an expression, stays outside it, in the arm. A word-at-a-time scan with arithmetic (SWAR) was tried
+  first and lost: see the last Fixes entry. Three unit tests in `lexer.rs` (`ident_run_tests`) check
+  it against the table loop for every byte value at every place of a chunk and every run length.
 
 ### `Compiler/Core/Tokenizer/config_token_splitter.rs`
 
@@ -5467,6 +5475,87 @@ requires the larger to take less than 7 times as long.
   that takes the first newline of a long run and not the last by `lexer_fast_paths`), two that give
   the same output (a smaller scalar limit, which the vector path answers the same, and the guard on
   column 0, which cannot fire).
-- **Not measured.** CI for this change. Arm, where `skip_whitespace` may weigh differently (the NEON
-  path is for runs above 16 bytes only). Whether a longer front part (the line break and an indent
-  shorter than 8 bytes) pays.
+- **On CI.** Run 14 of `lexer-throughput.yml` (commit 5fdce1b), against run 13, which had the same
+  CPU model on its arm64 leg (Neoverse-V3), so the two can be compared directly, with `logos` as the
+  control: `logos` (spans) is at 1.000 of its run 13 speed (median of the nine bench inputs). The
+  compact scan is 13.5 percent faster (9.9 to 16.1 percent on every input; 8.6 to 18.3 percent on the
+  five files in `benches/fixtures/lexer/`), the full scanner 6.0 percent and compact plus `to_tokens`
+  4.1 percent. Compact over `logos` (spans) on that leg went from 0.68 to 0.91 to 0.76 to 1.01. This
+  is more than the sandbox gave (a median of about 5 percent), so Arm gains more from losing the call
+  than x86 does. The x64 leg of run 14 was another CPU than in run 13 and is not compared.
+- **Not measured.** Whether a longer front part (the line break and an indent shorter than 8 bytes)
+  pays.
+
+### Fixes and Problems: identifiers were scanned a byte at a time
+
+- **Problem.** Compact against `logos` (spans) was 0.7 to 0.9 on most inputs of run 13, and the
+  benchmark's `logos` baseline is not the fastest `logos` can go: its loop calls `black_box` on every
+  token and span, which `logos` keeping a kind and a span per token in a `Vec` (12 bytes, no line or
+  column) does not pay (that variant is faster than the spans one on eight of the nine bench inputs,
+  not on every file of one kind below). With the timer changed to time the way criterion does (the
+  result dropped inside the timed region), the sandbox reproduces the CI ratios of the x64 legs
+  (compact over `logos` spans 0.72 to 1.80), and compact over that stored `logos` is 0.65 to 0.93 on
+  eight of the nine inputs (`string_heavy` 1.83): `logos` is 1.07 to 1.54 times as fast, of which line
+  and column tracking is 7 to 10 percent (the tracking study). A file of one kind of token per file
+  shows where it comes from; ns per token, compact before this change, `logos` (spans), `logos` kept
+  in a `Vec`:
+
+  | Kind | compact | logos spans | logos stored |
+  |---|---:|---:|---:|
+  | identifier (3 to 10 letters) | 18.6 | 15.3 | 16.4 |
+  | keyword | 23.7 | 24.9 | 27.1 |
+  | symbol | 5.2 | 7.8 | 8.3 |
+  | integer | 9.6 | 8.8 | 8.8 |
+  | decimal | 11.7 | 11.3 | 11.7 |
+  | string, no escape | 10.0 | 22.2 | 22.1 |
+  | `//` comment | 17.4 | 21.3 | 21.7 |
+  | two-character operator | 19.4 | 14.8 | 15.8 |
+  | `#rrggbb` | 14.0 | 8.6 | 6.9 |
+  | date | 17.5 | 7.9 | 6.1 |
+
+  Symbols are 53 to 55 percent of the tokens of `msx_all` and `mxui_all` and identifiers 22 to 28 percent,
+  operators about 1 percent, so the identifier is the kind that matters; the operator, color and date
+  gaps are real and rare (colors and dates take the detour through `compact_slow_path`).
+- **What `logos` does.** `logos` 0.15 has no architecture-specific or SIMD code, so its speed on Arm
+  is its speed on x64: portable code. The root of its lexer is a 256-entry table that feeds a jump
+  table, and every state that loops on itself (identifier bytes, whitespace, a comment body) is a
+  `_fast_loop!`: one bounds check per 16 bytes, then a chain of 16 table tests that returns at the
+  first byte that fails, with no loop counter and no per-byte bounds check.
+- **Fix.** `ident_run` (above): the same chain, eight bytes at a time, in the identifier arm. Nothing
+  else changed; the full scanner does not use it.
+- **Measured.** Wall-clock, release with LTO off, `fast-lexer`, one shared 1-vCPU machine, best
+  median of three alternating runs, microseconds, before and after, for the compact scan: the file of
+  identifiers 559.4 and 521.0 (-6.9 percent), `small_10kb` 13.1 and 11.7, `medium_100kb` 120.4 and
+  107.5, `large_1mb` 1,239 and 1,128, `elements_database` 619.8 and 534.0, `string_heavy` 80.5 and
+  81.0, `comment_heavy` 78.8 and 72.5, `quickfuncs_heavy` 69.3 and 63.8, `whitespace_heavy` 49.0 and
+  42.4, `hex_heavy` 137.7 and 128.2, `msx_all` 284.6 and 265.4, `msx_aurora_emblem` 27.3 and 25.0,
+  `msx_anim_motion_path` 30.8 and 27.6, `msx_mid_qr_k` 2.2 and 2.0, `mxui_all` 15.1 and 13.0: faster
+  on thirteen of fourteen, by 6.7 to 13.9 percent (`string_heavy` +0.6, which has next to no
+  identifiers). Compact plus `to_tokens` is faster on thirteen of fourteen (1.9 to 7.2 percent;
+  `string_heavy` +1.8). The full scanner does not change (within 2.6 percent, and the same
+  instruction count). Instructions, compact, before and after: the file of identifiers 5,404,219 and
+  4,700,740 (-13.0 percent), `elements_database` 8,544,772 and 7,805,401 (-8.7), `whitespace_heavy`
+  1,497,443 and 1,440,897 (-3.8), `msx_all` 4,741,402 and 4,624,431 (-2.5), `small_10kb` 688,716
+  and 679,659 (-1.3); the full scanner within 0.01 percent on all five.
+- **Tried and not kept.** A word-at-a-time scan with arithmetic: 8 bytes loaded as a `u64`, the
+  bytes that are `[A-Za-z0-9_]` found with range tests that cannot carry into the next byte, the end of
+  the word with `trailing_zeros`, which has no branch that depends on how long the word is. It was
+  the hypothesis that the end of a variable-length loop costs a mispredicted branch per identifier.
+  The instruction count went up (compact `msx_all` +2.8 percent, the file of identifiers +0.5) and
+  wall-clock was mixed: -0.4 to -5.3 percent on the generated inputs, -1.8 on `msx_all`, but +4.0 on
+  `msx_aurora_emblem`, +7.1 on `msx_anim_motion_path`, +10.7 on the file of identifiers and +8.8 on
+  the file of keywords. About twenty operations for eight bytes cost more than they save for words of
+  six letters. The chain of table tests, which does less work per byte and leaves at the byte that
+  fails, is what paid.
+- **How it was checked.** The oracles through both scanners equal the recorded hashes (`tokhash`
+  4,290 lines, `tokexh 4 300000` 14 lines, no difference). The three new unit tests pass. The whole
+  suite with `fast-lexer`: 53 targets, 1,200 passed, 0 failed, 9 ignored, and 33 doctests; without
+  it 1,199 passed. Lib warnings 118, rustdoc warnings 32, as before. Fourteen guarded mutants (the
+  eight exits of the chain, the chunk step, the tail loop, the expression-context rule, the end of
+  input after a `-`, a digit after a `-`, the bytes skipped after a `-`): twelve caught, two that give
+  the same output (a chunk step of 7, which tests a byte again that is known to be one, and skipping
+  the letter after a `-`, which the next run would include).
+- **Not measured.** CI for this change. Whether a 16-byte chain (`logos`' width) beats the 8-byte one.
+  The same chain for the digit runs of integers and decimals (compact is at 0.9 to 1.0 of `logos` on
+  those), which are shared with the full scanner. The `logos` baseline of the benchmark with a
+  `Vec` of spans (it would show the 1.07 to 1.54 times gap above on CI).

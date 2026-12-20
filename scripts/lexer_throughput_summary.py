@@ -41,13 +41,16 @@ LC_FUNCTIONS = [
     "lc_table_pass",
     "lc_table_all_positions",
 ]
-FUNCTIONS = BASE_FUNCTIONS + COMPACT_FUNCTIONS + LC_FUNCTIONS
+# Present from the `logos (stored)` column on; the report is made without it when it is missing.
+OPTIONAL_FUNCTIONS = ["logos_stored"]
+FUNCTIONS = BASE_FUNCTIONS + COMPACT_FUNCTIONS + OPTIONAL_FUNCTIONS + LC_FUNCTIONS
 LABELS = {
     "dixscript": "DixScript",
     "dixscript_compact": "DixScript compact",
     "dixscript_compact_to_tokens": "compact + to_tokens",
     "logos_spans": "logos (spans)",
     "logos_owned": "logos (owned text)",
+    "logos_stored": "logos (stored)",
     "lc_inline_20b": "inline, 20 B",
     "lc_none_20b": "none, 20 B",
     "lc_none_12b": "none, 12 B",
@@ -98,7 +101,10 @@ def render(means, sizes, tokens):
     order = ordered(means)
     # The compact columns appear only when every input has them.
     present = [f for f in COMPACT_FUNCTIONS if all(f in means[n] for n in order)]
-    cols = ["dixscript"] + present + ["logos_spans", "logos_owned"]
+    # The stored column appears only when every input that has a logos lexer has it.
+    with_logos = [n for n in order if "logos_spans" in means[n]]
+    stored = bool(with_logos) and all("logos_stored" in means[n] for n in with_logos)
+    cols = ["dixscript"] + present + ["logos_spans"] + (["logos_stored"] if stored else []) + ["logos_owned"]
 
     lines = ["## Lexer throughput: DixScript against logos", ""]
     lines.append("Mean time per run, 1 MB = 10^6 bytes. A ratio is DixScript speed divided by the "
@@ -109,6 +115,8 @@ def render(means, sizes, tokens):
     ratio_heads = ["DixScript / logos (spans)"]
     if "dixscript_compact" in present:
         ratio_heads.append("compact / logos (spans)")
+    if stored and "dixscript_compact" in present:
+        ratio_heads.append("compact / logos (stored)")
     ratio_heads.append("DixScript / logos (owned)")
     lines.append("| Input | KB | " + " | ".join(LABELS[f] for f in cols) + " | " + " | ".join(ratio_heads) + " |")
     lines.append("|---|---:|" + "---:|" * (len(cols) + len(ratio_heads)))
@@ -128,6 +136,10 @@ def render(means, sizes, tokens):
             r_compact = speeds["dixscript_compact"] / speeds["logos_spans"]
             ratios.append(f"{r_compact:.2f}")
             entry["compact_ratio_vs_logos_spans"] = r_compact
+            if stored:
+                r_stored = speeds["dixscript_compact"] / speeds["logos_stored"]
+                ratios.append(f"{r_stored:.2f}")
+                entry["compact_ratio_vs_logos_stored"] = r_stored
         ratios.append(f"{r_owned:.2f}")
         lines.append(f"| {name} | {nbytes / 1000:,.0f} | " +
                      " | ".join(f"{speeds[f]:,.0f}" for f in cols) + " | " + " | ".join(ratios) + " |")
@@ -160,6 +172,9 @@ def render(means, sizes, tokens):
     note = ("`logos (spans)` keeps only a kind and a span per token; `logos (owned text)` also "
             "copies the text of identifiers, strings, numbers and comments; DixScript builds "
             "line, column and owned text for every token.")
+    if stored:
+        note += (" `logos (stored)` keeps a kind and a span (12 bytes) per token in a `Vec`, which is what "
+                 "`DixScript compact` does apart from line and column.")
     if present:
         note += (" `DixScript compact` keeps a kind, a span, a line and a column per token (20 bytes) "
                  "and copies no text; `compact + to_tokens` then builds the same tokens `DixScript` does.")

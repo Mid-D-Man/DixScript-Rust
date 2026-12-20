@@ -193,6 +193,20 @@ pub fn owned_tokens(input: &str) -> Vec<OwnedToken> {
     out
 }
 
+/// The tokens of `input` kept the way a lexer that stores its output keeps them: a kind and a span,
+/// 12 bytes, in a `Vec`. This is the work `DixScript compact` does apart from line and column, and
+/// what `count_tokens` (which keeps nothing and calls `black_box` on every token) leaves out. Errors
+/// are tokens, as in `count_tokens`.
+pub fn stored_tokens(input: &str) -> Vec<(Result<Tok, ()>, u32, u32)> {
+    let mut out = Vec::with_capacity(input.len() / 6);
+    let mut lexer = Tok::lexer(input);
+    while let Some(kind) = lexer.next() {
+        let span = lexer.span();
+        out.push((kind, span.start as u32, span.end as u32));
+    }
+    out
+}
+
 /// Kinds in order, for the parity test.
 pub fn kinds(input: &str) -> Vec<Result<Tok, ()>> {
     Tok::lexer(input).collect()

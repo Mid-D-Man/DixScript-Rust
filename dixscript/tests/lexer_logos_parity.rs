@@ -16,6 +16,8 @@
 //! - the six line and column strategies of `benches/support/line_col_model.rs` find the same
 //!   tokens, and the position the newline table gives for a token, by cursor and by binary
 //!   search, equals the one tracked in the scan loop and a plain count of the bytes.
+//! - `stored_tokens`, the `logos` function the benchmark times as `logos_stored`, returns the tokens
+//!   `count_tokens` counts, in order, with spans that are inside the input and do not overlap.
 //! - the drop-in fixtures of `benches/fixtures/lexer/` (which have no `logos` column) are read as
 //!   documented, and the compact scanner agrees with `tokenize` on every one of them and on a
 //!   sample of the forms they are likely to have.
@@ -139,6 +141,21 @@ fn assert_same_tokens(name: &str, input: &str) {
 fn both_lexers_find_the_same_tokens_on_every_benchmark_input() {
     for (name, input) in lexer_inputs::all_inputs() {
         assert_same_tokens(name, &input);
+    }
+}
+
+#[test]
+fn the_stored_logos_tokens_are_the_ones_counted_in_order_and_inside_the_input() {
+    for (name, input) in lexer_inputs::all_inputs() {
+        let stored = logos_lexer::stored_tokens(&input);
+        assert_eq!(stored.len(), logos_lexer::count_tokens(&input), "{name}: token count");
+        let kinds: Vec<_> = stored.iter().map(|(kind, _, _)| *kind).collect();
+        assert_eq!(kinds, logos_lexer::kinds(&input), "{name}: kinds");
+        let mut last_end = 0u32;
+        for (_, start, end) in &stored {
+            assert!(last_end <= *start && start < end && (*end as usize) <= input.len(), "{name}: span {start}..{end}");
+            last_end = *end;
+        }
     }
 }
 

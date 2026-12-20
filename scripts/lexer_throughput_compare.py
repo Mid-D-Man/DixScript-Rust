@@ -30,6 +30,8 @@ from pathlib import Path
 METRICS = [
     ("compact_vs_logos_spans", "compact / logos (spans): above 1.0, the compact scan is faster than logos",
      lambda e: e.get("compact_ratio_vs_logos_spans"), "{:.2f}"),
+    ("compact_vs_logos_stored", "compact / logos (stored): above 1.0, the compact scan is faster than logos keeping a kind and a span per token",
+     lambda e: e.get("compact_ratio_vs_logos_stored"), "{:.2f}"),
     ("full_vs_logos_spans", "DixScript / logos (spans)",
      lambda e: e.get("ratio_vs_logos_spans"), "{:.2f}"),
     ("full_vs_logos_owned", "DixScript / logos (owned text): the like-for-like comparison",
@@ -41,6 +43,7 @@ METRICS = [
     ("full_mbps", "DixScript MB/s", lambda e: _speed(e, "dixscript"), "{:,.0f}"),
     ("compact_mbps", "compact MB/s", lambda e: _speed(e, "dixscript_compact"), "{:,.0f}"),
     ("logos_spans_mbps", "logos (spans) MB/s", lambda e: _speed(e, "logos_spans"), "{:,.0f}"),
+    ("logos_stored_mbps", "logos (stored) MB/s", lambda e: _speed(e, "logos_stored"), "{:,.0f}"),
 ]
 
 

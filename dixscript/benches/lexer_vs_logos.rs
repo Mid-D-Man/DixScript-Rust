@@ -17,6 +17,9 @@
 //! - `logos_spans`: the `logos` lexer iterated to the end, nothing kept. This is how `logos` is
 //!   normally used (a kind and a byte span), so it is the fastest a generated lexer gets, and
 //!   it does less than the hand-written one.
+//! - `logos_stored`: the `logos` lexer keeping a kind and a span (12 bytes) per token in a `Vec`.
+//!   What `dixscript_compact` does apart from line and column, so the fair target for it. The
+//!   result is dropped inside the timed region, as for the DixScript functions that return a `Vec`.
 //! - `logos_owned`: the `logos` lexer collecting a kind, a start and an owned copy of the text for
 //!   every token that has text. Closer to what `dixscript` builds, still without line and column.
 //!
@@ -154,6 +157,9 @@ fn lexer_vs_logos(c: &mut Criterion) {
         bench_dixscript(&mut group, input, &settings);
         group.bench_function("logos_spans", |b| {
             b.iter(|| black_box(logos_lexer::count_tokens(black_box(input))));
+        });
+        group.bench_function("logos_stored", |b| {
+            b.iter(|| black_box(logos_lexer::stored_tokens(black_box(input))));
         });
         group.bench_function("logos_owned", |b| {
             b.iter(|| black_box(logos_lexer::owned_tokens(black_box(input))));

@@ -3048,7 +3048,7 @@ cases the compact scanner decides for itself. 31 tests.
 
 ### `tests/lexer_logos_parity.rs`
 
-**What it does:** Checks that everything `benches/lexer_vs_logos.rs` times does the same work. 8 tests.
+**What it does:** Checks that everything `benches/lexer_vs_logos.rs` times does the same work. 9 tests.
 
 **Decisions:**
 - **Why it exists.** A throughput comparison is only worth reading if everything timed does the same
@@ -3085,6 +3085,9 @@ cases the compact scanner decides for itself. 31 tests.
   would say nothing about them). Thirteen mutants of the loader were run: twelve caught, one
   equivalent (a folder named `*.mdix` is skipped anyway, because reading it fails). The first run
   left the dash one alive, and the test got a file with a dash in its name.
+- **`stored_tokens`.** One test checks that the `logos` function timed as `logos_stored` returns the
+  tokens `count_tokens` counts, with the kinds `kinds` gives, in order, with spans that are inside the
+  input and do not overlap.
 
 ### `benches/lexer_vs_logos.rs`
 
@@ -3146,6 +3149,21 @@ cases the compact scanner decides for itself. 31 tests.
   failed. On the Arm leg (Neoverse-N2) the compact scan is 0.61 to 0.85 of `logos` (spans), the
   weakest leg (the x64 ones: 0.79 to 1.53). The macOS x64 leg (an i7-8700B) swings by 40 percent in
   both directions between strategies in the stand-in study, so it is not readable.
+- **`logos_stored`.** The group has a function that keeps a kind and a span per token in a `Vec` (see
+  `stored_tokens`), and the summary has a column for it and a ratio `compact / logos (stored)`; the
+  cross-runner report has the same. The column is optional in the script, so criterion output from
+  before it still renders. Added because `logos (spans)` keeps nothing and calls `black_box` on every
+  token, which is not the work `compact` does (see the last Fixes entry).
+- **All six runners, runs 14 and 15.** Run 14 was the first with every leg, `macos-arm64` (an Apple
+  M1) included. In run 15, compact over `logos` (spans) is, as the median of the six legs for each
+  input: 0.86 `small_10kb`, 0.99 `medium_100kb`, 0.81 `large_1mb`, 1.01 `elements_database`, 1.14
+  `string_heavy`, 0.86 `comment_heavy`, 0.90 `quickfuncs_heavy`, 0.91 `whitespace_heavy`, 0.70
+  `hex_heavy`. The Windows legs are low on the larger inputs (`large_1mb` 0.56 on arm64 and 0.70 on
+  x64, against 0.79 and 1.00 on the Linux legs; `elements_database` 0.61 and 0.81, against 0.96 and
+  1.30): that is the allocator and not the scan (last Fixes entry). The full scanner is also clearly
+  worse, next to `logos` (owned text), on two inputs that allocate (`string_heavy` 0.38 and 0.33 and
+  `quickfuncs_heavy` 0.55 and 0.56 on the Windows legs, against 0.59 to 0.92 and 0.81 to 1.10 on the
+  others); the heap is the likely cause, not tested.
 
 ### `benches/support/lexer_inputs.rs`
 
@@ -3170,6 +3188,10 @@ cases the compact scanner decides for itself. 31 tests.
 **What it does:** A `logos` lexer for DixScript's token families.
 
 **Decisions:**
+- **Three ways of running it.** `count_tokens` iterates to the end and keeps nothing, with `black_box`
+  on every token and span (the column `logos (spans)`). `stored_tokens` keeps a kind and a span, 12
+  bytes, per token in a `Vec` (`logos (stored)`): what `DixScript compact` does without line and
+  column, so the fair target for it. `owned_tokens` also copies the text (`logos (owned text)`).
 - **Same families as the hand-written lexer.** Comments (line, and block by a callback that scans to
   `*/`), section names, the three string forms, hex colors, dates and timestamps, hex, binary, float
   and integer literals with their suffixes, the 36 reserved words, identifiers with inner dashes, and
@@ -5555,7 +5577,62 @@ requires the larger to take less than 7 times as long.
   input after a `-`, a digit after a `-`, the bytes skipped after a `-`): twelve caught, two that give
   the same output (a chunk step of 7, which tests a byte again that is known to be one, and skipping
   the letter after a `-`, which the next run would include).
-- **Not measured.** CI for this change. Whether a 16-byte chain (`logos`' width) beats the 8-byte one.
+- **On CI.** Run 15 is the first with this change, and its CPUs are not the ones of run 14, so the
+  effect of this change alone cannot be separated. Against run 12, on the two CPU models that are in
+  both runs, the radix, whitespace and identifier changes together: the compact scan is 22 percent
+  faster on arm64 Neoverse-N2 (median of the nine inputs; 9 to 67 percent) and 20 percent on x64 EPYC
+  9V45 (13 to 56 percent), with `logos` (spans) at 1.00 and 1.04 of its run 12 speed. Compact over
+  `logos` (spans) on N2 went from 0.41 to 0.90 to 0.68 to 0.96, on the EPYC from 0.52 to 1.19 to 0.76
+  to 1.30.
+- **Not measured.** Whether a 16-byte chain (`logos`' width) beats the 8-byte one.
   The same chain for the digit runs of integers and decimals (compact is at 0.9 to 1.0 of `logos` on
   those), which are shared with the full scanner. The `logos` baseline of the benchmark with a
   `Vec` of spans (it would show the 1.07 to 1.54 times gap above on CI).
+
+### Fixes and Problems: the benchmark's warm allocator and its `logos` baseline flatter the compact scan
+
+- **Problem.** In run 15 the Windows legs are far below the Linux ones on the larger inputs (compact
+  over `logos` (spans): `large_1mb` 0.56 and 0.70 against 0.79 and 1.00, `elements_database` 0.61 and
+  0.81 against 0.96 and 1.30), and an earlier reading of the benchmark showed that `logos` (spans)
+  keeps nothing while the compact scan stores 20 bytes for every token.
+- **Cause, measured.** The benchmark calls the same function thousands of times, so the allocator
+  hands the same freed memory back each time and the pages of the token `Vec` are already mapped. A
+  process that compiles one file does not get that, and Windows (and macOS) give large blocks back to
+  the system, so every run of a benchmark there pays the page faults too. On Linux this can be forced
+  with `MALLOC_MMAP_THRESHOLD_=65536 MALLOC_TRIM_THRESHOLD_=65536 MALLOC_TOP_PAD_=0`. Compact over
+  `logos` (spans), criterion-style timing, best median of three, default allocator and forced:
+  `large_1mb` 0.82 and 0.56 (compact 1,273 and 1,858 microseconds, `logos` 1,038 and 1,044),
+  `elements_database` 0.97 and 0.68, `medium_100kb` 0.85 and 0.61: the Windows values, from an
+  allocator setting and nothing else. In the same cold condition, microseconds, warm and cold:
+
+  | Input | compact | compact + `to_tokens` | full scanner |
+  |---|---:|---:|---:|
+  | `msx_all` | 294.3 and 445.9 | 737.5 and 1,298.7 | 836.6 and 1,371.6 |
+  | `elements_database` | 574.7 and 861.0 | 1,423.4 and 2,631.7 | 1,637.5 and 2,846.1 |
+  | `large_1mb` | 1,147.5 and 1,667.6 | 2,974.2 and 5,131.2 | 3,553.3 and 5,422.3 |
+
+  Cold is 1.45 to 1.52 times warm for the compact scan, 1.73 to 1.85 for compact plus `to_tokens` and
+  1.53 to 1.74 for the full scanner; the page faults of `msx_all` are 152 microseconds for the 20 byte
+  tokens of the compact scan (34 percent of its cold time) and 535 for the 72 byte tokens of the full
+  scanner (39 percent). Cold, compact plus `to_tokens` is 1.06 to 1.08 times as fast as the full
+  scanner (1.13 to 1.19 warm). The slower Windows heap is the likely reason the full scanner is also
+  worse, next to `logos` (owned text), on `string_heavy` and `quickfuncs_heavy` (not tested here).
+- **What was done.** The `logos (stored)` column (`stored_tokens`): `logos` keeping a kind and a span
+  per token in a `Vec`, which is the work compact does apart from line and column. Nothing in the
+  lexer changed. The capacity the compact scan reserves for its tokens (`input.len() / 6`, which is
+  short for dense code: `quickfuncs_heavy` has 2.7 bytes per token) was tried at a quarter, a third
+  and a half of the input length: within 3 percent in all eight cases, 6 percent in the best (cold),
+  so it was left alone.
+- **What it means.** A one-shot compile pays the cold numbers, and for it the cost of lexing is mostly
+  memory: the tokens of the 197 KB `msx_all` are 2.3 MB as rich tokens and 0.65 MB as compact ones,
+  and writing them to pages the process has not touched is more than a third of the time of either
+  scanner. Making the scan itself faster has little left to give (on the x64 leg of run 15 compact is
+  at or above `logos` (spans) on six of the nine inputs, and the cold numbers are the allocator's). What would give
+  it is not building the vector: a parser that reads the compact tokens a section or a line at a
+  time out of a buffer of a few thousand tokens that stays in the cache and is reused, or at least
+  reads the 20 byte tokens and not the 72 byte ones.
+- **Not done.** That consumer (it is the compile pipeline, the parser pass). A cold mode for the
+  benchmark on the Linux legs (the three `MALLOC_` variables in the workflow; the macOS and Windows legs
+  are cold already). Shrinking `RawToken` from 20 to 16 bytes. A faster allocator for the command-line
+  tools on Windows (malloc and free are 36 percent of a compile, and the Windows heap is the slower
+  one).

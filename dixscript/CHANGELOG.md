@@ -180,6 +180,12 @@ Breaking release.
   `tests/lexer_logos_parity.rs` checks the loader, and that the compact scanner agrees with
   `tokenize` on every fixture and on a sample of hex, binary, long, separated and constructor forms.
   Five files from the `msx` and `mid-engine` repositories are there to start with.
+- **A `logos (stored)` column in the lexer benchmark.** `logos` keeping a kind and a span (12 bytes) per
+  token in a `Vec`, which is what `DixScript compact` does apart from line and column, next to the
+  existing `logos (spans)` (keeps nothing, `black_box` on every token) and `logos (owned text)`; the
+  summary has the column and a ratio `compact / logos (stored)`, the cross-runner report the same.
+  The column is optional, so older output renders as before. `tests/lexer_logos_parity.rs` checks
+  that the function returns the tokens that are counted.
 - **`tests/lexer_compact.rs`**, and the compact scanner checked against `tokenize` in
   `tests/lexer_golden.rs`.
 
@@ -415,8 +421,9 @@ Breaking release.
   generated `elements_database` 619.8 to 534.0; faster on thirteen of fourteen inputs (6.7 to 13.9
   percent), the full scanner unchanged. Instructions: -13.0 percent on a file of identifiers, -8.7 on
   `elements_database`, -2.5 on `msx_all`. A word-at-a-time scan with arithmetic was slower and is not
-  in. The tokens are identical (the oracles, the lexer tests and three new unit tests). Not measured
-  on CI.
+  in. The tokens are identical (the oracles, the lexer tests and three new unit tests). On CI (run 15,
+  against run 12 on the CPU models in both, with the radix and whitespace changes) the compact scan is
+  22 percent faster on arm64 Neoverse-N2 and 20 percent on x64 EPYC 9V45 (median), `logos` flat.
 ### Changed
 
 - **The loader keeps its `Document` to the end of the pipeline.** Stage 6 stores the enhanced

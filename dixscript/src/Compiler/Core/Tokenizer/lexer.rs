@@ -262,6 +262,10 @@ const POW10: [f64; 23] = [
 /// for eight bytes, then a chain of table tests that leaves at the first byte that is not one.
 #[inline(always)]
 fn ident_run(bytes: &[u8], from: usize) -> usize {
+    // `simd-lexer`: 16 bytes at a time where the ABI guarantees the instructions.
+    #[cfg(all(feature = "simd-lexer", target_endian = "little", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    return super::platform::find_ident_end(bytes, from) - from;
+    #[allow(unreachable_code)]
     let mut pos = from;
     while let Some(c) = bytes.get(pos..pos + 8) {
         if IDENT_CONT[c[0] as usize] { if IDENT_CONT[c[1] as usize] { if IDENT_CONT[c[2] as usize] {
@@ -3035,6 +3039,31 @@ mod ident_run_tests {
         assert_eq!(ident_run(b"a", 1), 0);
         assert_eq!(ident_run(b"abc-def", 0), 3);
         assert_eq!(ident_run(b"abc def", 4), 3);
+    }
+}
+
+#[cfg(test)]
+mod compact_testing_mode_tests {
+    use super::*;
+
+    /// `DebugConfig::is_testing` is `cfg!(test)`, true only while the library's own unit tests run
+    /// (an integration test links the library built without it), and it sends `tokenize_compact` to
+    /// the full scanner. So this is the one place the route, and the `static_calls` and
+    /// `prefixed_constructors` that `to_tokens` hands on, can be checked.
+    #[test]
+    fn the_compact_route_hands_on_the_full_scanners_static_calls_and_constructors() {
+        let settings = OperationalSettings::default();
+        let source = "@DATA(\n  a = Enum.getValues(\"Status\")\n  b = Math.sqrt(4)\n  c = t:(2025-01-15)\n)\n";
+
+        let full = Tokenizer::new(source, &settings).tokenize();
+        assert!(!full.static_calls.is_empty(), "the source has to have static calls, or this tests nothing");
+        assert!(!full.prefixed_constructors.is_empty(), "the source has to have a prefixed constructor");
+
+        let compact = Tokenizer::new(source, &settings).tokenize_compact().to_tokens();
+        assert_eq!(compact.tokens, full.tokens);
+        assert_eq!(format!("{:?}", compact.static_calls), format!("{:?}", full.static_calls));
+        assert_eq!(format!("{:?}", compact.prefixed_constructors), format!("{:?}", full.prefixed_constructors));
+        assert_eq!(format!("{:?}", compact.metadata), format!("{:?}", full.metadata));
     }
 }
 

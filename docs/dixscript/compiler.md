@@ -1433,6 +1433,22 @@ variants to what the code before the change gave, and checks that the owned and 
 - New public `would_log(level)` and the four lazy forms `log_debug_with`, `log_info_with`, `log_warning_with` and `log_error_with`. A lazy form asks `would_log` first and builds the message only when the line would be written.
 - The closure runs with the lock released, so a message that reads the manager while it is built cannot deadlock. `ErrorManagerInner::would_log` holds the two checks `write_log` starts with (output enabled, level not below the filter), so the two cannot drift apart.
 
+### `Compiler/Core/Tokenizer/platform/mod.rs`
+
+Routes the whitespace finder to the target's module. With `simd-lexer` it also routes `find_ident_end`, on little endian x86_64 and AArch64 only, where the instructions are part of the baseline ABI (no runtime detection).
+
+### `Compiler/Core/Tokenizer/platform/scalar.rs`
+
+Byte-at-a-time finders: the fallback for other targets and the tail of the SIMD loops for the last bytes of a file.
+
+### `Compiler/Core/Tokenizer/platform/x86_64.rs`
+
+SSE2 only. `find_ident_end` (`simd-lexer`) classifies 16 bytes with three range or equality tests and takes the run length from `movemask`. There is no AVX2 path: a whole-build AVX2 test of the earlier prototype gained about 2 percent, and identifier runs rarely pass 16 bytes.
+
+### `Compiler/Core/Tokenizer/platform/aarch64.rs`
+
+NEON. With `simd-lexer` both finders turn a comparison result into a `u64` with `vshrn` (4 bits per lane) to get the position, so the whitespace finder no longer rescans a mixed chunk byte by byte. Output was checked under qemu; speed on Arm hardware has not been measured.
+
 ## Fixes and Problems
 
 ### `Compiler/VersionControl/version_constraints.rs`
@@ -5636,3 +5652,40 @@ requires the larger to take less than 7 times as long.
   are cold already). Shrinking `RawToken` from 20 to 16 bytes. A faster allocator for the command-line
   tools on Windows (malloc and free are 36 percent of a compile, and the Windows heap is the slower
   one).
+
+### Fixes and Problems: nothing could reach the compact route's testing mode
+
+- **Problem.** The bug-injection campaigns of the `to_tokens` and radix changes each left one mutant
+  alive in the result `to_tokens` builds: `drop_sc`, an empty `static_calls` handed on instead of the
+  full scanner's, and (caught only through the oracle's metadata) the same for
+  `prefixed_constructors`. No test compared the two lists between the compact route and the full
+  scanner.
+- **Cause.** `tokenize_compact` gives the testing analysis to the full scanner
+  (`DebugConfig::is_testing`), and `is_testing` is `cfg!(test)`: true only while the library's own
+  unit tests run. A file under `tests/` links the library built without it, and I found no other way to
+  set it, so `static_calls`, which only the testing analysis fills in, is empty for every input of
+  every integration test and every oracle.
+- **Fix.** A unit test in `lexer.rs` (`compact_testing_mode_tests`). Its source has two static calls
+  (`Enum.getValues`, `Math.sqrt`) and a prefixed constructor; it checks first that the full scanner's
+  lists are not empty (so that the test cannot pass for lack of anything to compare), then that the
+  compact route's tokens are the full scanner's and that its `static_calls`, `prefixed_constructors`
+  and `metadata` are equal by their `Debug` text. Test-only code; nothing else changed.
+- **Checked.** The lib unit suite: 571 passed (570 and this one), 0 failed. Two guarded mutants of the
+  result `to_tokens` builds (`static_calls`, and `prefixed_constructors`, replaced by an empty list)
+  both fail the test, and the control run passes.
+- **Not looked at.** The other reason for the fallback, a language version that gates tokens
+  (`!version_allows_all_tokens`), which takes the same `from_result` route.
+
+### SIMD identifier scan behind `simd-lexer` (2026-12-22)
+
+Run lengths first: whitespace runs of 16 bytes or more are at most about 1 percent of runs, so the whitespace SIMD almost never runs, while identifiers are mostly 4 to 15 bytes. Comments and strings already use `memchr`.
+
+Measured on an x86_64 VM (Rust 1.97, LTO off, prototypes of the compact scan):
+
+- One 16 byte load per identifier: between 9 percent faster and 16 percent slower by input and run, about 1 percent faster on the last geometric mean. 3 to 6 percent fewer instructions on three inputs. Kept, behind the feature, because it was asked for; it is not a proven speed-up on x86.
+- 64 byte bitmask designs (sliding window, whole-file first pass): 9 and 27 percent slower. Not kept.
+- The oxc style chunk loop left to the compiler to vectorise: 1.7 times slower. Not kept.
+- Random identifier names, so the branch predictor cannot memorise the input: same picture.
+- WASM (node 22): `-C target-feature=+simd128` alone was 5 percent faster on the geometric mean (up to 21 percent) through `memchr`; hand written loops added nothing. That is a build flag, not this feature.
+- AArch64: identical tokens under qemu; speed NOT measured.
+

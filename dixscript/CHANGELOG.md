@@ -18,6 +18,8 @@ Breaking release.
 
 ### Added
 
+- Feature `simd-lexer` (off by default): the compact lexer scans identifiers 16 bytes at a time with SSE2 on x86_64 and NEON on AArch64, and the NEON whitespace finder takes its position from the vector mask. Output is unchanged. x86 speed is about even; Arm speed is not yet measured.
+
 - **`DixLoader::compile_to_document` and `compile_to_document_from_str`** return the arena `Document`
   that the compile pipeline builds: the enhanced `@QUICKFUNCS` section, the resolved `@DATA` with its
   numeric arrays homogenized, the `@ENUMS` section with the imported enums the data referenced, and
@@ -186,6 +188,10 @@ Breaking release.
   summary has the column and a ratio `compact / logos (stored)`, the cross-runner report the same.
   The column is optional, so older output renders as before. `tests/lexer_logos_parity.rs` checks
   that the function returns the tokens that are counted.
+- **A unit test for the compact route in the testing mode.** `compact_testing_mode_tests` in `lexer.rs`:
+  the mode (`is_testing`, which is `cfg!(test)`) cannot be switched on from a file under `tests/`, so
+  nothing compared the `static_calls`, `prefixed_constructors` and metadata that `to_tokens` hands on
+  with the full scanner's. It does, and fails if either list is dropped.
 - **`tests/lexer_compact.rs`**, and the compact scanner checked against `tokenize` in
   `tests/lexer_golden.rs`.
 

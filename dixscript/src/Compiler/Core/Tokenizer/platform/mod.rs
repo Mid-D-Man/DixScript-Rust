@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "platform/mod.rs"
+// ============================================================================
 //! Platform-specific whitespace-end finder used by the lexer's
 //! `skip_whitespace` routine.
 //!
@@ -63,4 +67,16 @@ pub fn find_whitespace_end(bytes: &[u8], start: usize) -> usize {
     // Scalar fallback for all other targets.
     #[allow(unreachable_code)]
     scalar::find_whitespace_end(bytes, start)
+}
+
+/// Returns the index of the first byte at or after `start` that cannot continue an
+/// identifier (`A-Z a-z 0-9 _`), or `bytes.len()`.  `simd-lexer` only, and only on
+/// the targets whose SIMD is part of the baseline ABI.
+#[cfg(all(feature = "simd-lexer", target_endian = "little", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[inline(always)]
+pub(super) fn find_ident_end(bytes: &[u8], start: usize) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    return x86_64::find_ident_end(bytes, start);
+    #[cfg(target_arch = "aarch64")]
+    return aarch64::find_ident_end(bytes, start);
 }

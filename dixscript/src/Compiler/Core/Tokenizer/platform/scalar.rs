@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "platform/scalar.rs"
+// ============================================================================
 //! Scalar (non-SIMD) whitespace scanner.
 //!
 //! Used directly on non-SIMD targets and as the tail handler for the
@@ -64,4 +68,15 @@ mod tests {
     fn empty_slice() {
         assert_eq!(find_whitespace_end(b"", 0), 0);
     }
+}
+
+/// Byte-at-a-time identifier end: the tail of the SIMD scans.
+#[cfg(all(feature = "simd-lexer", target_endian = "little", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[inline]
+pub(super) fn find_ident_end(bytes: &[u8], start: usize) -> usize {
+    let mut pos = start;
+    while bytes.get(pos).is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'_') {
+        pos += 1;
+    }
+    pos
 }

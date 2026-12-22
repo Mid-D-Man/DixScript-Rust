@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "platform/x86_64.rs"
+// ============================================================================
 //! x86_64 SSE2 whitespace-end finder.
 //!
 //! SSE2 is mandated by both the System V AMD64 ABI and the Windows x64 ABI,
@@ -76,6 +80,69 @@ unsafe fn find_whitespace_end_sse2(bytes: &[u8], start: usize) -> usize {
 pub fn find_whitespace_end(bytes: &[u8], start: usize) -> usize {
     // SAFETY: SSE2 is unconditionally available on x86_64.
     unsafe { find_whitespace_end_sse2(bytes, start) }
+}
+
+/// Which of the 16 bytes can continue an identifier, one bit per byte.
+///
+/// # Safety
+/// SSE2 only, which every x86_64 target has.
+#[cfg(all(feature = "simd-lexer", target_endian = "little"))]
+#[inline(always)]
+unsafe fn ident_mask(v: __m128i) -> u32 {
+    // `x - lo < n` unsigned, written with SSE2's signed compare by biasing with 0x80.
+    let within = |x: __m128i, lo: u8, n: i8| {
+        _mm_cmplt_epi8(_mm_add_epi8(x, _mm_set1_epi8(0x80u8.wrapping_sub(lo) as i8)), _mm_set1_epi8(-128 + n))
+    };
+    let letter = within(_mm_or_si128(v, _mm_set1_epi8(0x20)), b'a', 26);
+    let digit = within(v, b'0', 10);
+    let under = _mm_cmpeq_epi8(v, _mm_set1_epi8(b'_' as i8));
+    _mm_movemask_epi8(_mm_or_si128(_mm_or_si128(letter, digit), under)) as u32
+}
+
+/// SSE2 identifier scan: one 16 byte load for any run shorter than 16.
+#[cfg(all(feature = "simd-lexer", target_endian = "little"))]
+#[inline(always)]
+pub(super) fn find_ident_end(bytes: &[u8], start: usize) -> usize {
+    let mut pos = start;
+    while let Some(chunk) = bytes.get(pos..pos + 16) {
+        // SAFETY: `chunk` is 16 readable bytes, the load has no alignment rule, and
+        // SSE2 is part of the x86_64 baseline.
+        let mask = unsafe { ident_mask(_mm_loadu_si128(chunk.as_ptr().cast())) };
+        // The upper 16 bits of `mask` are zero, so this is at most 16.
+        let run = (!mask).trailing_zeros() as usize;
+        pos += run;
+        if run < 16 {
+            return pos;
+        }
+    }
+    super::scalar::find_ident_end(bytes, pos)
+}
+
+#[cfg(all(test, feature = "simd-lexer", target_endian = "little"))]
+mod simd_lexer_tests {
+    use super::*;
+    use super::super::scalar;
+
+    /// Every byte value after every run length up to two and a half chunks, from
+    /// several start offsets, against the byte-at-a-time scans.
+    #[test]
+    fn simd_scans_agree_with_scalar_on_every_byte_and_length() {
+        for byte in 0..=255u8 {
+            for len in 0..40 {
+                for (fill, tail) in [(b'a', &b"zz_9 ;x"[..]), (b' ', &b"  \n\t\r x"[..])] {
+                    let mut s = vec![fill; len];
+                    s.push(byte);
+                    s.extend_from_slice(tail);
+                    for start in 0..s.len().min(4) {
+                        assert_eq!(find_ident_end(&s, start), scalar::find_ident_end(&s, start),
+                                   "ident: byte {byte:#04x} after {len}, from {start}");
+                        assert_eq!(find_whitespace_end(&s, start), scalar::find_whitespace_end(&s, start),
+                                   "blank: byte {byte:#04x} after {len}, from {start}");
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

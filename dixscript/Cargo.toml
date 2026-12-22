@@ -228,6 +228,9 @@ toml-support   = ["dep:toml"]
 # its tokens. It contains one small `unsafe` block (`TokenText::as_str`, with its invariant stated
 # there), which is why it is a feature and not on by default. Output is identical either way.
 fast-lexer     = []
+# SIMD identifier scan in the compact lexer: SSE2 on x86_64, NEON on AArch64 (also
+# tightens the NEON whitespace finder).  Other targets keep the scalar scan.  Off by default.
+simd-lexer     = []
 
 # ── DLM (Data Lifecycle Modules) ──────────────────────────────────────────────
 # `@DLM(...)` sections always PARSE, validate and serialize, in every build: that

@@ -1,0 +1,48 @@
+# Times the compact lexer without and with `simd-lexer` on the same machine, and runs
+# the lexer tests with it on. Manual only. Commit as .github/workflows/simd-lexer-ab.yml
+name: SIMD lexer A/B
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ab:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Lexer tests with simd-lexer
+        run: |
+          set -eo pipefail
+          cargo test --locked --release -p dixscript --features fast-lexer,simd-lexer \
+            --test lexer_compact --test lexer_golden --test lexer_logos_parity --test lexer_fast_paths
+          cargo test --locked --release -p dixscript --features fast-lexer,simd-lexer --lib -- simd_lexer ident_run
+
+      - name: Bench without simd-lexer
+        run: >-
+          cargo bench --locked -p dixscript --bench lexer_vs_logos --features fast-lexer
+          -- dixscript_compact --save-baseline scalar
+
+      - name: Bench with simd-lexer
+        run: |
+          set -eo pipefail
+          cargo bench --locked -p dixscript --bench lexer_vs_logos --features fast-lexer,simd-lexer \
+            -- dixscript_compact --baseline scalar | tee ab.txt
+
+      - name: Summary
+        run: |
+          {
+            echo "## ${{ matrix.runner }}: simd-lexer against scalar (negative change = faster)"
+            echo '```'
+            grep -E '^lexer_vs_logos|time:|change:' ab.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

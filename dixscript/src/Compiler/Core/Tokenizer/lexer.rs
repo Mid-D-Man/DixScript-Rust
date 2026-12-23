@@ -255,17 +255,22 @@ const POW10: [f64; 23] = [
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 ];
 
+/// The `simd-lexer` form of `ident_run`: 16 bytes at a time, on targets whose ABI
+/// guarantees the instructions.
+#[cfg(all(feature = "simd-lexer", target_endian = "little", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[inline(always)]
+fn ident_run(bytes: &[u8], from: usize) -> usize {
+    super::platform::find_ident_end(bytes, from) - from
+}
+
 /// Digits, then any number of a single `_` between two digits and more digits: `(end, has `_`)`,
 /// `None` when there is no digit at `p`. The plain case is one loop and one comparison. A free
 /// function with `#[inline(always)]` because a closure here was compiled as a call of its own.
 /// The length of the run of `[A-Za-z0-9_]` bytes at `from`, as `logos` does it: one bounds check
 /// for eight bytes, then a chain of table tests that leaves at the first byte that is not one.
+#[cfg(not(all(feature = "simd-lexer", target_endian = "little", any(target_arch = "x86_64", target_arch = "aarch64"))))]
 #[inline(always)]
 fn ident_run(bytes: &[u8], from: usize) -> usize {
-    // `simd-lexer`: 16 bytes at a time where the ABI guarantees the instructions.
-    #[cfg(all(feature = "simd-lexer", target_endian = "little", any(target_arch = "x86_64", target_arch = "aarch64")))]
-    return super::platform::find_ident_end(bytes, from) - from;
-    #[allow(unreachable_code)]
     let mut pos = from;
     while let Some(c) = bytes.get(pos..pos + 8) {
         if IDENT_CONT[c[0] as usize] { if IDENT_CONT[c[1] as usize] { if IDENT_CONT[c[2] as usize] {

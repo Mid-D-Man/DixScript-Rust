@@ -60,10 +60,8 @@ unsafe fn find_whitespace_end_neon(bytes: &[u8], start: usize) -> usize {
             // the scalar scanner (only up to 15 extra bytes scanned).
             #[cfg(all(feature = "simd-lexer", target_endian = "little"))]
             return pos + leading_lanes(is_ws);
-            #[allow(unreachable_code)]
-            {
-                return super::scalar::find_whitespace_end(bytes, pos);
-            }
+            #[cfg(not(all(feature = "simd-lexer", target_endian = "little")))]
+            return super::scalar::find_whitespace_end(bytes, pos);
         }
 
         pos += 16;

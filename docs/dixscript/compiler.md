@@ -5682,10 +5682,11 @@ Run lengths first: whitespace runs of 16 bytes or more are at most about 1 perce
 
 Measured on an x86_64 VM (Rust 1.97, LTO off, prototypes of the compact scan):
 
-- One 16 byte load per identifier: between 9 percent faster and 16 percent slower by input and run, about 1 percent faster on the last geometric mean. 3 to 6 percent fewer instructions on three inputs. Kept, behind the feature, because it was asked for; it is not a proven speed-up on x86.
-- 64 byte bitmask designs (sliding window, whole-file first pass): 9 and 27 percent slower. Not kept.
+- One 16 byte load per identifier, real compact scan: 7 percent faster on the repository's own `.mdix` files concatenated (936 KB), 2 to 7 percent faster on msx_all, elements_database, small_10kb, medium_100kb, large_1mb, quickfuncs_heavy and random names, 10 percent slower on mxui_all (a small file lexed repeatedly, where the branch predictor learns the scalar loop). Kept behind the feature.
+- A bare lexer written to compare techniques (identical tokens): per identifier SIMD was 17 percent faster on the repository files and 32 percent faster on random names, and slower on small repeated inputs. Use inputs that are not repetitive when judging branchy against SIMD code.
+- Block walk as in Validark's Zig tokenizer and simd-lexing (classify 64 bytes once, jump with trailing zeros), in the same bare lexer: 1.6 times slower with SSE2 compares and 1.5 times slower with AVX2 `vpshufb` classification (geometric mean). Each position depends on the previous mask, which the branchy loop avoids. Do not retry it token by token. Validark's full design emits all tokens of a block at once and relies on comments and strings ending at a newline, padded input and 2 byte tokens without line or column; none of that holds here.
+- 64 byte bitmask designs bolted onto the compact scan (sliding window, whole-file first pass): 9 and 27 percent slower. Not kept.
 - The oxc style chunk loop left to the compiler to vectorise: 1.7 times slower. Not kept.
-- Random identifier names, so the branch predictor cannot memorise the input: same picture.
 - WASM (node 22): `-C target-feature=+simd128` alone was 5 percent faster on the geometric mean (up to 21 percent) through `memchr`; hand written loops added nothing. That is a build flag, not this feature.
 - AArch64: identical tokens under qemu; speed NOT measured.
 

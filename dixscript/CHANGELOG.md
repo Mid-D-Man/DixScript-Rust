@@ -18,7 +18,7 @@ Breaking release.
 
 ### Added
 
-- Feature `simd-lexer` (off by default): the compact lexer scans identifiers 16 bytes at a time with SSE2 on x86_64 and NEON on AArch64, and the NEON whitespace finder takes its position from the vector mask. Output is unchanged. x86 speed is about even; Arm speed is not yet measured.
+- Feature `simd-lexer` (off by default): the compact lexer scans identifiers 16 bytes at a time with SSE2 on x86_64 and NEON on AArch64, and the NEON whitespace finder takes its position from the vector mask. Output is unchanged. On x86 it is 7 percent faster on the repository's own files and slower on a small file lexed repeatedly; Arm speed is not yet measured.
 
 - **`DixLoader::compile_to_document` and `compile_to_document_from_str`** return the arena `Document`
   that the compile pipeline builds: the enhanced `@QUICKFUNCS` section, the resolved `@DATA` with its

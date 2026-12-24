@@ -9,6 +9,9 @@ on:
       base:
         description: "Commit to compare against"
         default: "5a0fec81"
+      rounds:
+        description: "Alternating rounds (the median is kept)"
+        default: "2"
 
 jobs:
   gap:
@@ -17,7 +20,7 @@ jobs:
       matrix:
         runner: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -40,40 +43,65 @@ jobs:
       - name: Measure and report
         env:
           RUNNER_LABEL: ${{ matrix.runner }}
+          ROUNDS: ${{ inputs.rounds }}
         run: |
           cat > gap.py <<'PY'
-          import os, platform, re, subprocess
+          import json, os, platform, re, statistics, subprocess
 
           runs = [("before", "../base", "fast-lexer"), ("after", ".", "fast-lexer")]
           if platform.machine().lower() in ("x86_64", "amd64"):
               runs.append(("after+simd", ".", "fast-lexer,simd-lexer"))
-          target = os.path.abspath("target-gap")
-          results = {}
+          benches = ("lexer_vs_logos", "lexer_classes")
+          profile = os.environ.get("GAP_PROFILE", "bench")
+          timing = os.environ.get("GAP_TIMING", "--measurement-time 2 --warm-up-time 0.5").split()
+          only = os.environ.get("GAP_FILTER", "(dixscript_compact|logos_stored)$")
+
+          # One target directory per build. Sharing one made Cargo treat the second tree as
+          # already built, so both "before" and "after" ran the old code.
+          binaries = {}
           for label, tree, features in runs:
-              for bench in ("lexer_vs_logos", "lexer_classes"):
-                  cmd = ["cargo", "bench", "--locked", "-p", "dixscript", "--bench", bench, "--features", features,
-                         "--", "--output-format", "bencher", "(dixscript_compact|logos_stored)$"]
-                  env = dict(os.environ, CARGO_TARGET_DIR=target)
+              env = dict(os.environ, CARGO_TARGET_DIR=os.path.abspath(f"target-{label}"))
+              for bench in benches:
+                  cmd = ["cargo", "build", "--locked", "--profile", profile, "-p", "dixscript", "--bench", bench,
+                         "--features", features, "--message-format=json"]
                   out = subprocess.run(cmd, cwd=tree, env=env, check=True, stdout=subprocess.PIPE, text=True).stdout
-                  print(out, flush=True)
-                  for name, ns in re.findall(r"^test (\S+)\s+\.\.\. bench:\s+([\d,.]+) ns/iter", out, re.M):
-                      group, func = name.rsplit("/", 1)
-                      results.setdefault(group, {}).setdefault(label, {})[func] = float(ns.replace(",", ""))
+                  for line in out.splitlines():
+                      msg = json.loads(line) if line.startswith("{") else {}
+                      if msg.get("reason") == "compiler-artifact" and msg.get("executable") and msg["target"]["name"] == bench:
+                          binaries[(label, bench)] = (msg["executable"], os.path.join(tree, "dixscript"), env)
+
+          results = {}
+          for round_ in range(int(os.environ.get("ROUNDS") or 2)):
+              for bench in benches:
+                  for label, _, _ in runs:
+                      exe, cwd, env = binaries[(label, bench)]
+                      cmd = [exe, "--bench", "--output-format", "bencher", *timing, only]
+                      out = subprocess.run(cmd, cwd=cwd, env=env, check=True, stdout=subprocess.PIPE, text=True).stdout
+                      print(f"== round {round_ + 1}, {label}, {bench}\n{out}", flush=True)
+                      for name, ns in re.findall(r"^test (\S+)\s+\.\.\. bench:\s+([\d,.]+) ns/iter", out, re.M):
+                          group, func = name.rsplit("/", 1)
+                          results.setdefault(group, {}).setdefault((label, func), []).append(float(ns.replace(",", "")))
+
+          def commit(tree):
+              return subprocess.run(["git", "-C", tree, "rev-parse", "--short", "HEAD"], check=True,
+                                    stdout=subprocess.PIPE, text=True).stdout.strip()
 
           labels = [r[0] for r in runs]
           lines = [f"## {os.environ['RUNNER_LABEL']}: compact lexer time over logos",
-                   "", "Under 1.00 is faster than logos. after/before under 1.00 is a gain.", "",
+                   "", f"before = {commit('../base')}, after = {commit('.')}. Under 1.00 is faster than logos;",
+                   "after/before under 1.00 is a gain. Rows without logos show microseconds.", "",
                    "| input | logos us | " + " | ".join(labels) + " | after/before |",
                    "|---|---" + "|---" * (len(labels) + 1) + "|"]
           for group, by in results.items():
-              if not all("dixscript_compact" in by.get(l, {}) for l in labels):
+              if not all((l, "dixscript_compact") in by for l in labels):
                   continue
-              logos = by["after"].get("logos_stored")
-              cells = [f"{by[l]['dixscript_compact'] / by[l]['logos_stored']:.2f}" if "logos_stored" in by[l] else "-" for l in labels]
-              change = by["after"]["dixscript_compact"] / by["before"]["dixscript_compact"]
+              logos_times = [t for l in labels for t in by.get((l, "logos_stored"), [])]
+              logos = statistics.median(logos_times) if logos_times else None
+              ours = {l: statistics.median(by[(l, "dixscript_compact")]) for l in labels}
+              cells = [f"{ours[l] / logos:.2f}" if logos else f"{ours[l] / 1000:.1f}" for l in labels]
               logos_us = f"{logos / 1000:.1f}" if logos else "-"
               name = group.replace("lexer_vs_logos/", "")
-              lines.append(f"| {name} | {logos_us} | " + " | ".join(cells) + f" | {change:.2f} |")
+              lines.append(f"| {name} | {logos_us} | " + " | ".join(cells) + f" | {ours['after'] / ours['before']:.2f} |")
           text = "\n".join(lines) + "\n"
           print(text)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:

@@ -242,7 +242,7 @@ Breaking release.
 
 ### Performance
 
-- The compact lexer reads dates and timestamps in less than half the time, `f` floats in 40 percent less and hex colors and arithmetic signs in about 20 percent less; whole files are up to 9 percent faster. All targets.
+- The compact lexer reads dates and timestamps in less than half the time, `f` floats in 40 percent less, hex colors in about 35 percent less, arithmetic signs in about 20 percent less and hex integers slightly faster; whole files are up to 9 percent faster. All targets.
 
 - **The loader without the owned tree.** Callgrind, debug build, instructions, `elements_database.mdix`,
   against the entry below (the document product alone): `compile_to_resolved_ast` 1,384,068,710 to

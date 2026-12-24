@@ -351,6 +351,60 @@ fn digits_end(bytes: &[u8], mut p: usize) -> usize {
     p
 }
 
+/// Bytes that continue a hex literal, and a binary one (`_` separates digits in both).
+static HEX_RUN: [bool; 256] = radix_table(true);
+static BIN_RUN: [bool; 256] = radix_table(false);
+
+const fn radix_table(hex: bool) -> [bool; 256] {
+    let mut table = [false; 256];
+    let mut i = 0;
+    while i < 256 {
+        let b = i as u8;
+        table[i] = b == b'_' || if hex { b.is_ascii_hexdigit() } else { b == b'0' || b == b'1' };
+        i += 1;
+    }
+    table
+}
+
+/// Length of the run of `table` bytes at `from`, unrolled like `ident_run`.
+#[inline(always)]
+fn table_run(table: &[bool; 256], bytes: &[u8], from: usize) -> usize {
+    let mut pos = from;
+    while let Some(c) = bytes.get(pos..pos + 8) {
+        let at = |i: usize| table[c[i] as usize];
+        if at(0) {
+            if at(1) {
+                if at(2) {
+                    if at(3) {
+                        if at(4) {
+                            if at(5) {
+                                if at(6) {
+                                    if at(7) {
+                                        pos += 8;
+                                        continue;
+                                    }
+                                    return pos + 7 - from;
+                                }
+                                return pos + 6 - from;
+                            }
+                            return pos + 5 - from;
+                        }
+                        return pos + 4 - from;
+                    }
+                    return pos + 3 - from;
+                }
+                return pos + 2 - from;
+            }
+            return pos + 1 - from;
+        }
+        return pos - from;
+    }
+    while pos < bytes.len() && table[bytes[pos] as usize] {
+        pos += 1;
+    }
+    pos - from
+}
+
 fn log_section(seen: &mut Vec<String>, name: &str) {
     if !seen.iter().any(|s| s == name) { seen.push(name.to_string()); }
 }
@@ -2246,6 +2300,12 @@ impl<'src> Tokenizer<'src> {
             // them, and they go straight to their own scanners instead of the general slow
             // path.  Kept here rather than inside `scan_compact`, whose code they would slow.
             let literal = match self.input[state.position] {
+                b'0' if matches!(self.input.get(state.position + 1), Some(b'x' | b'X')) => {
+                    self.scan_compact_radix(&mut state, 16)
+                }
+                b'0' if matches!(self.input.get(state.position + 1), Some(b'b' | b'B')) => {
+                    self.scan_compact_radix(&mut state, 2)
+                }
                 b'0'..=b'9' => match self.scan_compact_iso_date(&mut state) {
                     Some(token) => Some(token),
                     None => self.scan_compact_number_forms(&mut state),
@@ -2669,8 +2729,15 @@ impl<'src> Tokenizer<'src> {
         let bytes = self.input;
         let start = state.position;
         let mut pos = start + 1;
-        while pos < bytes.len() && HEX_DIGIT[bytes[pos] as usize] && (pos - start) < 9 {
-            pos += 1;
+        // `#RRGGBB`, the usual shape: six digits and a byte that is not one, in one test.
+        let hex = |b: u8| HEX_DIGIT[b as usize];
+        match bytes.get(start + 1..start + 8) {
+            Some(c) if hex(c[0]) & hex(c[1]) & hex(c[2]) & hex(c[3]) & hex(c[4]) & hex(c[5]) & !hex(c[6]) => pos = start + 7,
+            _ => {
+                while pos < bytes.len() && hex(bytes[pos]) && (pos - start) < 9 {
+                    pos += 1;
+                }
+            }
         }
         state.column  += pos - start;
         state.position = pos;
@@ -2815,15 +2882,10 @@ impl<'src> Tokenizer<'src> {
     #[inline(never)]
     fn scan_compact_radix(&self, state: &mut TokenizerState, radix: u32) -> Option<(RawKind, u32, u32)> {
         let bytes  = self.input;
-        let len    = bytes.len();
         let start  = state.position;
         let digits = start + 2;
         let mut pos = digits;
-        if radix == 16 {
-            while pos < len && (HEX_DIGIT[bytes[pos] as usize] || bytes[pos] == b'_') { pos += 1; }
-        } else {
-            while pos < len && matches!(bytes[pos], b'0' | b'1' | b'_') { pos += 1; }
-        }
+        pos += table_run(if radix == 16 { &HEX_RUN } else { &BIN_RUN }, bytes, pos);
         let long = matches!(bytes.get(pos), Some(b'L' | b'l')) && !self.is_ident_cont_at(pos + 1);
         // Up to 15 hex digits or 63 binary ones always fit an `i64` (a `_` only makes the number
         // shorter), as long as the run does not start with a `_` (it could be all `_`: no digits).

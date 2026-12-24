@@ -5696,7 +5696,7 @@ Measured on an x86_64 VM (Rust 1.97, LTO off, prototypes of the compact scan):
 
 ### Token classes against logos, and scalar fast paths (2026-12-23)
 
-Time over logos (stored) for one random input per token class, x86_64 VM, Rust 1.97, LTO off (1.00 is level), before and after: date 3.1 to 1.4, timestamp 3.15 to 1.36, float `2.5f` 1.9 to 1.1, hex color 1.9 to 1.5, arithmetic sign 1.26 to 0.98, symbol 1.11 to 1.02. Unchanged and still behind: hex int 1.7, binary int 1.35, two character operators 1.33, indented lines 1.24, keywords 1.23. Integers and doubles stay between 1.0 and 1.15, and move 10 to 20 percent with code placement. Identifiers, comments and strings were already ahead.
+Time over logos (stored) for one random input per token class, x86_64 VM, Rust 1.97, LTO off (1.00 is level), before and after: date 3.1 to 1.4, timestamp 3.15 to 1.36, float `2.5f` 1.9 to 1.1, hex color 1.9 to 1.5, arithmetic sign 1.26 to 0.98, symbol 1.11 to 1.02. Unchanged and still behind: hex int 1.7, binary int 1.35, two character operators 1.33, indented lines 1.24, keywords 1.23. Integers and doubles measured 1.0 to 1.15 here, on files of mostly 6 digit numbers; with random lengths they are far faster than logos (next entry). Identifiers, comments and strings were already ahead.
 
 Changes:
 
@@ -5708,4 +5708,14 @@ Changes:
 - A new line and indentation fast path in `skip_whitespace` changed nothing and was dropped.
 
 Whole compact scan, time after over before: msx_all, large_1mb, elements_database and medium_100kb 0.91, hex_heavy and the concatenated repository files 0.94, other inputs 0.92 to 1.00. These changes are safe Rust and apply to every target.
+
+### First CI gap run, and radix and color literals (2026-12-24)
+
+The first "Lexer gap to logos" run did not compare anything: both trees shared one target directory, Cargo took the second tree as already built, and "before" and "after" both ran the old code. Only the `after+simd` column (x64) was the new code. The workflow now builds each tree separately, alternates rounds and prints each tree's commit.
+
+ubuntu-latest, new code with `simd-lexer`, time over logos: elements_database 0.67, string_heavy 0.76, large_1mb 0.91, medium_100kb 0.94, small_10kb 0.95, comment_heavy 1.00, whitespace_heavy 1.07, quickfuncs_heavy 1.12, hex_heavy 1.23. With random digit lengths integers and doubles are at 0.44 and 0.51: the eight byte digit read, which the local class files did not show. The two identical builds also measured each runner's noise: about 1 percent on ubuntu-24.04-arm (7 at worst), 8 on ubuntu-latest, 20 on the Windows runners and 30 on macos-latest. Arm numbers for the new code are still to come.
+
+`0x` and `0b` literals go from the token loop straight to `scan_compact_radix`, which finds its digits with an unrolled table run, and `#RRGGBB` is one fixed check. Local, time over logos: hex color 1.58 to 1.23, hex int 1.69 to 1.53, binary int 1.37 to 1.33, hex_heavy 1.42 to 1.31, everything else unchanged.
+
+Forcing Linux to return freed memory to the OS (the `MALLOC_` variables) moved the ratios only a few percent, so memory is not the main reason the Windows runners trail on whole files. The cause is not known.
 

@@ -170,6 +170,9 @@ harness = false
 name    = "lexer_vs_logos"
 harness = false
 [[bench]]
+name    = "lexer_classes"
+harness = false
+[[bench]]
 name    = "config_throughput"
 harness = false
 [[bench]]
@@ -228,8 +231,8 @@ toml-support   = ["dep:toml"]
 # its tokens. It contains one small `unsafe` block (`TokenText::as_str`, with its invariant stated
 # there), which is why it is a feature and not on by default. Output is identical either way.
 fast-lexer     = []
-# SIMD identifier scan in the compact lexer: SSE2 on x86_64, NEON on AArch64 (also
-# tightens the NEON whitespace finder).  Other targets keep the scalar scan.  Off by default.
+# SIMD identifier scan in the compact lexer: SSE2 on x86_64.  Other targets keep the
+# scalar scan (a NEON version was measured slower on Arm and removed).  Off by default.
 simd-lexer     = []
 
 # ── DLM (Data Lifecycle Modules) ──────────────────────────────────────────────

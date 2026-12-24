@@ -1435,7 +1435,7 @@ variants to what the code before the change gave, and checks that the owned and 
 
 ### `Compiler/Core/Tokenizer/platform/mod.rs`
 
-Routes the whitespace finder to the target's module. With `simd-lexer` it also routes `find_ident_end`, on little endian x86_64 and AArch64 only, where the instructions are part of the baseline ABI (no runtime detection).
+Routes the whitespace finder to the target's module. With `simd-lexer` it also routes `find_ident_end` on x86_64, where SSE2 is part of the baseline ABI (no runtime detection).
 
 ### `Compiler/Core/Tokenizer/platform/scalar.rs`
 
@@ -1447,7 +1447,7 @@ SSE2 only. `find_ident_end` (`simd-lexer`) classifies 16 bytes with three range 
 
 ### `Compiler/Core/Tokenizer/platform/aarch64.rs`
 
-NEON. With `simd-lexer` both finders turn a comparison result into a `u64` with `vshrn` (4 bits per lane) to get the position, so the whitespace finder no longer rescans a mixed chunk byte by byte. Output was checked under qemu; speed on Arm hardware has not been measured.
+NEON whitespace-end finder only. A NEON identifier scan and a `vshrn` position for this finder shipped behind `simd-lexer` and were removed on 2026-12-23: on GitHub's ubuntu-24.04-arm runner the feature was 2 to 13 percent slower on every input.
 
 ## Fixes and Problems
 
@@ -3104,6 +3104,10 @@ cases the compact scanner decides for itself. 31 tests.
 - **`stored_tokens`.** One test checks that the `logos` function timed as `logos_stored` returns the
   tokens `count_tokens` counts, with the kinds `kinds` gives, in order, with spans that are inside the
   input and do not overlap.
+
+### `benches/lexer_classes.rs`
+
+One input per token class (20,000 tokens of random content with a fixed seed): DixScript's compact scan against logos (stored). Random content matters, because a small repeated file lets the branch predictor learn it, which flatters branchy code. The manual workflow `lexer-gap.yml` runs it with `lexer_vs_logos` before and after a change and prints the ratios per runner.
 
 ### `benches/lexer_vs_logos.rs`
 
@@ -5688,5 +5692,20 @@ Measured on an x86_64 VM (Rust 1.97, LTO off, prototypes of the compact scan):
 - 64 byte bitmask designs bolted onto the compact scan (sliding window, whole-file first pass): 9 and 27 percent slower. Not kept.
 - The oxc style chunk loop left to the compiler to vectorise: 1.7 times slower. Not kept.
 - WASM (node 22): `-C target-feature=+simd128` alone was 5 percent faster on the geometric mean (up to 21 percent) through `memchr`; hand written loops added nothing. That is a build flag, not this feature.
-- AArch64: identical tokens under qemu; speed NOT measured.
+- AArch64 (CI A/B run of 2026-12-23, ubuntu-24.04-arm): 2 to 13 percent slower on every input, so the NEON scan was removed. x64 (ubuntu-latest) was 1 to 9 percent faster on most inputs and 3 to 6 percent slower on quickfuncs_heavy, msx_mid_qr_k and mxui_all. macos-latest was too noisy to judge.
+
+### Token classes against logos, and scalar fast paths (2026-12-23)
+
+Time over logos (stored) for one random input per token class, x86_64 VM, Rust 1.97, LTO off (1.00 is level), before and after: date 3.1 to 1.4, timestamp 3.15 to 1.36, float `2.5f` 1.9 to 1.1, hex color 1.9 to 1.5, arithmetic sign 1.26 to 0.98, symbol 1.11 to 1.02. Unchanged and still behind: hex int 1.7, binary int 1.35, two character operators 1.33, indented lines 1.24, keywords 1.23. Integers and doubles stay between 1.0 and 1.15, and move 10 to 20 percent with code placement. Identifiers, comments and strings were already ahead.
+
+Changes:
+
+- Numbers with a suffix, dates, radix literals and colors go from the token loop straight to their scanners, not through the general slow path. The call is outside `scan_compact`, because calling from inside it was tried before and slowed other input.
+- `YYYY-MM-DD` and `YYYY-MM-DDTHH:MM:SSZ` are checked at fixed places.
+- A float's `f` suffix ends the number in the first scan.
+- A symbol whose next byte cannot make an operator skips the operator lookups (`OP_SECOND`, kept in step by a test).
+- Plain digit runs are read eight bytes at a time. Without it the repository files, msx_all and elements_database were 4 to 7 percent slower. Date fields keep the byte loop: the eight byte read made timestamps 40 percent slower.
+- A new line and indentation fast path in `skip_whitespace` changed nothing and was dropped.
+
+Whole compact scan, time after over before: msx_all, large_1mb, elements_database and medium_100kb 0.91, hex_heavy and the concatenated repository files 0.94, other inputs 0.92 to 1.00. These changes are safe Rust and apply to every target.
 

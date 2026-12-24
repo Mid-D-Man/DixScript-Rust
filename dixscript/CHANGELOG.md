@@ -18,7 +18,8 @@ Breaking release.
 
 ### Added
 
-- Feature `simd-lexer` (off by default): the compact lexer scans identifiers 16 bytes at a time with SSE2 on x86_64 and NEON on AArch64, and the NEON whitespace finder takes its position from the vector mask. Output is unchanged. On x86 it is 7 percent faster on the repository's own files and slower on a small file lexed repeatedly; Arm speed is not yet measured.
+- Feature `simd-lexer` (off by default): the compact lexer scans identifiers 16 bytes at a time with SSE2 on x86_64. Other targets are unchanged (a NEON version was slower on Arm). Output is unchanged.
+- Benchmark `lexer_classes`: each token class against logos.
 
 - **`DixLoader::compile_to_document` and `compile_to_document_from_str`** return the arena `Document`
   that the compile pipeline builds: the enhanced `@QUICKFUNCS` section, the resolved `@DATA` with its
@@ -240,6 +241,8 @@ Breaking release.
   `KeyResolver::log_debug`. Their call sites use the lazy forms now.
 
 ### Performance
+
+- The compact lexer reads dates and timestamps in less than half the time, `f` floats in 40 percent less and hex colors and arithmetic signs in about 20 percent less; whole files are up to 9 percent faster. All targets.
 
 - **The loader without the owned tree.** Callgrind, debug build, instructions, `elements_database.mdix`,
   against the entry below (the document product alone): `compile_to_resolved_ast` 1,384,068,710 to

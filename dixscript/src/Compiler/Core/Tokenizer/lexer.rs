@@ -192,6 +192,20 @@ static START_CLASS: [u8; 256] = {
 
 // ── Operators ─────────────────────────────────────────────────────────────────
 
+/// Bytes that can be the second byte of a two or three character operator.  A symbol
+/// followed by anything else needs no operator lookup.  A test keeps this in step with
+/// `operator_type2` and `operator_type3`.
+static OP_SECOND: [bool; 256] = {
+    let mut table = [false; 256];
+    let set = b"%&*+-:<=>?|_";
+    let mut i = 0;
+    while i < set.len() {
+        table[set[i] as usize] = true;
+        i += 1;
+    }
+    table
+};
+
 /// The three character operators. Shared by the full scanner and the compact one.
 #[inline(always)]
 fn operator_type3(c: u8, n: u8, t: u8) -> Option<TokenType> {
@@ -257,7 +271,7 @@ const POW10: [f64; 23] = [
 
 /// The `simd-lexer` form of `ident_run`: 16 bytes at a time, on targets whose ABI
 /// guarantees the instructions.
-#[cfg(all(feature = "simd-lexer", target_endian = "little", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(all(feature = "simd-lexer", target_arch = "x86_64"))]
 #[inline(always)]
 fn ident_run(bytes: &[u8], from: usize) -> usize {
     super::platform::find_ident_end(bytes, from) - from
@@ -268,7 +282,7 @@ fn ident_run(bytes: &[u8], from: usize) -> usize {
 /// function with `#[inline(always)]` because a closure here was compiled as a call of its own.
 /// The length of the run of `[A-Za-z0-9_]` bytes at `from`, as `logos` does it: one bounds check
 /// for eight bytes, then a chain of table tests that leaves at the first byte that is not one.
-#[cfg(not(all(feature = "simd-lexer", target_endian = "little", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+#[cfg(not(all(feature = "simd-lexer", target_arch = "x86_64")))]
 #[inline(always)]
 fn ident_run(bytes: &[u8], from: usize) -> usize {
     let mut pos = from;
@@ -290,7 +304,7 @@ fn ident_run(bytes: &[u8], from: usize) -> usize {
 fn digit_run(bytes: &[u8], mut p: usize) -> Option<(usize, bool)> {
     let len  = bytes.len();
     let from = p;
-    while p < len && DIGIT[bytes[p] as usize] { p += 1; }
+    p = digits_end(bytes, p);
     if p == from { return None; }
     let mut underscore = false;
     while p + 1 < len && bytes[p] == b'_' && DIGIT[bytes[p + 1] as usize] {
@@ -313,6 +327,30 @@ fn digits_from(bytes: &[u8], mut p: usize) -> Option<usize> {
 /// order, so it does not have to look at every token for them. The list is a local of
 /// `tokenize_compact` and not a field of `Tokenizer`: one more field moved the full scanner's own
 /// loop by 0.5 percent of its instructions.
+/// The end of the run of ASCII digits at `p`, eight bytes at a time.
+///
+/// Used for plain numbers only: the two digit fields of a date are faster byte by byte,
+/// so `digits_from` does not call this.
+#[inline(always)]
+fn digits_end(bytes: &[u8], mut p: usize) -> usize {
+    while let Some(chunk) = bytes.get(p..p + 8) {
+        let mut word = [0u8; 8];
+        word.copy_from_slice(chunk);
+        let x = u64::from_le_bytes(word) ^ 0x3030_3030_3030_3030;
+        // Sets the high bit of every byte that is not a digit.  A carry can only leave such
+        // a byte, so it never marks a digit below the first of them.
+        let other = (x.wrapping_add(0x7676_7676_7676_7676) | x) & 0x8080_8080_8080_8080;
+        if other != 0 {
+            return p + (other.trailing_zeros() / 8) as usize;
+        }
+        p += 8;
+    }
+    while p < bytes.len() && DIGIT[bytes[p] as usize] {
+        p += 1;
+    }
+    p
+}
+
 fn log_section(seen: &mut Vec<String>, name: &str) {
     if !seen.iter().any(|s| s == name) { seen.push(name.to_string()); }
 }
@@ -2204,6 +2242,25 @@ impl<'src> Tokenizer<'src> {
                 self.raw_pool.push(RawToken { kind, section, start, end, line: line as u32, column: column as u32 });
                 continue;
             }
+            // Numbers with a suffix, dates, radix literals and colors: `scan_compact` refuses
+            // them, and they go straight to their own scanners instead of the general slow
+            // path.  Kept here rather than inside `scan_compact`, whose code they would slow.
+            let literal = match self.input[state.position] {
+                b'0'..=b'9' => match self.scan_compact_iso_date(&mut state) {
+                    Some(token) => Some(token),
+                    None => self.scan_compact_number_forms(&mut state),
+                },
+                b'-' if self.input.get(state.position + 1).map_or(false, |&d| DIGIT[d as usize]) => {
+                    self.scan_compact_number_forms(&mut state)
+                }
+                b'#' => Some(self.scan_compact_hex_color(&mut state)),
+                _ => None,
+            };
+            if let Some((kind, start, end)) = literal {
+                recovery_attempts = 0;
+                self.raw_pool.push(RawToken { kind, section, start, end, line: line as u32, column: column as u32 });
+                continue;
+            }
             if !self.compact_slow_path(
                 &mut state, &mut rich, &mut sections_seen, &mut recovery_attempts, &mut last_error_position,
                 line, column, section,
@@ -2260,12 +2317,7 @@ impl<'src> Tokenizer<'src> {
             return true;
         }
         let compact = match first {
-            b'0'..=b'9'  => self.scan_compact_number_forms(state),
             b'"' | b'\'' => self.scan_compact_escaped_string(state),
-            b'#' => Some(self.scan_compact_hex_color(state)),
-            b'-' if self.input.get(state.position + 1).map_or(false, |&d| DIGIT[d as usize]) => {
-                self.scan_compact_number_forms(state)
-            }
             b'b' | b't' | b'r'
                 if self.input.get(state.position + 1) == Some(&b':')
                     && self.input.get(state.position + 2) == Some(&b'(') =>
@@ -2457,6 +2509,17 @@ impl<'src> Tokenizer<'src> {
                 _ => {
                     // The rest of the chain bytes are operators and symbols: a three character
                     // operator, a two character one, or a single character.
+                    if pos + 1 >= len || !OP_SECOND[bytes[pos + 1] as usize] {
+                        // The common case: nothing follows that could make an operator.
+                        state.position = pos + 1;
+                        state.column  += 1;
+                        let kind = match b {
+                            b'+' | b'-' | b'*' | b'/' | b'%' => RawKind::Arith1,
+                            b'^' | b'&' | b'|'               => RawKind::Bitwise1,
+                            _                                => RawKind::Symbol,
+                        };
+                        return Some((kind, pos as u32, pos as u32 + 1));
+                    }
                     if pos + 2 < len && operator_type3(b, bytes[pos + 1], bytes[pos + 2]).is_some() {
                         state.position = pos + 3;
                         state.column  += 3;
@@ -2636,6 +2699,34 @@ impl<'src> Tokenizer<'src> {
     ///
     /// A `_` is taken only between two digits, in the integer part or the fraction; the full scanner
     /// takes it anywhere, and every other place is `None` here.
+    /// `YYYY-MM-DD` and `YYYY-MM-DDTHH:MM:SSZ`, the usual shapes, checked at fixed places.
+    /// Every other date shape is `None` (with `state` untouched) and goes the general way.
+    #[inline(always)]
+    fn scan_compact_iso_date(&self, state: &mut TokenizerState) -> Option<(RawKind, u32, u32)> {
+        let bytes = self.input;
+        let start = state.position;
+        let d = bytes.get(start..start + 11)?;
+        let digit = |i: usize| d[i].is_ascii_digit();
+        if !(d[4] == b'-' && d[7] == b'-' && digit(0) & digit(1) & digit(2) & digit(3) & digit(5) & digit(6) & digit(8) & digit(9)) {
+            return None;
+        }
+        let (kind, length) = if d[10] == b'T' {
+            let t = bytes.get(start + 11..start + 20)?;
+            let digit = |i: usize| t[i].is_ascii_digit();
+            if !(t[2] == b':' && t[5] == b':' && t[8] == b'Z' && digit(0) & digit(1) & digit(3) & digit(4) & digit(6) & digit(7)) {
+                return None;
+            }
+            (RawKind::Timestamp, 20)
+        } else if d[10].is_ascii_digit() {
+            return None;
+        } else {
+            (RawKind::Date, 10)
+        };
+        state.position = start + length;
+        state.column  += length;
+        Some((kind, start as u32, (start + length) as u32))
+    }
+
     #[inline(never)]
     fn scan_compact_number_forms(&self, state: &mut TokenizerState) -> Option<(RawKind, u32, u32)> {
         let bytes = self.input;
@@ -2862,18 +2953,23 @@ impl<'src> Tokenizer<'src> {
         let mut pos = start;
         if bytes[pos] == b'-' { pos += 1; }
         let digits_start = pos;
-        while pos < len && DIGIT[bytes[pos] as usize] { pos += 1; }
+        pos = digits_end(bytes, pos);
         let int_digits = pos - digits_start;
         if int_digits == 0 { return None; }
 
         let mut kind = RawKind::Integer;
         if pos + 1 < len && bytes[pos] == b'.' && DIGIT[bytes[pos + 1] as usize] {
-            pos += 1;
-            while pos < len && DIGIT[bytes[pos] as usize] { pos += 1; }
+            pos = digits_end(bytes, pos + 1);
             kind = RawKind::Double;
         } else if int_digits > 9 {
             // Might not fit an i32: the full scanner decides between Integer, Long and an error.
             return None;
+        }
+        // `2.5f`: the suffix ends the number whatever follows it, as in the full scanner.
+        if pos < len && (bytes[pos] == b'f' || bytes[pos] == b'F') {
+            state.position = pos + 1;
+            state.column  += pos + 1 - start;
+            return Some((RawKind::Float, start as u32, pos as u32));
         }
         if pos < len && NUMBER_CONTINUES[bytes[pos] as usize] { return None; }
 
@@ -3072,3 +3168,32 @@ mod compact_testing_mode_tests {
     }
 }
 
+
+#[cfg(test)]
+mod fast_path_tests {
+    use super::*;
+
+    #[test]
+    fn every_operator_second_byte_is_in_the_table() {
+        for c in 0..=255u8 {
+            for n in 0..=255u8 {
+                if operator_type2(c, n).is_some() || (0..=255u8).any(|t| operator_type3(c, n, t).is_some()) {
+                    assert!(OP_SECOND[n as usize], "{:?} then {:?}", c as char, n as char);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn digits_end_agrees_with_a_byte_loop() {
+        for byte in 0..=255u8 {
+            for len in 0..20 {
+                let mut s = vec![b'7'; len];
+                s.push(byte);
+                s.extend_from_slice(b"12345678x");
+                let want = s.iter().take_while(|b| b.is_ascii_digit()).count();
+                assert_eq!(digits_end(&s, 0), want, "byte {byte:#04x} after {len}");
+            }
+        }
+    }
+}

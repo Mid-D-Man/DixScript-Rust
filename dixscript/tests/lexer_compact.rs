@@ -97,6 +97,26 @@ fn assert_all(label: &str, inputs: &[&str]) {
     }
 }
 
+/// Dates, floats, colors, long digit runs and operators that take the fast paths, next
+/// to shapes that must not.
+#[test]
+fn fast_literal_and_operator_paths() {
+    assert_all("dates", &[
+        "2025-01-07", "2025-01-07 x", "2025-01-07,", "2025-01-077", "2025-1-7", "20250-01-07", "2025-01",
+        "2025-01-07-08", "2025-01-07T08:30:00Z", "2025-01-07T08:30:00Zx", "2025-01-07T08:30:00+01:00",
+        "2025-01-07T08:30:00", "2025-01-07T08:30:00.5Z", "2025-01-07T8:30:00Z", "2025-01-07Tx",
+    ]);
+    assert_all("floats", &["1.5f", "1.5F", "1.5fx", "12f", "-2.0f", "1234567890f", "1_000f", "1.f", ".5f", "2f5", "0f"]);
+    assert_all("colors and radix", &["#FF0007", "#ff0007aa", "#FF0007AAB", "#12", "#", "0x1F", "0b101", "0x", "0b2"]);
+    assert_all("long digit runs", &[
+        "12345678", "123456789", "1234567.12345678", "12345678.123456789012", "99999999999999999999", "12345678x",
+    ]);
+    assert_all("operators", &[
+        "= == != <= >= && || -> :: ++ -- ** **= <<= >>= >_< => %% %& &% x", "+ - * / % ^ & | < > ! ? . ~",
+        "a=b", "x+=1", "a<-1", "<<=", ">>", "a:(b)", "::=",
+    ]);
+}
+
 #[test]
 fn numbers_that_start_with_zero() {
     assert_all(

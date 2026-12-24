@@ -71,12 +71,9 @@ pub fn find_whitespace_end(bytes: &[u8], start: usize) -> usize {
 
 /// Returns the index of the first byte at or after `start` that cannot continue an
 /// identifier (`A-Z a-z 0-9 _`), or `bytes.len()`.  `simd-lexer` only, and only on
-/// the targets whose SIMD is part of the baseline ABI.
-#[cfg(all(feature = "simd-lexer", target_endian = "little", any(target_arch = "x86_64", target_arch = "aarch64")))]
+/// x86_64 (a NEON version was slower on Arm and was removed).
+#[cfg(all(feature = "simd-lexer", target_arch = "x86_64"))]
 #[inline(always)]
 pub(super) fn find_ident_end(bytes: &[u8], start: usize) -> usize {
-    #[cfg(target_arch = "x86_64")]
-    return x86_64::find_ident_end(bytes, start);
-    #[cfg(target_arch = "aarch64")]
-    return aarch64::find_ident_end(bytes, start);
+    x86_64::find_ident_end(bytes, start)
 }

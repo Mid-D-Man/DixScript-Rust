@@ -71,7 +71,7 @@ mod tests {
 }
 
 /// Byte-at-a-time identifier end: the tail of the SIMD scans.
-#[cfg(all(feature = "simd-lexer", target_endian = "little", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(all(feature = "simd-lexer", target_arch = "x86_64"))]
 #[inline]
 pub(super) fn find_ident_end(bytes: &[u8], start: usize) -> usize {
     let mut pos = start;

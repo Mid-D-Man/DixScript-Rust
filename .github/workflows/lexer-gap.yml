@@ -1,0 +1,82 @@
+# Where DixScript's compact lexer stands against logos on every runner: a base commit
+# against this one, per input and per token class, with `simd-lexer` added on x64.
+# Manual only. Commit as .github/workflows/lexer-gap.yml
+name: Lexer gap to logos
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Commit to compare against"
+        default: "5a0fec81"
+
+jobs:
+  gap:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Base tree, with the class benchmark copied in
+        run: |
+          set -euo pipefail
+          git worktree add ../base "${{ inputs.base }}"
+          cp dixscript/benches/lexer_classes.rs ../base/dixscript/benches/
+          if ! grep -q '"lexer_classes"' ../base/dixscript/Cargo.toml; then
+            printf '\n[[bench]]\nname = "lexer_classes"\nharness = false\n' >> ../base/dixscript/Cargo.toml
+          fi
+
+      - name: Measure and report
+        env:
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: |
+          cat > gap.py <<'PY'
+          import os, platform, re, subprocess
+
+          runs = [("before", "../base", "fast-lexer"), ("after", ".", "fast-lexer")]
+          if platform.machine().lower() in ("x86_64", "amd64"):
+              runs.append(("after+simd", ".", "fast-lexer,simd-lexer"))
+          target = os.path.abspath("target-gap")
+          results = {}
+          for label, tree, features in runs:
+              for bench in ("lexer_vs_logos", "lexer_classes"):
+                  cmd = ["cargo", "bench", "--locked", "-p", "dixscript", "--bench", bench, "--features", features,
+                         "--", "--output-format", "bencher", "(dixscript_compact|logos_stored)$"]
+                  env = dict(os.environ, CARGO_TARGET_DIR=target)
+                  out = subprocess.run(cmd, cwd=tree, env=env, check=True, stdout=subprocess.PIPE, text=True).stdout
+                  print(out, flush=True)
+                  for name, ns in re.findall(r"^test (\S+)\s+\.\.\. bench:\s+([\d,.]+) ns/iter", out, re.M):
+                      group, func = name.rsplit("/", 1)
+                      results.setdefault(group, {}).setdefault(label, {})[func] = float(ns.replace(",", ""))
+
+          labels = [r[0] for r in runs]
+          lines = [f"## {os.environ['RUNNER_LABEL']}: compact lexer time over logos",
+                   "", "Under 1.00 is faster than logos. after/before under 1.00 is a gain.", "",
+                   "| input | logos us | " + " | ".join(labels) + " | after/before |",
+                   "|---|---" + "|---" * (len(labels) + 1) + "|"]
+          for group, by in results.items():
+              if not all("dixscript_compact" in by.get(l, {}) for l in labels):
+                  continue
+              logos = by["after"].get("logos_stored")
+              cells = [f"{by[l]['dixscript_compact'] / by[l]['logos_stored']:.2f}" if "logos_stored" in by[l] else "-" for l in labels]
+              change = by["after"]["dixscript_compact"] / by["before"]["dixscript_compact"]
+              logos_us = f"{logos / 1000:.1f}" if logos else "-"
+              name = group.replace("lexer_vs_logos/", "")
+              lines.append(f"| {name} | {logos_us} | " + " | ".join(cells) + f" | {change:.2f} |")
+          text = "\n".join(lines) + "\n"
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(text)
+          PY
+          "$(command -v python3 || command -v python)" gap.py

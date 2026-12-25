@@ -1,0 +1,134 @@
+# Does the newline fast path pay off on each runner? The current lexer against the same
+# lexer with the path added (patched in this file), both timed against logos. Manual only.
+# Commit as .github/workflows/lexer-newline.yml
+name: Lexer newline path
+
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "Alternating rounds (the median is kept)"
+        default: "3"
+
+jobs:
+  newline:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, windows-11-arm, ubuntu-24.04-arm, ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: A second tree with the newline path
+        run: |
+          set -euo pipefail
+          git worktree add ../newline HEAD
+          cat > patch.py <<'PY'
+          import sys
+          path = sys.argv[1] + "/dixscript/src/Compiler/Core/Tokenizer/lexer.rs"
+          s = open(path, encoding="utf-8").read()
+          for before, text in [
+              ('const fn radix_table(hex: bool) -> [bool; 256] {\n', r'''/// Bytes that indent a line.
+          static INDENT_RUN: [bool; 256] = {
+              let mut table = [false; 256];
+              table[b' ' as usize] = true;
+              table[b'\t' as usize] = true;
+              table
+          };
+          
+          '''),
+              ("            Some(&b' ') => match bytes.get(start + 1) {\n", r'''            // Line breaks and the indentation after them, the commonest gap in a file: one
+                      // unrolled scan per line, with no newline test on each byte.
+                      Some(&first) if first == b'\n' || (first == b'\r' && bytes.get(start + 1) == Some(&b'\n')) => {
+                          let mut newline = if first == b'\n' { start } else { start + 1 };
+                          let mut lines = 1;
+                          loop {
+                              let end = newline + 1 + table_run(&INDENT_RUN, bytes, newline + 1);
+                              match bytes.get(end) {
+                                  Some(&b'\n') => newline = end,
+                                  Some(&b'\r') if bytes.get(end + 1) == Some(&b'\n') => newline = end + 1,
+                                  // A lone `\r`: the general run takes the whole gap.
+                                  Some(&b) if WHITESPACE[b as usize] => break,
+                                  _ => {
+                                      state.position = end;
+                                      state.line    += lines;
+                                      state.column   = end - newline;
+                                      return;
+                                  }
+                              }
+                              lines += 1;
+                          }
+                      }
+          '''),
+          ]:
+              assert s.count(before) == 1, f"the code moved, not found once: {before!r}"
+              s = s.replace(before, text + before)
+          open(path, "w", encoding="utf-8").write(s)
+          PY
+          "$(command -v python3 || command -v python)" patch.py ../newline
+
+      - name: Measure and report
+        env:
+          RUNNER_LABEL: ${{ matrix.runner }}
+          ROUNDS: ${{ inputs.rounds }}
+        run: |
+          cat > measure.py <<'PY'
+          import json, os, re, statistics, subprocess
+          
+          runs = [("current", "."), ("newline", "../newline")]
+          filters = {"lexer_vs_logos": "(/dixscript|dixscript_compact|logos_stored)$",
+                     "lexer_classes": "class/indent/(dixscript_compact|logos_stored)$"}
+          binaries = {}
+          for label, tree in runs:
+              env = dict(os.environ, CARGO_TARGET_DIR=os.path.abspath(f"target-{label}"))
+              for bench in filters:
+                  cmd = ["cargo", "build", "--locked", "--profile", "bench", "-p", "dixscript", "--bench", bench,
+                         "--features", "fast-lexer", "--message-format=json"]
+                  out = subprocess.run(cmd, cwd=tree, env=env, check=True, stdout=subprocess.PIPE, text=True).stdout
+                  for line in out.splitlines():
+                      msg = json.loads(line) if line.startswith("{") else {}
+                      if msg.get("reason") == "compiler-artifact" and msg.get("executable") and msg["target"]["name"] == bench:
+                          binaries[(label, bench)] = (msg["executable"], os.path.join(tree, "dixscript"), env)
+          
+          results = {}
+          for round_ in range(int(os.environ.get("ROUNDS") or 3)):
+              for bench, only in filters.items():
+                  for label, _ in runs:
+                      exe, cwd, env = binaries[(label, bench)]
+                      cmd = [exe, "--bench", "--output-format", "bencher", "--measurement-time", "2", "--warm-up-time", "0.5", only]
+                      out = subprocess.run(cmd, cwd=cwd, env=env, check=True, stdout=subprocess.PIPE, text=True).stdout
+                      print(f"== round {round_ + 1}, {label}, {bench}\n{out}", flush=True)
+                      for name, ns in re.findall(r"^test (\S+)\s+\.\.\. bench:\s+([\d,.]+) ns/iter", out, re.M):
+                          group, func = name.rsplit("/", 1)
+                          results.setdefault(group, {}).setdefault((label, func), []).append(float(ns.replace(",", "")))
+          
+          lines = [f"## {os.environ['RUNNER_LABEL']}: newline fast path",
+                   "", "current and newline: time over logos (under 1.00 is faster). The last two columns are",
+                   "time with the path over time without it: under 1.00 the path helps.", "",
+                   "| input | logos us | current | newline | compact | full scanner |", "|---|---|---|---|---|---|"]
+          for group, by in results.items():
+              med = {k: statistics.median(v) for k, v in by.items()}
+              if ("current", "dixscript_compact") not in med or ("newline", "dixscript_compact") not in med:
+                  continue
+              logos = [t for (l, f), v in by.items() if f == "logos_stored" for t in v]
+              logos = statistics.median(logos) if logos else None
+              a, b = med[("current", "dixscript_compact")], med[("newline", "dixscript_compact")]
+              cur = f"{a / logos:.2f}" if logos else f"{a / 1000:.1f}"
+              new = f"{b / logos:.2f}" if logos else f"{b / 1000:.1f}"
+              full = (f"{med[('newline', 'dixscript')] / med[('current', 'dixscript')]:.2f}"
+                      if ("current", "dixscript") in med and ("newline", "dixscript") in med else "-")
+              us = f"{logos / 1000:.1f}" if logos else "-"
+              lines.append(f"| {group.replace('lexer_vs_logos/', '')} | {us} | {cur} | {new} | {b / a:.2f} | {full} |")
+          text = "\n".join(lines) + "\n"
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(text)
+          PY
+          "$(command -v python3 || command -v python)" measure.py

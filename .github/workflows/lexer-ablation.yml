@@ -1,0 +1,148 @@
+# What each lexer change costs or gains: the current tree with one change removed at a
+# time (patched in this file), timed against the old commit and logos. Manual only.
+# Commit as .github/workflows/lexer-ablation.yml
+name: Lexer ablation
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner"
+        type: choice
+        default: ubuntu-24.04-arm
+        options: [ubuntu-24.04-arm, windows-11-arm, ubuntu-latest, windows-latest, macos-latest]
+      base:
+        description: "Commit before the changes"
+        default: "5a0fec81"
+      rounds:
+        description: "Alternating rounds (the median is kept)"
+        default: "2"
+
+jobs:
+  ablate:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: One tree per variant
+        run: |
+          set -euo pipefail
+          git worktree add ../before "${{ inputs.base }}"
+          cp dixscript/benches/lexer_classes.rs ../before/dixscript/benches/
+          if ! grep -q '"lexer_classes"' ../before/dixscript/Cargo.toml; then
+            printf '\n[[bench]]\nname = "lexer_classes"\nharness = false\n' >> ../before/dixscript/Cargo.toml
+          fi
+          for v in noswar noops nofloat nolit; do git worktree add "../$v" HEAD; done
+          cat > variants.py <<'PY'
+          import sys
+          name, tree = sys.argv[1], sys.argv[2]
+          path = tree + "/dixscript/src/Compiler/Core/Tokenizer/lexer.rs"
+          s = open(path, encoding="utf-8").read()
+
+          def cut(start, end, put=""):
+              global s
+              assert s.count(start) == 1, f"{name}: the code moved, not found once: {start!r}"
+              i = s.index(start)
+              j = s.index(end, i)
+              s = s[:i] + put + s[j:]
+
+          if name == "noswar":      # digits one byte at a time
+              cut("    while let Some(chunk) = bytes.get(p..p + 8) {\n        let mut word",
+                  "    while p < bytes.len() && DIGIT[bytes[p] as usize] {")
+          elif name == "noops":     # no single-symbol shortcut before the operator lookups
+              cut("                    if pos + 1 >= len || !OP_SECOND[bytes[pos + 1] as usize] {",
+                  "                    if pos + 2 < len && operator_type3(")
+          elif name == "nofloat":   # the f suffix is left to the second pass
+              cut("        // `2.5f`: the suffix ends the number",
+                  "        if pos < len && NUMBER_CONTINUES[bytes[pos] as usize]")
+          elif name == "nolit":     # dates, radix, colors and suffixed numbers via the slow path
+              cut("            let literal = match self.input[state.position] {",
+                  "            if let Some((kind, start, end)) = literal {",
+                  "            let literal: Option<(RawKind, u32, u32)> = None;\n")
+              arm = "        let compact = match first {\n"
+              assert s.count(arm) == 1, "nolit: slow path match not found once"
+              s = s.replace(arm, arm
+                  + "            b'0'..=b'9' => self.scan_compact_number_forms(state),\n"
+                  + "            b'#' => Some(self.scan_compact_hex_color(state)),\n"
+                  + "            b'-' if self.input.get(state.position + 1).map_or(false, |&d| DIGIT[d as usize]) => self.scan_compact_number_forms(state),\n")
+          else:
+              raise SystemExit("unknown variant " + name)
+          open(path, "w", encoding="utf-8").write(s)
+          PY
+          PY_BIN="$(command -v python3 || command -v python)"
+          for v in noswar noops nofloat nolit; do "$PY_BIN" variants.py "$v" "../$v"; done
+
+      - name: Measure and report
+        env:
+          RUNNER_LABEL: ${{ inputs.runner }}
+          ROUNDS: ${{ inputs.rounds }}
+        run: |
+          cat > ablate.py <<'PY'
+          import json, os, re, statistics, subprocess
+
+          runs = [("before", "../before"), ("current", "."), ("noswar", "../noswar"),
+                  ("noops", "../noops"), ("nofloat", "../nofloat"), ("nolit", "../nolit")]
+          filters = {
+              "lexer_vs_logos": "(small_10kb|large_1mb|comment_heavy|whitespace_heavy|hex_heavy|elements_database|"
+                                "fixture_msx_all|fixture_msx_aurora_emblem)/(dixscript_compact|logos_stored)$",
+              "lexer_classes": "class/(symbol|int|double|float|date|hexcolor|operator|indent)/(dixscript_compact|logos_stored)$",
+          }
+
+          binaries = {}
+          for label, tree in runs:
+              env = dict(os.environ, CARGO_TARGET_DIR=os.path.abspath(f"target-{label}"))
+              for bench in filters:
+                  cmd = ["cargo", "build", "--locked", "--profile", "bench", "-p", "dixscript", "--bench", bench,
+                         "--features", "fast-lexer", "--message-format=json"]
+                  out = subprocess.run(cmd, cwd=tree, env=env, check=True, stdout=subprocess.PIPE, text=True).stdout
+                  for line in out.splitlines():
+                      msg = json.loads(line) if line.startswith("{") else {}
+                      if msg.get("reason") == "compiler-artifact" and msg.get("executable") and msg["target"]["name"] == bench:
+                          binaries[(label, bench)] = (msg["executable"], os.path.join(tree, "dixscript"), env)
+
+          results = {}
+          for round_ in range(int(os.environ.get("ROUNDS") or 2)):
+              for bench, only in filters.items():
+                  for label, _ in runs:
+                      exe, cwd, env = binaries[(label, bench)]
+                      cmd = [exe, "--bench", "--output-format", "bencher", "--measurement-time", "2",
+                             "--warm-up-time", "0.5", only]
+                      out = subprocess.run(cmd, cwd=cwd, env=env, check=True, stdout=subprocess.PIPE, text=True).stdout
+                      print(f"== round {round_ + 1}, {label}, {bench}\n{out}", flush=True)
+                      for name, ns in re.findall(r"^test (\S+)\s+\.\.\. bench:\s+([\d,.]+) ns/iter", out, re.M):
+                          group, func = name.rsplit("/", 1)
+                          results.setdefault(group, {}).setdefault((label, func), []).append(float(ns.replace(",", "")))
+
+          removed = [("noswar", "8-digit read"), ("noops", "symbol shortcut"),
+                     ("nofloat", "f suffix"), ("nolit", "literal route")]
+          lines = [f"## {os.environ['RUNNER_LABEL']}: what each change does",
+                   "", "before and current: time over logos (under 1.00 is faster than logos).",
+                   "The last four: time with that change removed, over current. Above 1.00 the change helps,",
+                   "below 1.00 it hurts.", "",
+                   "| input | logos us | before | current | " + " | ".join("no " + n for _, n in removed) + " |",
+                   "|---" * (4 + len(removed)) + "|"]
+          for group, by in results.items():
+              labels = [r[0] for r in runs]
+              if not all((l, "dixscript_compact") in by for l in labels):
+                  continue
+              logos_times = [t for l in labels for t in by.get((l, "logos_stored"), [])]
+              logos = statistics.median(logos_times) if logos_times else None
+              ours = {l: statistics.median(by[(l, "dixscript_compact")]) for l in labels}
+              cells = [f"{ours[l] / logos:.2f}" if logos else f"{ours[l] / 1000:.1f}" for l in ("before", "current")]
+              cells += [f"{ours[v] / ours['current']:.2f}" for v, _ in removed]
+              logos_us = f"{logos / 1000:.1f}" if logos else "-"
+              lines.append(f"| {group.replace('lexer_vs_logos/', '')} | {logos_us} | " + " | ".join(cells) + " |")
+          text = "\n".join(lines) + "\n"
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(text)
+          PY
+          "$(command -v python3 || command -v python)" ablate.py

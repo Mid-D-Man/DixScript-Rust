@@ -5719,3 +5719,13 @@ ubuntu-latest, new code with `simd-lexer`, time over logos: elements_database 0.
 
 Forcing Linux to return freed memory to the OS (the `MALLOC_` variables) moved the ratios only a few percent, so memory is not the main reason the Windows runners trail on whole files. The cause is not known.
 
+### Newline and indentation fast path, and what each change does (2026-12-26)
+
+`skip_whitespace` takes line breaks and the indentation after them inline (`\n` or `\r\n`, then spaces and tabs with the unrolled `table_run`, blank lines included) and hands only a lone `\r` on to `skip_whitespace_run`. Tokens are unchanged, and `lexer_compact.rs` checks every line and column against the definition.
+
+CI "Lexer newline path" #1, time with the path over without: ubuntu-latest 0.90 to 0.98 on every input, windows-latest 0.94 to 0.98 (one 2 microsecond input 1.08), ubuntu-24.04-arm and windows-11-arm mostly 0.96 to 1.01, with whitespace_heavy at 1.05 and 1.06. The full scanner, which shares the function, stayed within noise. The guess that Windows pays more for the call was wrong: x64 Linux gained most. On the x86 VM used for local work the real files did not move, so the local numbers alone would have rejected it.
+
+CI "Lexer ablation" #1 (ubuntu-24.04-arm), time with one change removed over the current code, above 1.00 meaning the change helps: eight byte digit read 1.58 (integers), 1.60 (doubles), 1.33 (floats), 0.96 to 1.01 on whole inputs; direct literal route 1.70 (dates), 1.30 (hex colors), 1.11 (hex_heavy); `f` suffix 1.61 (floats), 0.93 (integers); symbol shortcut 1.08 (symbols), 0.94 (operators), 1.01 to 1.03 on whole inputs. All kept.
+
+GitHub gives a runner different hardware from run to run, and ratios against logos move by 10 to 20 percent with it, so compare numbers only within one run.
+

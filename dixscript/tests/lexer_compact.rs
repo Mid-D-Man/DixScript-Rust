@@ -117,6 +117,48 @@ fn fast_literal_and_operator_paths() {
     ]);
 }
 
+/// Lines count `\n`; columns count bytes since the last one, starting at 1. Every mix of
+/// seven pieces from letters, blanks and line breaks, plus long indents, in both scanners.
+#[test]
+fn line_breaks_and_indentation_keep_lines_and_columns() {
+    const PIECES: [&str; 5] = ["a", " ", "\n", "\r", "\t"];
+    let mut inputs: Vec<String> = (0..5usize.pow(7))
+        .map(|mut n| {
+            (0..7).map(|_| { let piece = PIECES[n % 5]; n /= 5; piece }).collect()
+        })
+        .collect();
+    // Longer than the unrolled scan (8) and the SIMD threshold (16).
+    for n in [7, 8, 9, 15, 16, 17, 40] {
+        inputs.push(format!("a\n{}a", " ".repeat(n)));
+        inputs.push(format!("a\r\n\r\n{}\ta", " ".repeat(n)));
+        inputs.push(format!("a\n\n\n{}\r  a", "\t".repeat(n)));
+    }
+    let settings = OperationalSettings::default();
+    for input in &inputs {
+        let bytes = input.as_bytes();
+        let want: Vec<(usize, usize)> = (0..bytes.len())
+            .filter(|&i| bytes[i] == b'a' && (i == 0 || bytes[i - 1] != b'a'))
+            .map(|i| {
+                let line = 1 + bytes[..i].iter().filter(|&&b| b == b'\n').count();
+                let column = i + 1 - bytes[..i].iter().rposition(|&b| b == b'\n').map_or(0, |at| at + 1);
+                (line, column)
+            })
+            .collect();
+        for (scanner, result) in [
+            ("full", Tokenizer::new(input, &settings).tokenize()),
+            ("compact", Tokenizer::new(input, &settings).tokenize_compact().to_tokens()),
+        ] {
+            let got: Vec<(usize, usize)> = result
+                .tokens
+                .iter()
+                .filter(|t| matches!(t.token_type, TokenType::Identifier(_)))
+                .map(|t| (t.line, t.column))
+                .collect();
+            assert_eq!(got, want, "{scanner} scanner on {input:?}");
+        }
+    }
+}
+
 #[test]
 fn numbers_that_start_with_zero() {
     assert_all(

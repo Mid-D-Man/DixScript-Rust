@@ -355,6 +355,14 @@ fn digits_end(bytes: &[u8], mut p: usize) -> usize {
 static HEX_RUN: [bool; 256] = radix_table(true);
 static BIN_RUN: [bool; 256] = radix_table(false);
 
+/// Bytes that indent a line.
+static INDENT_RUN: [bool; 256] = {
+    let mut table = [false; 256];
+    table[b' ' as usize] = true;
+    table[b'\t' as usize] = true;
+    table
+};
+
 const fn radix_table(hex: bool) -> [bool; 256] {
     let mut table = [false; 256];
     let mut i = 0;
@@ -653,6 +661,28 @@ impl<'src> Tokenizer<'src> {
         match bytes.get(start) {
             None => return,
             Some(&first) if !WHITESPACE[first as usize] => return,
+            // Line breaks and the indentation after them, the commonest gap in a file: one
+            // unrolled scan per line, with no newline test on each byte.
+            Some(&first) if first == b'\n' || (first == b'\r' && bytes.get(start + 1) == Some(&b'\n')) => {
+                let mut newline = if first == b'\n' { start } else { start + 1 };
+                let mut lines = 1;
+                loop {
+                    let end = newline + 1 + table_run(&INDENT_RUN, bytes, newline + 1);
+                    match bytes.get(end) {
+                        Some(&b'\n') => newline = end,
+                        Some(&b'\r') if bytes.get(end + 1) == Some(&b'\n') => newline = end + 1,
+                        // A lone `\r`: the general run takes the whole gap.
+                        Some(&b) if WHITESPACE[b as usize] => break,
+                        _ => {
+                            state.position = end;
+                            state.line    += lines;
+                            state.column   = end - newline;
+                            return;
+                        }
+                    }
+                    lines += 1;
+                }
+            }
             Some(&b' ') => match bytes.get(start + 1) {
                 Some(&next) if !WHITESPACE[next as usize] => {
                     state.position = start + 1;

@@ -27,6 +27,8 @@ use crate::Compiler::AST::arena::{
 };
 use crate::Compiler::Core::Tokenizer::{Token, TokenType};
 use crate::Compiler::Core::Tokenizer::token::SectionId;
+use crate::Compiler::Core::Tokenizer::compact::{CompactTokens, Shape};
+use crate::Compiler::Core::Tokenizer::config_token_splitter::CompactConfigSplit;
 use crate::Compiler::Core::SectionParsers::*;
 use crate::Compiler::Core::{OperationalSettings, ErrorHandlingStrategy};
 use crate::Compiler::VersionControl::VersionConstraints;
@@ -39,6 +41,7 @@ const CONCURRENT_PARSING_ENABLED: bool = true;
 #[cfg(target_arch = "wasm32")]
 const CONCURRENT_PARSING_ENABLED: bool = false;
 
+#[derive(Debug)]
 struct SectionData {
     name:     String,
     tokens:   Vec<Token>,
@@ -87,6 +90,9 @@ pub struct GeneralParser<'a> {
     is_advanced_mode:       bool,
     /// See module-level doc comment.
     propagate_error_manager: bool,
+    /// Sections taken from compact tokens, with the token count the full path would
+    /// see.  Set by [`Self::with_compact_tokens`].
+    prepared: Option<(usize, Result<Vec<SectionData>, ParseException>)>,
 }
 
 impl<'a> GeneralParser<'a> {
@@ -180,6 +186,7 @@ impl<'a> GeneralParser<'a> {
 
         Ok(GeneralParser {
             tokens: filtered,
+            prepared: None,
             config_section,
             operational_settings,
             debug_config,
@@ -214,12 +221,20 @@ impl<'a> GeneralParser<'a> {
     /// parallel. The arenas are appended to the document's arena in source order, whichever
     /// thread finished first, and each section is moved with its arena, so the result is the same
     /// on every run.
+    /// Takes the sections straight from compact tokens, building each token once, into its
+    /// section.  Build the parser with no tokens first.
+    pub(crate) fn with_compact_tokens(mut self, compact: &CompactTokens<'_>, split: &CompactConfigSplit) -> Self {
+        self.prepared = Some(sections_from_compact(compact, split));
+        self
+    }
+
     pub fn parse_document(mut self) -> Result<Document, ParseException> {
         let t_total = Instant::now();
+        let token_count = self.prepared.as_ref().map_or(self.tokens.len(), |prepared| prepared.0);
 
         if self.debug_config.is_enabled {
             self.error_manager.log_info_with(|| format!(
-                "Starting parse with {} tokens", self.tokens.len()
+                "Starting parse with {} tokens", token_count
             ));
         }
 
@@ -229,7 +244,7 @@ impl<'a> GeneralParser<'a> {
         // Config section was pre-parsed by ConfigSectionHandler; populate directly.
         script.config = Some(self.config_section.clone());
 
-        if self.tokens.len() <= 1 {
+        if token_count <= 1 {
             if self.debug_config.is_enabled {
                 self.error_manager.log_info("Empty program (only @CONFIG present)");
             }
@@ -237,7 +252,10 @@ impl<'a> GeneralParser<'a> {
         }
 
         let t_extract  = Instant::now();
-        let sections   = self.extract_all_sections()?;
+        let sections   = match self.prepared.take() {
+            Some((_, sections)) => sections?,
+            None => self.extract_all_sections()?,
+        };
         let extract_ms = t_extract.elapsed().as_secs_f64() * 1000.0;
 
         if self.debug_config.is_enabled {
@@ -625,3 +643,169 @@ impl<'a> GeneralParser<'a> {
     }
     #[inline] fn skip_non_meaningful_tokens(&mut self) {}
             }
+
+/// The sections `extract_all_sections` finds in the tokens left after `@CONFIG` and the
+/// comment filter, built straight from compact tokens.  The first value is that token
+/// count.  Every rule here mirrors `extract_section` and `pack_section_tokens`.
+fn sections_from_compact(
+    compact: &CompactTokens<'_>,
+    split: &CompactConfigSplit,
+) -> (usize, Result<Vec<SectionData>, ParseException>) {
+    let shapes = &split.shapes;
+    let rest: Vec<u32> = (0..split.config.start)
+        .chain(split.config.end..shapes.len())
+        .filter(|&i| shapes[i] != Shape::Comment)
+        .map(|i| i as u32)
+        .collect();
+    // The comment filter ends the stream with an EOF if it has none.
+    let added_eof = rest.last().map_or(true, |&i| shapes[i as usize] != Shape::End);
+    let count = rest.len() + usize::from(added_eof);
+    (count, extract_compact(compact, split, &rest, added_eof))
+}
+
+fn extract_compact(
+    compact: &CompactTokens<'_>,
+    split: &CompactConfigSplit,
+    rest: &[u32],
+    added_eof: bool,
+) -> Result<Vec<SectionData>, ParseException> {
+    let shape = |k: usize| split.shapes[rest[k] as usize];
+    let at_end = |k: usize| k >= rest.len() || shape(k) == Shape::End;
+    let build = |k: usize, out: &mut Vec<Token>| compact.push_entry(rest[k] as usize, &split.rich, out);
+    // Where the parser's current token is, for synthesized parentheses.
+    let place = |k: usize| {
+        let mut one = Vec::with_capacity(1);
+        if k < rest.len() {
+            build(k, &mut one);
+        } else if let Some(last) = rest.len().checked_sub(1) {
+            build(last, &mut one);
+        }
+        match one.first() {
+            Some(t) if k >= rest.len() && added_eof => (t.line, t.column + 1),
+            Some(t) => (t.line, t.column),
+            None => (1, 1),
+        }
+    };
+
+    let mut sections = Vec::new();
+    let mut k = 0;
+    while !at_end(k) {
+        let start_pos = k;
+        let mut head = Vec::with_capacity(1);
+        build(k, &mut head);
+        let section_name = match &head[0].token_type {
+            TokenType::SectionDLM        => "DLM",
+            TokenType::SectionEnums      => "ENUMS",
+            TokenType::SectionImports    => "IMPORTS",
+            TokenType::SectionQuickFuncs => "QUICKFUNCS",
+            TokenType::SectionData       => "DATA",
+            TokenType::SectionSecurity   => "SECURITY",
+            TokenType::SectionRaw        => "RAW",
+            TokenType::SectionSchema     => "SCHEMA",
+            other => return Err(ParseException::new(format!(
+                "Expected section keyword, found: {}", other
+            ))),
+        };
+        k += 1;
+        let section_id = SectionId::from_context_str(section_name);
+        let has_open = !at_end(k) && shape(k) == Shape::OpenParen;
+        let first = if has_open { k + 1 } else { k };
+
+        // The section ends at its matching ')', the next section keyword or the end.
+        let mut depth = 1i32;
+        let mut end = first;
+        let mut cut_by_keyword = false;
+        while !at_end(end) && depth > 0 {
+            let s = shape(end);
+            if depth == 1 && matches!(s, Shape::SectionKeyword | Shape::ConfigKeyword) {
+                cut_by_keyword = true;
+                break;
+            }
+            match s {
+                Shape::OpenParen => depth += 1,
+                Shape::CloseParen => depth -= 1,
+                _ => {}
+            }
+            end += 1;
+        }
+
+        let mut tokens = Vec::with_capacity(end - k + 3);
+        if has_open {
+            build(k, &mut tokens);
+        } else {
+            let (line, column) = place(k);
+            tokens.push(Token::new(TokenType::Symbol('('), line, column, section_id));
+        }
+        for j in first..end {
+            build(j, &mut tokens);
+        }
+        if cut_by_keyword {
+            let (line, column) = place(end);
+            tokens.push(Token::new(TokenType::Symbol(')'), line, column, section_id));
+        }
+        let last_line = tokens.last().map(|t| t.line).unwrap_or(1);
+        let last_column = tokens.last().map(|t| t.column + 1).unwrap_or(1);
+        tokens.push(Token::eof(last_line, last_column));
+        sections.push(SectionData { name: section_name.to_string(), tokens, position: start_pos });
+        k = end;
+    }
+    Ok(sections)
+}
+
+#[cfg(test)]
+mod compact_sections_tests {
+    use super::*;
+    use crate::Compiler::Core::Config::ConfigSectionHandler;
+    use crate::Compiler::Core::Tokenizer::config_token_splitter::split_config_compact;
+    use crate::Compiler::Core::Tokenizer::{split_config_tokens, Tokenizer};
+
+    /// The compact path splits off `@CONFIG` and extracts sections exactly as the full
+    /// one does.  Unit tests get stored full tokens from the compact scanner; the raw
+    /// compact entries are exercised by every integration test that loads a file.
+    #[test]
+    fn compact_sections_match_full_sections() {
+        const INPUTS: &[&str] = &[
+            "",
+            "a = 1",
+            "@DATA",
+            "@DATA(",
+            "@DATA( a = 1",
+            "@CONFIG",
+            "@CONFIG(",
+            "@DATA(\n  a = 1\n)",
+            "@DATA())\n@ENUMS( )",
+            "@DATA( a = ((1) )\n@ENUMS( E { A } )",
+            "@DATA( @CONFIG( ) )",
+            "@DATA a = 1\n@ENUMS( E { A } )",
+            "@CONFIG version\n@DATA(\n)",
+            "@CONFIG(\n  x -> 1\n@DATA( a = 1 )",
+            "@CONFIG(\n  version -> \"1.0.0\"\n)\n@DATA(\n  a = 1\n)",
+            "@CONFIG( version -> \"1.0.0\" ) @CONFIG( ) @DATA( )",
+            "// c\n@DATA( // c\n  a = (1 + 2) // c\n) // c",
+            "@ENUMS( E { A = 1 } )\n@QUICKFUNCS( ~f<int>(a<int>) { return a } )\n@DATA( x = f(1) )\n@SECURITY( encryption -> \"none\" )",
+        ];
+        for input in INPUTS {
+            let settings = OperationalSettings::default();
+            let errors = ErrorManager::get_shared_instance();
+            let full = split_config_tokens(Tokenizer::new(input, &settings).tokenize().tokens);
+            let compact = Tokenizer::new(input, &settings).tokenize_compact();
+            let split = split_config_compact(&compact);
+            assert_eq!(format!("{:?}", full.config_tokens), format!("{:?}", split.config_tokens), "config of {input:?}");
+
+            let config = ConfigSectionHandler::new_with_error_manager(None, errors.clone())
+                .process_config_tokens(&split.config_tokens);
+            let mut parser = GeneralParser::new_for_lsp(
+                full.rest_tokens,
+                &config.config_section,
+                &config.operational_settings,
+                errors,
+            )
+            .expect("parser");
+            let count = parser.tokens.len();
+            let expected = parser.extract_all_sections();
+            let (compact_count, got) = sections_from_compact(&compact, &split);
+            assert_eq!(count, compact_count, "token count of {input:?}");
+            assert_eq!(format!("{expected:?}"), format!("{got:?}"), "sections of {input:?}");
+        }
+    }
+}

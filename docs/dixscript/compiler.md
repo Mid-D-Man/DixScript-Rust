@@ -306,6 +306,8 @@ sequence that must not be mistaken for the closer.
 **Decisions:**
 - `split_config_tokens` moves the tokens into the two result vectors (`split_off`) instead of copying them with `to_vec`. Every identifier, string and comment token owns a `String`, so the copy cost one allocation for each of them. The result is the same token for token; `tests/config_token_split.rs` checks it against the cloning algorithm.
 
+`split_config_compact` is the same split over compact tokens: it finds the `@CONFIG` entries by their shape and builds only those.
+
 ### `Compiler/AST/raw.rs`
 
 **What it does:** `RawBlock`, `RawField`, `RawContent` — the AST shape for
@@ -672,6 +674,12 @@ validation in sequence, and returns the arena `Document` (`compile_to_document`)
   `from_ast`: `unpack_document` and `from_document` were measured there and the count did not drop
   beyond run-to-run noise.
 
+Tokens come from `tokenize_compact`. Full tokens are built per section and the compact ones dropped before parsing.
+
+### `Runtime/compactor.rs`
+
+Rebuilds source text from tokens. It needs every token, so it uses `tokenize_compact().to_tokens()`.
+
 ### `Runtime/key_resolver.rs`
 
 **What it does:** Resolves encryption keys for DLM modules at load time.
@@ -712,6 +720,8 @@ token stream, parses it, and assigns the result onto a `Document`, which `parse`
   `schema_section_parser.rs`'s `first_error`.
 - `is_section_keyword_token` now lists `SectionRaw` and `SectionSchema`
   (see Fixes and Problems).
+
+`with_compact_tokens` takes the sections straight from compact tokens: `sections_from_compact` mirrors `extract_section` and `pack_section_tokens` and builds each token once, into its section, sized exactly. The unit test `compact_sections_match_full_sections` compares the two.
 
 ### `Compiler/Core/general_semantics_analyzer.rs`
 
@@ -1597,6 +1607,8 @@ enhanced tree of each, with its parameter defaults) and its enums as a namespace
   on 1.75.
 
 **Tests:** `tests/imports_resolver_document.rs`.
+
+Imported files are tokenized with `tokenize_compact` and parsed the same way as in the loader.
 
 ### `tests/imports_resolver_document.rs`
 
@@ -5728,4 +5740,12 @@ CI "Lexer newline path" #1, time with the path over without: ubuntu-latest 0.90 
 CI "Lexer ablation" #1 (ubuntu-24.04-arm), time with one change removed over the current code, above 1.00 meaning the change helps: eight byte digit read 1.58 (integers), 1.60 (doubles), 1.33 (floats), 0.96 to 1.01 on whole inputs; direct literal route 1.70 (dates), 1.30 (hex colors), 1.11 (hex_heavy); `f` suffix 1.61 (floats), 0.93 (integers); symbol shortcut 1.08 (symbols), 0.94 (operators), 1.01 to 1.03 on whole inputs. All kept.
 
 GitHub gives a runner different hardware from run to run, and ratios against logos move by 10 to 20 percent with it, so compare numbers only within one run.
+
+### The parser reads compact tokens (2026-12-27)
+
+The loader and the imports resolver tokenize with `tokenize_compact`, split `@CONFIG` and extract sections on the compact entries, and build each full `Token` once, into its section's `Vec`. Before, one 72 byte token list for the whole file went through a comment filter and was then copied into growing section lists.
+
+Equivalence: 1,195 inputs (the repository's `.mdix` files and the fuzz set, 960 of them valid UTF-8) gave the same `@CONFIG` tokens, parsed document and parse errors on both paths, checked with a temporary probe. Whole compiles were not used for this: on old and new code alike, some files give different output from run to run (current timestamps, and values that follow `HashMap` order).
+
+On `mdix_files/chemistry_db/elements_database.mdix` with its imports (x86_64 VM, Rust 1.97, LTO off): `compile_to_document` median 30.4 to 28.0 ms warm and 33.5 to 29.7 ms with freed memory returned to the OS (the `MALLOC_` variables); bytes allocated 63.2 to 51.0 MB, allocation count and peak about unchanged. Using `tokenize_compact().to_tokens()` alone gained under 2 percent, within noise.
 

@@ -1,3 +1,7 @@
+// ============================================================================
+// NOTICE: Full documentation, design decisions, and fix history for this file
+// live in docs/dixscript/compiler.md, section "Runtime/compactor.rs"
+// ============================================================================
 //! Utilities for compacting and minifying DixScript files.
 //!
 //! ## Why token-based `minify`?
@@ -382,7 +386,7 @@ impl DixCompactor {
 
         let settings = OperationalSettings::default();
         let tokenizer = Tokenizer::new(content, &settings);
-        let tok_result = tokenizer.tokenize();
+        let tok_result = tokenizer.tokenize_compact().to_tokens();
         let tokens = &tok_result.tokens;
 
         let mut result = String::with_capacity(content.len());

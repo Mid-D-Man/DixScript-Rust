@@ -16,6 +16,7 @@
 //! accurate relative to the original file with no offset arithmetic.
 
 use crate::Compiler::Core::Tokenizer::token::{Token, TokenType};
+use super::compact::{CompactTokens, Shape};
 
 /// Result of splitting a full token stream at the `@CONFIG` boundary.
 pub struct TokenSplitResult {
@@ -119,3 +120,58 @@ pub fn split_config_tokens(tokens: Vec<Token>) -> TokenSplitResult {
 
     TokenSplitResult { config_tokens, rest_tokens }
   }
+
+/// [`split_config_tokens`] over compact tokens.
+pub(crate) struct CompactConfigSplit {
+    /// The `@CONFIG` section's tokens, built.
+    pub config_tokens: Vec<Token>,
+    /// The entries they came from; everything else is the parser's.
+    pub config: std::ops::Range<usize>,
+    /// [`CompactTokens::shapes`], for the section extraction.
+    pub shapes: Vec<Shape>,
+    /// [`CompactTokens::rich_entries`].
+    pub rich: Vec<u32>,
+}
+
+/// Splits off `@CONFIG` as [`split_config_tokens`] does, building only its tokens.
+pub(crate) fn split_config_compact(compact: &CompactTokens<'_>) -> CompactConfigSplit {
+    let shapes = compact.shapes();
+    let rich = compact.rich_entries();
+    let config = config_range(&shapes);
+    let mut config_tokens = Vec::with_capacity(config.len());
+    for index in config.clone() {
+        compact.push_entry(index, &rich, &mut config_tokens);
+    }
+    CompactConfigSplit { config_tokens, config, shapes, rich }
+}
+
+/// The entries `split_config_tokens` moves into `config_tokens`.
+fn config_range(shapes: &[Shape]) -> std::ops::Range<usize> {
+    let Some(start) = shapes.iter().position(|&s| s == Shape::ConfigKeyword) else {
+        return 0..0;
+    };
+    let Some(open) = shapes[start..].iter().position(|&s| s == Shape::OpenParen).map(|i| start + i) else {
+        return start..shapes.len();
+    };
+    let mut depth = 0i32;
+    let mut close = None;
+    for (i, &shape) in shapes.iter().enumerate().skip(open) {
+        match shape {
+            Shape::OpenParen => depth += 1,
+            Shape::CloseParen => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(i);
+                    break;
+                }
+            }
+            Shape::SectionKeyword | Shape::End => break,
+            _ => {}
+        }
+    }
+    let close = close.unwrap_or_else(|| {
+        shapes.iter().rposition(|&s| s != Shape::End).unwrap_or(shapes.len().saturating_sub(1))
+    });
+    start..close + 1
+}
+

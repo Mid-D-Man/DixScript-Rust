@@ -8,7 +8,8 @@ use std::time::SystemTime;
 use std::sync::Mutex;
 use std::collections::HashMap;
 use chrono::Utc;
-use crate::Compiler::Core::Tokenizer::{Tokenizer, split_config_tokens};
+use crate::Compiler::Core::Tokenizer::Tokenizer;
+use crate::Compiler::Core::Tokenizer::config_token_splitter::split_config_compact;
 use crate::Compiler::Core::Config::{ConfigSectionHandler, OperationalSettings};
 #[cfg(feature = "dlm")]
 use crate::Compiler::Core::Config::DebugMode;
@@ -739,10 +740,10 @@ impl DixLoader {
             &initial_settings,
             self.error_manager.clone(),
         );
-        let tok_result = tokenizer.tokenize();
+        let compact = tokenizer.tokenize_compact();
 
         // Stage 2: split @CONFIG tokens from the rest of the stream.
-        let split = split_config_tokens(tok_result.tokens);
+        let split = split_config_compact(&compact);
 
         // Stage 3: process @CONFIG to derive real operational settings.
         //
@@ -791,7 +792,7 @@ impl DixLoader {
         // shape of requirement as the LSP here, just for fuzzing/embedding
         // rather than editor diagnostics, so it gets the same fix.
         let parser = GeneralParser::new_for_lsp(
-            split.rest_tokens,
+            Vec::new(),
             &config_result.config_section,
             &operational_settings,
             self.error_manager.clone(),
@@ -800,6 +801,9 @@ impl DixLoader {
         // The parser returns a `Document` (one arena for every section), which stages 5 to 9
         // read and rewrite. No owned tree is built until a caller of an owned entry point
         // exports the result.
+        let parser = parser.with_compact_tokens(&compact, &split);
+        // The sections hold their own tokens now.
+        drop((compact, split));
         let mut document = parser.parse_document()
             .map_err(|e| format!("Parse failed: {}", e.message()))?;
 

@@ -242,6 +242,8 @@ Breaking release.
 
 ### Performance
 
+- Compiling is faster: the parser reads the compact tokens and builds each section's tokens once (about 8 percent faster on the chemistry database with its imports, 11 percent with cold memory, 20 percent fewer bytes allocated). Output is unchanged.
+
 - Line breaks and indentation are skipped faster: on CI, lexing is 2 to 10 percent faster on x64 Linux and 3 to 6 percent on x64 Windows, and about the same or slightly faster on ARM.
 
 - The compact lexer reads dates and timestamps in less than half the time, `f` floats in 40 percent less, hex colors in about 35 percent less, arithmetic signs in about 20 percent less and hex integers slightly faster; whole files are up to 9 percent faster. All targets.

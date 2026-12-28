@@ -126,6 +126,38 @@ pub struct RawToken {
     pub column: u32,
 }
 
+/// What splitting into config and sections needs to know about one token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shape {
+    Comment,
+    OpenParen,
+    CloseParen,
+    ConfigKeyword,
+    SectionKeyword,
+    End,
+    Other,
+}
+
+/// The [`Shape`] of a full token.
+pub(crate) fn token_shape(token_type: &TokenType) -> Shape {
+    match token_type {
+        TokenType::Comment(_) => Shape::Comment,
+        TokenType::Symbol('(') => Shape::OpenParen,
+        TokenType::Symbol(')') => Shape::CloseParen,
+        TokenType::SectionConfig => Shape::ConfigKeyword,
+        TokenType::SectionDLM
+        | TokenType::SectionEnums
+        | TokenType::SectionImports
+        | TokenType::SectionQuickFuncs
+        | TokenType::SectionData
+        | TokenType::SectionSecurity
+        | TokenType::SectionRaw
+        | TokenType::SectionSchema => Shape::SectionKeyword,
+        TokenType::EndOfFile => Shape::End,
+        _ => Shape::Other,
+    }
+}
+
 /// The result of `Tokenizer::tokenize_compact`.
 pub struct CompactTokens<'src> {
     /// The tokens, in order, ending with a [`RawKind::Eof`] entry.
@@ -236,11 +268,10 @@ impl<'src> CompactTokens<'src> {
         content
     }
 
-    /// Builds the ordinary token stream: what `Tokenizer::tokenize` returns for the same input.
-    pub fn to_tokens(self) -> TokenizationResult {
-        let mut out: Vec<Token> = Vec::with_capacity(self.tokens.len());
-        let mut rich = self.rich.iter();
-        for t in &self.tokens {
+    /// Appends the token of `t` to `out`; `rich` yields the stored tokens of the
+    /// [`RawKind::Rich`] entries from `t` on.
+    #[inline]
+    fn push_token(&self, t: &RawToken, rich: &mut std::slice::Iter<'_, Token>, out: &mut Vec<Token>) {
             let (line, column) = (t.line as usize, t.column as usize);
             let (start, end)   = (t.start as usize, t.end as usize);
             // Each arm pushes its own token. One shared push after the match makes every arm build
@@ -301,6 +332,55 @@ impl<'src> CompactTokens<'src> {
                 RawKind::Rich => out.push(rich.next().expect("one stored token per Rich entry").clone()),
                 RawKind::Eof  => emit!(TokenType::EndOfFile),
             }
+    }
+
+    /// One [`Shape`] per entry, for splitting into sections without building tokens.
+    pub(crate) fn shapes(&self) -> Vec<Shape> {
+        let mut rich = self.rich.iter();
+        self.tokens
+            .iter()
+            .map(|t| match t.kind {
+                RawKind::Comment => Shape::Comment,
+                RawKind::Symbol => match self.input[t.start as usize] {
+                    b'(' => Shape::OpenParen,
+                    b')' => Shape::CloseParen,
+                    _ => Shape::Other,
+                },
+                RawKind::Section => token_shape(&section_token_type(t.section)),
+                RawKind::Eof => Shape::End,
+                RawKind::Rich => token_shape(&rich.next().expect("one stored token per Rich entry").token_type),
+                _ => Shape::Other,
+            })
+            .collect()
+    }
+
+    /// The indices of the [`RawKind::Rich`] entries, usually none.
+    pub(crate) fn rich_entries(&self) -> Vec<u32> {
+        if self.rich.is_empty() {
+            return Vec::new();
+        }
+        (0..self.tokens.len()).filter(|&i| self.tokens[i].kind == RawKind::Rich).map(|i| i as u32).collect()
+    }
+
+    /// Appends the token of entry `index` to `out`, exactly as [`Self::to_tokens`] builds it.
+    pub(crate) fn push_entry(&self, index: usize, rich_entries: &[u32], out: &mut Vec<Token>) {
+        let t = &self.tokens[index];
+        let mut rich = match t.kind {
+            RawKind::Rich => {
+                let at = rich_entries.binary_search(&(index as u32)).expect("every Rich entry is listed");
+                self.rich[at..].iter()
+            }
+            _ => self.rich[..0].iter(),
+        };
+        self.push_token(t, &mut rich, out);
+    }
+
+    /// Builds the ordinary token stream: what `Tokenizer::tokenize` returns for the same input.
+    pub fn to_tokens(self) -> TokenizationResult {
+        let mut out: Vec<Token> = Vec::with_capacity(self.tokens.len());
+        let mut rich = self.rich.iter();
+        for t in &self.tokens {
+            self.push_token(t, &mut rich, &mut out);
         }
         TokenizationResult {
             tokens: out,

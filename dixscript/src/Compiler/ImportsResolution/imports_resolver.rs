@@ -24,7 +24,8 @@ use crate::Compiler::Core::{
     GeneralSemanticAnalyzer,
     OperationalSettings,
 };
-use crate::Compiler::Core::Tokenizer::{Tokenizer, split_config_tokens};
+use crate::Compiler::Core::Tokenizer::Tokenizer;
+use crate::Compiler::Core::Tokenizer::config_token_splitter::split_config_compact;
 use crate::Compiler::Utilities::{FunctionSignature, ParameterInfo, QuickFunctionInfo, SymbolTable};
 use crate::Compiler::Utilities::symbol_table::ImportedNamespace;
 use crate::ErrorManager::{DebugConfig, ErrorManager, ImportsResolutionErrorType};
@@ -572,9 +573,9 @@ impl<'a> ImportsResolver<'a> {
             &tokenizer_settings,
             self.error_manager.clone(),
         );
-        let token_result = tokenizer.tokenize();
+        let compact = tokenizer.tokenize_compact();
 
-        if token_result.tokens.is_empty() {
+        if compact.tokens.is_empty() {
             self.error_manager.add_imports_resolution_error(
                 ImportsResolutionErrorType::ParseError,
                 "Tokenization produced no tokens".to_string(),
@@ -587,7 +588,7 @@ impl<'a> ImportsResolver<'a> {
         }
 
         // ── Split @CONFIG from the rest ───────────────────────────────────────
-        let split = split_config_tokens(token_result.tokens);
+        let split = split_config_compact(&compact);
 
         let config_result = {
             let mut handler = ConfigSectionHandler::new_with_error_manager(
@@ -614,7 +615,7 @@ impl<'a> ImportsResolver<'a> {
 
         // ── Parse rest_tokens ─────────────────────────────────────────────────
         let general_parser = GeneralParser::new(
-            split.rest_tokens,
+            Vec::new(),
             &config_result.config_section,
             &import_settings,
         )
@@ -630,6 +631,9 @@ impl<'a> ImportsResolver<'a> {
             format!("Failed to create parser: {}", e)
         })?;
 
+        let general_parser = general_parser.with_compact_tokens(&compact, &split);
+        // The sections hold their own tokens now.
+        drop((compact, split));
         let document = general_parser.parse_document().map_err(|e| {
             let parse_errors = self.error_manager.get_parse_errors();
             if let Some(first) = parse_errors.first() {

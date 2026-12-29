@@ -23,7 +23,7 @@
 
 use crate::Compiler::AST::*;
 use crate::Compiler::AST::arena::{
-    Arena, DocData, DocQuickFuncs, DocRawBlock, DocSchema, DocSecurity, Document,
+    Arena, ArenaOffsets, DocData, DocQuickFuncs, DocRawBlock, DocSchema, DocSecurity, Document,
 };
 use crate::Compiler::Core::Tokenizer::{Token, TokenType};
 use crate::Compiler::Core::Tokenizer::token::SectionId;
@@ -60,17 +60,39 @@ enum ParsedSection {
     DLM(Option<DLMSection>),
     Enums(Option<EnumsSection>),
     Imports(Option<ImportsSection>),
-    /// The sections that hold values come back with the arena they were built in.
-    QuickFuncs(Option<(DocQuickFuncs, Arena)>),
-    Data(Option<(DocData, Arena)>),
-    Security(Option<(DocSecurity, Arena)>),
+    /// The sections that hold values name nodes in the arena the parse was given.
+    QuickFuncs(Option<DocQuickFuncs>),
+    Data(Option<DocData>),
+    Security(Option<DocSecurity>),
     /// Not a singleton like every other variant: one `parse_section_inner` call handles exactly
     /// one `@RAW(...)` occurrence, and `assign_section_to_document` appends it to `raw` rather
     /// than overwriting, so multiple `@RAW` blocks in one file each land correctly instead of the
     /// last one clobbering the others.
-    Raw(Option<(DocRawBlock, Arena)>),
+    Raw(Option<DocRawBlock>),
     /// `@SCHEMA` is a singleton, so a plain overwrite in `assign_section_to_document` is right.
-    Schema(Option<(DocSchema, Arena)>),
+    Schema(Option<DocSchema>),
+}
+
+impl ParsedSection {
+    /// Moves the ids of a section whose arena has been appended to another one.
+    fn shifted(self, offsets: ArenaOffsets) -> Self {
+        match self {
+            ParsedSection::DLM(section) => ParsedSection::DLM(section),
+            ParsedSection::Enums(section) => ParsedSection::Enums(section),
+            ParsedSection::Imports(section) => ParsedSection::Imports(section),
+            ParsedSection::QuickFuncs(section) => {
+                ParsedSection::QuickFuncs(section.map(|s| s.shifted(offsets)))
+            }
+            ParsedSection::Data(section) => ParsedSection::Data(section.map(|s| s.shifted(offsets))),
+            ParsedSection::Security(section) => {
+                ParsedSection::Security(section.map(|s| s.shifted(offsets)))
+            }
+            ParsedSection::Raw(block) => ParsedSection::Raw(block.map(|b| b.shifted(offsets))),
+            ParsedSection::Schema(section) => {
+                ParsedSection::Schema(section.map(|s| s.shifted(offsets)))
+            }
+        }
+    }
 }
 
 pub struct GeneralParser<'a> {
@@ -214,13 +236,6 @@ impl<'a> GeneralParser<'a> {
         Ok(self.parse_document()?.export())
     }
 
-    /// Parses the file and returns it as a [`Document`]: one arena that holds every value,
-    /// expression and statement, and the sections that point into it.
-    ///
-    /// Each section parser builds into an arena of its own, so the sections can be parsed in
-    /// parallel. The arenas are appended to the document's arena in source order, whichever
-    /// thread finished first, and each section is moved with its arena, so the result is the same
-    /// on every run.
     /// Takes the sections straight from compact tokens, building each token once, into its
     /// section.  Build the parser with no tokens first.
     pub(crate) fn with_compact_tokens(mut self, compact: &CompactTokens<'_>, split: &CompactConfigSplit) -> Self {
@@ -228,6 +243,13 @@ impl<'a> GeneralParser<'a> {
         self
     }
 
+    /// Parses the file and returns it as a [`Document`]: one arena that holds every value,
+    /// expression and statement, and the sections that point into it.
+    ///
+    /// Sections parsed one after another build straight into the document's arena. Sections
+    /// parsed in parallel each build into an arena of their own; those arenas are appended to
+    /// the document's arena in source order, whichever thread finished first, and each section is
+    /// moved with its arena. Either way the result is the same on every run.
     pub fn parse_document(mut self) -> Result<Document, ParseException> {
         let t_total = Instant::now();
         let token_count = self.prepared.as_ref().map_or(self.tokens.len(), |prepared| prepared.0);
@@ -400,17 +422,21 @@ impl<'a> GeneralParser<'a> {
         #[cfg(all(not(target_arch = "wasm32"), feature = "rayon-support"))]
         {
             use rayon::prelude::*;
-            let results: Vec<(String, Result<ParsedSection, ParseException>)> = sections
+            let results: Vec<(String, Arena, Result<ParsedSection, ParseException>)> = sections
                 .into_par_iter()
                 .map(|section| {
-                    let result = self.parse_section_inner(&section);
-                    (section.name, result)
+                    let mut arena = Arena::new();
+                    let result = self.parse_section_inner(&section, &mut arena);
+                    (section.name, arena, result)
                 })
                 .collect();
-            for (name, result) in results {
+            for (name, arena, result) in results {
                 match result {
-                    Ok(parsed) => self.assign_section_to_document(parsed, script),
-                    Err(e)     => self.handle_section_error(&name, e)?,
+                    Ok(parsed) => {
+                        let offsets = script.arena.append_owned(arena);
+                        self.assign_section_to_document(parsed.shifted(offsets), script);
+                    }
+                    Err(e) => self.handle_section_error(&name, e)?,
                 }
             }
             Ok(())
@@ -419,9 +445,14 @@ impl<'a> GeneralParser<'a> {
         self.parse_sections_sequential(sections, script)
     }
 
+    /// Parses one section, adding its nodes to `arena`.
+    ///
+    /// The section parser borrows `arena` for the length of the parse, so the ids it issues are
+    /// final ids of that arena. A section that yields nothing leaves no nodes behind.
     fn parse_section_inner(
         &self,
         section: &SectionData,
+        arena: &mut Arena,
     ) -> Result<ParsedSection, ParseException> {
         if !self.is_section_allowed(&section.name) {
             return Err(ParseException::new(format!(
@@ -452,33 +483,42 @@ impl<'a> GeneralParser<'a> {
             };
         }
 
+        macro_rules! parse_into_arena {
+            ($parser:ident) => {{
+                let mark = arena.mark();
+                $parser.swap_arena(arena);
+                let parsed = $parser.parse_section_doc();
+                $parser.swap_arena(arena);
+                if parsed.is_none() {
+                    arena.truncate(mark);
+                }
+                parsed
+            }};
+        }
+
         let result = match section.name.as_str() {
             "DLM"        => Ok(ParsedSection::DLM(make_section_parser!(DlmSectionParser).parse_section())),
             "ENUMS"      => Ok(ParsedSection::Enums(make_section_parser!(EnumsSectionParser).parse_section())),
             "IMPORTS"    => Ok(ParsedSection::Imports(make_section_parser!(ImportsSectionParser).parse_section())),
             "QUICKFUNCS" => {
                 let mut parser = make_section_parser!(QuickFuncsSectionParser);
-                let section = parser.parse_section_doc();
-                Ok(ParsedSection::QuickFuncs(section.map(|s| (s, parser.into_arena()))))
+                Ok(ParsedSection::QuickFuncs(parse_into_arena!(parser)))
             }
             "DATA"       => {
                 let mut parser = make_section_parser!(DataSectionParser);
-                let section = parser.parse_section_doc();
-                Ok(ParsedSection::Data(section.map(|s| (s, parser.into_arena()))))
+                Ok(ParsedSection::Data(parse_into_arena!(parser)))
             }
             "SECURITY"   => {
                 let mut parser = make_section_parser!(SecuritySectionParser);
-                let section = parser.parse_section_doc();
-                Ok(ParsedSection::Security(section.map(|s| (s, parser.into_arena()))))
+                Ok(ParsedSection::Security(parse_into_arena!(parser)))
             }
             "RAW"        => {
                 let mut parser = make_section_parser!(RawSectionParser);
-                let section = parser.parse_section_doc();
-                Ok(ParsedSection::Raw(section.map(|s| (s, parser.into_arena()))))
+                Ok(ParsedSection::Raw(parse_into_arena!(parser)))
             }
             "SCHEMA"     => {
                 let mut schema_parser = make_section_parser!(SchemaSectionParser);
-                let block = schema_parser.parse_section_doc();
+                let block = parse_into_arena!(schema_parser);
                 // A malformed @SCHEMA must not silently vanish: an absent
                 // schema means NO validation, so a typo would quietly switch
                 // checking off for the whole file. Under Halt, refuse.
@@ -488,7 +528,7 @@ impl<'a> GeneralParser<'a> {
                     {
                         Err(ParseException::new(format!("@SCHEMA is malformed: {}", msg)))
                     }
-                    _ => Ok(ParsedSection::Schema(block.map(|b| (b, schema_parser.into_arena())))),
+                    _ => Ok(ParsedSection::Schema(block)),
                 }
             }
             _ => Err(ParseException::new(format!("Unknown section: @{}", section.name))),
@@ -509,38 +549,24 @@ impl<'a> GeneralParser<'a> {
         section: &SectionData,
         script:  &mut Document,
     ) -> Result<(), ParseException> {
-        match self.parse_section_inner(section) {
+        match self.parse_section_inner(section, &mut script.arena) {
             Ok(parsed) => { self.assign_section_to_document(parsed, script); Ok(()) }
             Err(e)     => self.handle_section_error(&section.name, e),
         }
     }
 
+    /// Puts a parsed section in the document. Its ids must already name nodes of the document's
+    /// arena.
     fn assign_section_to_document(&self, parsed: ParsedSection, document: &mut Document) {
         match parsed {
-            ParsedSection::DLM(r)     => document.dlm     = r,
-            ParsedSection::Enums(r)   => document.enums   = r,
-            ParsedSection::Imports(r) => document.imports = r,
-            ParsedSection::QuickFuncs(r) => {
-                document.quick_functions =
-                    r.map(|(section, arena)| section.shifted(document.arena.append(&arena)));
-            }
-            ParsedSection::Data(r) => {
-                document.data = r.map(|(section, arena)| section.shifted(document.arena.append(&arena)));
-            }
-            ParsedSection::Security(r) => {
-                document.security =
-                    r.map(|(section, arena)| section.shifted(document.arena.append(&arena)));
-            }
-            ParsedSection::Raw(r) => {
-                if let Some((block, arena)) = r {
-                    let offsets = document.arena.append(&arena);
-                    document.raw.push(block.shifted(offsets));
-                }
-            }
-            ParsedSection::Schema(r) => {
-                document.schema =
-                    r.map(|(section, arena)| section.shifted(document.arena.append(&arena)));
-            }
+            ParsedSection::DLM(r)        => document.dlm             = r,
+            ParsedSection::Enums(r)      => document.enums           = r,
+            ParsedSection::Imports(r)    => document.imports         = r,
+            ParsedSection::QuickFuncs(r) => document.quick_functions = r,
+            ParsedSection::Data(r)       => document.data            = r,
+            ParsedSection::Security(r)   => document.security        = r,
+            ParsedSection::Raw(r)        => document.raw.extend(r),
+            ParsedSection::Schema(r)     => document.schema          = r,
         }
     }
 

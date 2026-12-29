@@ -134,6 +134,12 @@ pub fn new_with_error_manager(
         scratch_props: Vec::new(),
     }
 }
+    /// Exchanges the arena this parser builds into with `arena`. The general parser lends
+    /// the document's arena for the length of a parse and takes it back afterwards.
+    pub(crate) fn swap_arena(&mut self, arena: &mut Arena) {
+        std::mem::swap(&mut self.arena, arena);
+    }
+
     /// Consumes the parser and returns its arena, which holds every node of the section
     /// that [`parse_section_doc`](Self::parse_section_doc) returned.
     pub fn into_arena(self) -> Arena {
@@ -993,7 +999,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         Some(self.arena.alloc_value(node))
     }
 
-    fn parse_complex_property_value(&mut self, current_token: &Token, pos: Position) -> Option<ValueId> {
+    fn parse_complex_property_value(&mut self, current_token: &'a Token, pos: Position) -> Option<ValueId> {
         // Keyword literals: null, true, false.
         // kw is &&'static str here; *kw gives &'static str for direct comparison.
         if let TokenType::Keyword(kw) = &current_token.token_type {
@@ -1038,8 +1044,8 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         }
 
         if let TokenType::Identifier(id) = &current_token.token_type {
-            let identifier_name = id.to_string();
-            return self.parse_identifier_value(&identifier_name, pos);
+            let identifier_name: &'a str = id.as_str();
+            return self.parse_identifier_value(identifier_name, pos);
         }
 
         if self.debug_config.is_enabled {
@@ -1059,9 +1065,8 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
             ));
         }
 
-        let pattern = IdentifierPatternAnalyzer::analyze_data_pattern(
+        let pattern = IdentifierPatternAnalyzer::classify_data_pattern(
             identifier,
-            pos,
             self.tokens,
             self.position,
             Some(&self.error_manager),
@@ -1087,13 +1092,13 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
                     self.error_manager.log_info_with(|| format!(
                         "Detected local enum access: {}.{}",
                         identifier,
-                        pattern.second_part.as_deref().unwrap_or("?")
+                        pattern.second_part.unwrap_or("?")
                     ));
                 }
                 self.advance();
                 self.advance();
                                 let enum_name = self.arena.alloc_str(identifier);
-                let value = self.arena.alloc_str(&pattern.second_part.unwrap());
+                let value = self.arena.alloc_str(pattern.second_part.unwrap());
                 Some(self.arena.alloc_value(ValueNode::EnumValue { enum_name, value, position: pos }))
             }
             IdentifierPatternType::ImportedFunctionCall => {
@@ -1101,21 +1106,21 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
                     self.error_manager.log_info_with(|| format!(
                         "Detected imported function call: {}.{}()",
                         identifier,
-                        pattern.second_part.as_deref().unwrap_or("?")
+                        pattern.second_part.unwrap_or("?")
                     ));
                 }
                 self.advance();
                 let func_name = pattern.second_part.unwrap();
                 self.advance();
-                self.parse_imported_function_call(identifier, &func_name, pos)
+                self.parse_imported_function_call(identifier, func_name, pos)
             }
             IdentifierPatternType::ImportedEnumAccess => {
                 if self.debug_config.is_verbose {
                     self.error_manager.log_info_with(|| format!(
                         "Detected imported enum access: {}.{}.{}",
                         identifier,
-                        pattern.second_part.as_deref().unwrap_or("?"),
-                        pattern.third_part.as_deref().unwrap_or("?")
+                        pattern.second_part.unwrap_or("?"),
+                        pattern.third_part.unwrap_or("?")
                     ));
                 }
                 self.advance();
@@ -1123,10 +1128,10 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
                 self.advance();
                 let enum_value = pattern.third_part.unwrap();
                 self.advance();
-                                let enum_name = self
+                let enum_name = self
                     .arena
-                    .alloc_str(&format!("{}.{}", identifier, pattern.second_part.unwrap()));
-                let value = self.arena.alloc_str(&enum_value);
+                    .alloc_str(&[identifier, ".", pattern.second_part.unwrap()].concat());
+                let value = self.arena.alloc_str(enum_value);
                 Some(self.arena.alloc_value(ValueNode::EnumValue { enum_name, value, position: pos }))
             }
             IdentifierPatternType::TableOrGroupSyntax => {
@@ -1334,7 +1339,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         pos: Position,
         base: usize,
     ) -> Option<ValueId> {
-        let qualified_name = format!("{}.{}", namespace_name, function_name);
+        let qualified_name = [namespace_name, ".", function_name].concat();
 
         if self.debug_config.is_verbose {
             self.error_manager
@@ -1616,10 +1621,9 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         }
 
         if let TokenType::Identifier(id) = &current_token.token_type {
-            let identifier_name = id.to_string();
-            let pattern = IdentifierPatternAnalyzer::analyze_data_pattern(
-                &identifier_name,
-                expr_pos,
+            let identifier_name: &'a str = id.as_str();
+            let pattern = IdentifierPatternAnalyzer::classify_data_pattern(
+                identifier_name,
                 self.tokens,
                 self.position,
                 Some(&self.error_manager),
@@ -1628,13 +1632,13 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
             return match pattern.pattern_type {
                 IdentifierPatternType::LocalFunctionCall => {
-                    self.parse_function_call_expression(&identifier_name, expr_pos)
+                    self.parse_function_call_expression(identifier_name, expr_pos)
                 }
                 IdentifierPatternType::LocalEnumAccess => {
                     self.advance();
                     self.advance();
-                    let enum_name = self.arena.alloc_str(&identifier_name);
-                    let value = self.arena.alloc_str(&pattern.second_part.unwrap());
+                    let enum_name = self.arena.alloc_str(identifier_name);
+                    let value = self.arena.alloc_str(pattern.second_part.unwrap());
                     Some(self.arena.alloc_expr(ExprNode::EnumAccess {
                         namespace_name: None,
                         enum_name,
@@ -1647,8 +1651,8 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
                     let func_name = pattern.second_part.unwrap();
                     self.advance();
                     self.parse_imported_function_call_expression(
-                        &identifier_name,
-                        &func_name,
+                        identifier_name,
+                        func_name,
                         expr_pos,
                     )
                 }
@@ -1659,9 +1663,9 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
                     self.advance();
                     let enum_value = pattern.third_part.unwrap();
                     self.advance();
-                    let namespace_name = Some(self.arena.alloc_str(&identifier_name));
-                    let enum_name = self.arena.alloc_str(&enum_name);
-                    let value = self.arena.alloc_str(&enum_value);
+                    let namespace_name = Some(self.arena.alloc_str(identifier_name));
+                    let enum_name = self.arena.alloc_str(enum_name);
+                    let value = self.arena.alloc_str(enum_value);
                     Some(self.arena.alloc_expr(ExprNode::EnumAccess {
                         namespace_name,
                         enum_name,
@@ -1670,7 +1674,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
                     }))
                 }
                 _ => {
-                    let name = self.arena.alloc_str(&identifier_name);
+                    let name = self.arena.alloc_str(identifier_name);
                     Some(self.arena.alloc_expr(ExprNode::Identifier { name, position: expr_pos }))
                 }
             };
@@ -1843,7 +1847,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         pos: Position,
         base: usize,
     ) -> Option<ExprId> {
-        let qualified_name = format!("{}.{}", namespace_name, function_name);
+        let qualified_name = [namespace_name, ".", function_name].concat();
 
         if self.debug_config.is_verbose {
             self.error_manager.log_info_with(|| format!(
@@ -1969,11 +1973,10 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
         let item_pos = Position::from_token(self.current());
 
         if let TokenType::Identifier(func_id) = &self.current().token_type {
-            let function_name = func_id.to_string();
+            let function_name: &'a str = func_id.as_str();
 
-            let pattern = IdentifierPatternAnalyzer::analyze_data_pattern(
-                &function_name,
-                item_pos,
+            let pattern = IdentifierPatternAnalyzer::classify_data_pattern(
+                function_name,
                 self.tokens,
                 self.position,
                 Some(&self.error_manager),
@@ -1987,7 +1990,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
                     ));
                 }
                 self.advance();
-                let func_call = self.parse_quick_func_call(&function_name, item_pos, false);
+                let func_call = self.parse_quick_func_call(function_name, item_pos, false);
                 if func_call.is_none() && self.should_halt_section() {
                     return None;
                 }
@@ -1999,7 +2002,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
                     self.error_manager.log_info_with(|| format!(
                         "Imported function call in array: {}.{}()",
                         function_name,
-                        pattern.second_part.as_deref().unwrap_or("?")
+                        pattern.second_part.unwrap_or("?")
                     ));
                 }
                 self.advance();
@@ -2007,7 +2010,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
                 let func_name = pattern.second_part.unwrap();
                 self.advance();
                 let imported_call =
-                    self.parse_imported_function_call(&function_name, &func_name, item_pos);
+                    self.parse_imported_function_call(function_name, func_name, item_pos);
                 if imported_call.is_none() && self.should_halt_section() {
                     return None;
                 }
@@ -2016,7 +2019,7 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
 
             if pattern.pattern_type == IdentifierPatternType::SimpleIdentifier {
                 self.advance();
-                                let value = self.arena.alloc_str(&function_name);
+                                let value = self.arena.alloc_str(function_name);
                 return Some(self.arena.alloc_value(ValueNode::Identifier { value, position: item_pos }));
             }
 
@@ -2025,15 +2028,15 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
                     self.error_manager.log_info_with(|| format!(
                         "Enum access in array: {}.{}",
                         function_name,
-                        pattern.second_part.as_deref().unwrap_or("?")
+                        pattern.second_part.unwrap_or("?")
                     ));
                 }
                 self.advance();
                 self.advance();
                 let enum_value = pattern.second_part.unwrap();
                 self.advance();
-                                let enum_name = self.arena.alloc_str(&function_name);
-                let value = self.arena.alloc_str(&enum_value);
+                                let enum_name = self.arena.alloc_str(function_name);
+                let value = self.arena.alloc_str(enum_value);
                 return Some(self.arena.alloc_value(ValueNode::EnumValue {
                     enum_name,
                     value,

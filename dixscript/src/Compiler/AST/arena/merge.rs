@@ -34,7 +34,7 @@ fn add(base: u32, offset: u32) -> u32 {
 /// `shifted` method of each `Doc*` section applies it to a whole section. An id or span that was
 /// issued by the arena that was appended to does not move and must not be passed to these
 /// methods.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ArenaOffsets {
     values: u32,
     exprs: u32,
@@ -167,19 +167,7 @@ impl Arena {
     /// assert_eq!(b.export(&first).to_string(), section(2).to_string());
     /// ```
     pub fn append(&mut self, other: &Arena) -> ArenaOffsets {
-        let offsets = ArenaOffsets {
-            values: to_u32(self.values.len()),
-            exprs: to_u32(self.exprs.len()),
-            stmts: to_u32(self.stmts.len()),
-            props: to_u32(self.props.len()),
-            cases: to_u32(self.cases.len()),
-            unknowns: to_u32(self.unknowns.len()),
-            value_lists: to_u32(self.value_lists.len()),
-            expr_lists: to_u32(self.expr_lists.len()),
-            stmt_lists: to_u32(self.stmt_lists.len()),
-            str_lists: to_u32(self.str_lists.len()),
-            text: to_u32(self.text.len()),
-        };
+        let offsets = self.mark();
 
         self.values.extend(other.values.iter().map(|node| node.shifted(offsets)));
         self.exprs.extend(other.exprs.iter().map(|node| node.shifted(offsets)));
@@ -194,6 +182,88 @@ impl Arena {
         self.text.push_str(&other.text);
 
         offsets
+    }
+
+    /// [`append`](Self::append) for an arena that is not needed afterwards: an empty arena takes
+    /// `other`'s stores as they are, so nothing is copied and every id keeps its value.
+    pub(crate) fn append_owned(&mut self, other: Arena) -> ArenaOffsets {
+        if self.mark() == ArenaOffsets::default() {
+            *self = other;
+            ArenaOffsets::default()
+        } else {
+            self.append(&other)
+        }
+    }
+
+    /// Where every store ends now, to give back to [`truncate`](Self::truncate).
+    pub(crate) fn mark(&self) -> ArenaOffsets {
+        ArenaOffsets {
+            values: to_u32(self.values.len()),
+            exprs: to_u32(self.exprs.len()),
+            stmts: to_u32(self.stmts.len()),
+            props: to_u32(self.props.len()),
+            cases: to_u32(self.cases.len()),
+            unknowns: to_u32(self.unknowns.len()),
+            value_lists: to_u32(self.value_lists.len()),
+            expr_lists: to_u32(self.expr_lists.len()),
+            stmt_lists: to_u32(self.stmt_lists.len()),
+            str_lists: to_u32(self.str_lists.len()),
+            text: to_u32(self.text.len()),
+        }
+    }
+
+    /// Drops everything added since `mark` was taken. Ids issued before it stay valid.
+    pub(crate) fn truncate(&mut self, mark: ArenaOffsets) {
+        self.values.truncate(mark.values as usize);
+        self.exprs.truncate(mark.exprs as usize);
+        self.stmts.truncate(mark.stmts as usize);
+        self.props.truncate(mark.props as usize);
+        self.cases.truncate(mark.cases as usize);
+        self.unknowns.truncate(mark.unknowns as usize);
+        self.value_lists.truncate(mark.value_lists as usize);
+        self.expr_lists.truncate(mark.expr_lists as usize);
+        self.stmt_lists.truncate(mark.stmt_lists as usize);
+        self.str_lists.truncate(mark.str_lists as usize);
+        self.text.truncate(mark.text as usize);
+    }
+}
+
+#[cfg(test)]
+mod owned_append_tests {
+    use super::*;
+    use crate::Compiler::AST::{DataEntry, DataSection, Position, Value};
+
+    fn section(text: &str) -> DataSection {
+        DataSection::new(
+            vec![DataEntry::SimpleProperty {
+                name: "n".to_string(),
+                data_type: None,
+                value: Value::String { value: text.to_string(), position: Position::new(2, 5) },
+                position: Position::new(2, 1),
+            }],
+            Position::new(1, 1),
+        )
+    }
+
+    #[test]
+    fn an_empty_arena_takes_the_other_one_without_moving_ids() {
+        let mut other = Arena::new();
+        let data = DocData::from_owned(&mut other, &section("moved"));
+        let mut target = Arena::new();
+        let offsets = target.append_owned(other);
+        assert_eq!(offsets, ArenaOffsets::default());
+        assert_eq!(data.shifted(offsets).export(&target).to_string(), section("moved").to_string());
+    }
+
+    #[test]
+    fn truncate_drops_only_what_came_after_the_mark() {
+        let mut arena = Arena::new();
+        let first = DocData::from_owned(&mut arena, &section("kept"));
+        let mark = arena.mark();
+        DocData::from_owned(&mut arena, &section("dropped"));
+        arena.truncate(mark);
+        assert_eq!(arena.mark(), mark);
+        assert_eq!(first.export(&arena).to_string(), section("kept").to_string());
     }
 }
 

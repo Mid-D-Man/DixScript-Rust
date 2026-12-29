@@ -337,6 +337,82 @@ impl Token {
             _ => self.token_type.to_string(),
         }
     }
+
+    /// Same answer as `self.get_token_value().trim().is_empty()`, without building the
+    /// string for the token kinds that parsers meet while skipping blank tokens.
+    pub(crate) fn has_blank_value(&self) -> bool {
+        match &self.token_type {
+            TokenType::Keyword(s)
+            | TokenType::ArithmeticOp(s)
+            | TokenType::ArithmeticAssignOp(s)
+            | TokenType::ComparisonOp(s)
+            | TokenType::LogicalOp(s)
+            | TokenType::BitwiseOp(s) => s.trim().is_empty(),
+            TokenType::Identifier(s) => s.trim().is_empty(),
+            TokenType::Symbol(c) => c.is_whitespace(),
+            TokenType::Integer(_)
+            | TokenType::Long(_)
+            | TokenType::Float(_)
+            | TokenType::Double(_)
+            | TokenType::ScientificNotation(_)
+            | TokenType::Bool(_)
+            | TokenType::DoubleColon
+            | TokenType::Arrow
+            | TokenType::SwitchCase
+            | TokenType::BlobConstructor(_)
+            | TokenType::TupleConstructor(_)
+            | TokenType::RegexConstructor(_)
+            | TokenType::EndOfFile => false,
+            _ => self.get_token_value().trim().is_empty(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod blank_value_tests {
+    use super::*;
+
+    #[test]
+    fn has_blank_value_matches_get_token_value() {
+        let kinds = vec![
+            TokenType::Keyword("return"),
+            TokenType::ArithmeticOp("+"),
+            TokenType::ComparisonOp("=="),
+            TokenType::Identifier("name".into()),
+            TokenType::Identifier("".into()),
+            TokenType::Identifier("  ".into()),
+            TokenType::Symbol(' '),
+            TokenType::Symbol('\n'),
+            TokenType::Symbol('('),
+            TokenType::Integer(0),
+            TokenType::Long(1),
+            TokenType::Float(1.5),
+            TokenType::Double(2.5),
+            TokenType::ScientificNotation(1e9),
+            TokenType::Bool(true),
+            TokenType::HexColor(String::new()),
+            TokenType::Date("2025-01-01".to_string()),
+            TokenType::Timestamp(" ".to_string()),
+            TokenType::DoubleColon,
+            TokenType::Arrow,
+            TokenType::SwitchCase,
+            TokenType::BlobConstructor(String::new()),
+            TokenType::TupleConstructor(String::new()),
+            TokenType::RegexConstructor(String::new()),
+            TokenType::Error(String::new()),
+            TokenType::SectionData,
+            TokenType::EndOfFile,
+        ];
+        for token_type in kinds {
+            let token = Token { token_type, line: 1, column: 1, section: SectionId::None };
+            assert_eq!(
+                token.has_blank_value(),
+                token.get_token_value().trim().is_empty(),
+                "{:?}",
+                token.token_type
+            );
+        }
+    }
 }
 
 impl fmt::Display for Token {

@@ -439,6 +439,10 @@ Breaking release.
   22 percent faster on arm64 Neoverse-N2 and 20 percent on x64 EPYC 9V45 (median), `logos` flat.
 ### Changed
 
+- **The parser does less formatting and copying.** Sections parsed in order build straight into the
+  document's arena instead of being copied into it, debug messages in the identifier analyzer are
+  formatted only when they are written, and skipping blank tokens no longer builds a string for each
+  one. Output is unchanged.
 - **The loader keeps its `Document` to the end of the pipeline.** Stage 6 stores the enhanced
   `@QUICKFUNCS` section back into it, stage 7 resolves `@DATA` in it and merges the imported enums into
   its `@ENUMS` (`with_document_product`), and stages 8 and 9 (numeric-array homogenization and the

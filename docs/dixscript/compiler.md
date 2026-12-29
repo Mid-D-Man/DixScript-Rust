@@ -695,11 +695,10 @@ token stream, parses it, and assigns the result onto a `Document`, which `parse`
 
 **Decisions:**
 - **`parse_document` is the real parse, and `parse` is a wrapper.** `parse_document` returns a
-  `Document`: one arena plus the sections. The sections are parsed in parallel, so each section
-  parser builds into its own arena (`parse_section_doc`, then `into_arena`), and the result of each
-  one comes back as a section together with its arena. The arenas are appended to the document's
-  arena in source order, after the parallel part, whichever thread finished first, so the result is
-  the same on every run. `parse` is `parse_document` followed by one `export`, so every existing
+  `Document`: one arena plus the sections. Sections parsed one after another build straight into the
+  document's arena. Sections parsed in parallel each build into an arena of their own, and those are
+  appended to the document's arena in source order, after the parallel part, whichever thread
+  finished first. Either way the result is the same on every run. `parse` is `parse_document` followed by one `export`, so every existing
   caller is unchanged. The stages that move to the arena call `parse_document` and read the
   `Document`.
 - `@SECURITY` is the one section that is sometimes created by the parser: a file with an encryptor
@@ -5749,3 +5748,16 @@ Equivalence: 1,195 inputs (the repository's `.mdix` files and the fuzz set, 960 
 
 On `mdix_files/chemistry_db/elements_database.mdix` with its imports (x86_64 VM, Rust 1.97, LTO off): `compile_to_document` median 30.4 to 28.0 ms warm and 33.5 to 29.7 ms with freed memory returned to the OS (the `MALLOC_` variables); bytes allocated 63.2 to 51.0 MB, allocation count and peak about unchanged. Using `tokenize_compact().to_tokens()` alone gained under 2 percent, within noise.
 
+
+### The parser does less formatting and copying (2026-12-29)
+
+Four changes, none of which alters output.
+
+- **Sections build into the document's arena.** `parse_section_inner` takes the arena to build in. Sections parsed in order get the document's own, so nothing is appended afterwards; parallel ones get an arena each, appended in source order (the first is moved, not copied). A section that yields nothing is truncated away.
+- **`IdentifierPatternAnalyzer` formats only what it writes.** Its debug messages were built before the logger decided to drop them. `classify_data_pattern` returns names borrowed from the tokens, and `analyze_data_pattern` wraps it.
+- **Blank tokens are tested without a string.** `Token::has_blank_value` answers what `get_token_value().trim().is_empty()` did.
+- **Names are borrowed or joined directly.** The data parser borrows identifiers from the tokens instead of copying them, and joins `namespace.function` with `concat`.
+
+Equivalence, old build against new: 1,834 inputs (the repository's `.mdix` files and 900 mutated copies, about half of them with `error_handling -> "continue"`) gave the same parser output and errors on the full and compact token paths. Whole compiles matched on the exported tree; three files that call `Guid` functions or follow `HashMap` order matched once random values were allowed for. The raw `Document` debug text is not comparable, because value resolution writes strings into the arena in `HashMap` order.
+
+On x86_64 (one-core VM, Rust 1.97, LTO off, `fast-lexer`): parser-only time fell 29 to 37 percent on `elements_database`, `FullDataTestWithFunc`, `FullFunctionTest` and `ComplexFull`, and parser instructions 37 to 48 percent. A generated file of tables and group arrays with no calls gained 6 percent in time and 7 in instructions. On those five files whole-compile instructions fell 6 to 13 percent; whole-compile wall clock was too noisy on this VM to state more than a few percent. Not measured: ARM, Windows, macOS, builds without `fast-lexer`.

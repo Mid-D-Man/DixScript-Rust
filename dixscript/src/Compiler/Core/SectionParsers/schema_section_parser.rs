@@ -143,6 +143,12 @@ impl<'a> SchemaSectionParser<'a> {
         self.first_error.as_deref()
     }
 
+    /// Exchanges the arena this parser builds into with `arena`. The general parser lends
+    /// the document's arena for the length of a parse and takes it back afterwards.
+    pub(crate) fn swap_arena(&mut self, arena: &mut Arena) {
+        std::mem::swap(&mut self.arena, arena);
+    }
+
     /// Consumes the parser and returns its arena, which holds every node of the section
     /// that [`parse_section_doc`](Self::parse_section_doc) returned.
     pub fn into_arena(self) -> Arena {

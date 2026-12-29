@@ -909,7 +909,12 @@ so each node is rewritten as it is copied. The `shifted` method of `DocData`, `D
 built there.
 
 **Decisions:**
-- **Why it exists.** The section parsers run in parallel, so each builds into an arena of its own.
+- **Why it exists.** Section parsers that run in parallel each build into an arena of their own.
+  Sections parsed one after another (the default, `error_handling = halt`) need no append: the
+  general parser lends the document's arena to each section parser (`swap_arena`), so ids are
+  final as they are issued. `append_owned` also skips the copy for the first parallel arena, by
+  taking its stores when the destination is empty. `mark` and `truncate` remove the nodes of a
+  section that yielded nothing.
   To hand one `Document` onward the arenas have to become one, and the ids cannot simply be reused
   because every arena starts counting at zero.
 - **One offset per store.** There are eleven (values, expressions, statements, object properties,

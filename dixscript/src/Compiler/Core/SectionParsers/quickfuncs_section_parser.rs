@@ -177,6 +177,12 @@ pub fn new_with_error_manager(
     // Main entry point
     // =============================================================================
 
+    /// Exchanges the arena this parser builds into with `arena`. The general parser lends
+    /// the document's arena for the length of a parse and takes it back afterwards.
+    pub(crate) fn swap_arena(&mut self, arena: &mut Arena) {
+        std::mem::swap(&mut self.arena, arena);
+    }
+
     /// Consumes the parser and returns its arena, which holds every node of the section
     /// that [`parse_section_doc`](Self::parse_section_doc) returned.
     pub fn into_arena(self) -> Arena {
@@ -2502,8 +2508,7 @@ fn parse_blob_constructor(&mut self) -> ExprId {
                         look += 1;
                         // Skip whitespace-like tokens
                         while look < self.tokens.len() {
-                            let v = self.tokens[look].get_token_value();
-                            if v.trim().is_empty() { look += 1; } else { break; }
+                            if self.tokens[look].has_blank_value() { look += 1; } else { break; }
                         }
                         if look < self.tokens.len() {
                             return matches!(
@@ -3249,8 +3254,7 @@ fn match_and_consume_closing_angle(&mut self) -> bool {
                 // Strip comments
                 TokenType::Comment(_) => { self.advance(); continue; }
                 _ => {
-                    let v = self.current().get_token_value();
-                    if v.trim().is_empty() || v == "\n" || v == "\r" || v == "\t" {
+                    if self.current().has_blank_value() {
                         self.advance();
                     } else {
                         break;

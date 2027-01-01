@@ -801,11 +801,10 @@ impl DixLoader {
         // The parser returns a `Document` (one arena for every section), which stages 5 to 9
         // read and rewrite. No owned tree is built until a caller of an owned entry point
         // exports the result.
-        let parser = parser.with_compact_tokens(&compact, &split);
-        // The sections hold their own tokens now.
-        drop((compact, split));
-        let mut document = parser.parse_document()
+        let mut document = parser.parse_compact_document(&compact, &split)
             .map_err(|e| format!("Parse failed: {}", e.message()))?;
+        // The document owns everything it holds.
+        drop((compact, split));
 
         // Acquire the enum-registry lock before touching anything that reads
         // or writes `enum_object::DIXSCRIPT_ENUMS`. Stage 5 (semantic

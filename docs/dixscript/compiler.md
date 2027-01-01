@@ -167,6 +167,16 @@ the tokens `tokenize` returns.
   percent slower, and not tracking at all was not reliably faster. `lexer-throughput.yml` repeats the
   measurement (`line_column_study`).
 
+### `Compiler/Core/Tokenizer/token_source.rs`
+
+**What it does:** How the section parsers read tokens. `TokenSource` is implemented for `&[Token]` (the public parser constructors and the language server) and for `CompactSection`, a view of one section of the compact stream. `Cursor` is a parser's place in either.
+
+**Decisions:**
+- **Parsers are generic over the source, with `&[Token]` as the default type parameter**, so `DataSectionParser<'a>` and the other public names keep working, and each parser is compiled once per source.
+- **A view, not a copy.** A `CompactSection` holds indices into the compact entries. The parentheses and end marker that `pack_section_tokens` adds are answered from stored positions. Kind, line and column come from the 20-byte entry; a word or number is read from the source only when a parser asks.
+- **The kind is looked up once per token.** `Cursor` stores the current kind when it moves, because a recursive descent parser asks for it many times. The idea is LALRPOP's, which classifies each token into a terminal once and drives every decision from that. The rest of LALRPOP's runtime (an LR table and a symbol stack) was not adopted: recursive descent already keeps values on the call stack.
+- **Unconverted parsers** (`@QUICKFUNCS` and `@DATA`) get `CompactSection::to_tokens`, which builds what the general parser built before.
+
 ### `Compiler/Core/Tokenizer/mod.rs`
 
 **What it does:** Declares the tokenizer's modules and re-exports `Tokenizer`, `Token`, `TokenType`,
@@ -5762,4 +5772,20 @@ Equivalence, old build against new. Parser output and errors matched on the full
 
 The `fast-lexer` tests and doctests pass on Rust 1.75 (1,243 passed, 35 ignored), and the default features type-check.
 
-On x86_64 (one-core VM, Rust 1.97, LTO off, `fast-lexer`): parser-only time fell 29 to 37 percent on `elements_database`, `FullDataTestWithFunc`, `FullFunctionTest` and `ComplexFull`, and parser instructions 37 to 48 percent. A generated file of tables and group arrays with no calls gained 6 percent in time and 7 in instructions. A generated file of 400 quickfunctions and 400 calls (110 KB) parsed in half the time and instructions. On those five files whole-compile instructions fell 6 to 13 percent; whole-compile wall clock was too noisy on this VM to state more than a few percent. Not measured: ARM, Windows, macOS, builds without `fast-lexer`.
+On x86_64 (one-core VM, Rust 1.97, LTO off, `fast-lexer`): parser-only time fell 29 to 37 percent on `elements_database`, `FullDataTestWithFunc`, `FullFunctionTest` and `ComplexFull`, and parser instructions 37 to 48 percent (counted inside `parse_document`, which leaves out building tokens from the compact entries; with that included, the three files rechecked were 34 to 41 percent lower). A generated file of tables and group arrays with no calls gained 6 percent in time and 7 in instructions. A generated file of 400 quickfunctions and 400 calls (110 KB) parsed in half the time and instructions. On those five files whole-compile instructions fell 6 to 13 percent; whole-compile wall clock was too noisy on this VM to state more than a few percent. Not measured: ARM, Windows, macOS, builds without `fast-lexer`.
+
+### Six section parsers read compact tokens (2027-01-01)
+
+`@DLM`, `@ENUMS`, `@IMPORTS`, `@SCHEMA`, `@RAW` and `@SECURITY` now read compact entries directly, with no `Token` built. `@QUICKFUNCS` and `@DATA` are next.
+
+Equivalence, old build against new: 1,834 inputs (repository files under 30,000 characters and mutated copies) gave the same parser output and errors on the full and compact token paths, and whole compiles matched on them and on the 889 repository and benchmark files that use these sections, once values that differ between two runs of one build were allowed for. Tests pass on Rust 1.75 (1,245 with doctests, 35 ignored).
+
+On x86_64 (one-core VM, Rust 1.97, LTO off, `fast-lexer`), parser-only time: a generated enums file 20 percent lower, a generated imports file 4 percent lower, data-heavy files unchanged within noise. Not measured: `@SCHEMA`, `@RAW`, `@SECURITY` and `@DLM` files, ARM, Windows, macOS.
+
+Found while checking, and unchanged by this work:
+- `should_terminate_parsing` is true while the shared `ErrorManager` holds any error and the strategy is `halt`. A caller of the public `Tokenizer::new` or `GeneralParser::new` that does not call `clear_errors` between files can get fewer error reports for the next file. `DixLoader` clears its own manager for each load.
+- On 146 broken inputs the full and compact paths differed when both ran in one process on the shared manager. With a manager of their own, 145 matched. The last matches on its own and differs only inside the batch; the cause is not traced.
+
+### A `)` missing at the end of `@DATA` no longer panics a debug build (2027-01-01)
+
+Both function call parsers in `data_section_parser.rs` lowered `current_function_call_depth` twice when the `)` was missing and the strategy was not `halt`, which underflowed. A release build wrapped, after the section had ended, so its output was not affected.

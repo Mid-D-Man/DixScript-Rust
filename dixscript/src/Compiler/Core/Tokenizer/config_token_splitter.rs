@@ -129,20 +129,17 @@ pub(crate) struct CompactConfigSplit {
     pub config: std::ops::Range<usize>,
     /// [`CompactTokens::shapes`], for the section extraction.
     pub shapes: Vec<Shape>,
-    /// [`CompactTokens::rich_entries`].
-    pub rich: Vec<u32>,
 }
 
 /// Splits off `@CONFIG` as [`split_config_tokens`] does, building only its tokens.
 pub(crate) fn split_config_compact(compact: &CompactTokens<'_>) -> CompactConfigSplit {
     let shapes = compact.shapes();
-    let rich = compact.rich_entries();
     let config = config_range(&shapes);
     let mut config_tokens = Vec::with_capacity(config.len());
     for index in config.clone() {
-        compact.push_entry(index, &rich, &mut config_tokens);
+        compact.push_entry(index, &mut config_tokens);
     }
-    CompactConfigSplit { config_tokens, config, shapes, rich }
+    CompactConfigSplit { config_tokens, config, shapes }
 }
 
 /// The entries `split_config_tokens` moves into `config_tokens`.

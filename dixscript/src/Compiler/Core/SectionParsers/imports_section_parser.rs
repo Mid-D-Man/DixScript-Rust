@@ -14,8 +14,7 @@
 use crate::Compiler::AST::{ImportsSection, ImportDeclaration, Position};
 use crate::Compiler::Core::{OperationalSettings, ErrorHandlingStrategy};
 use crate::ErrorManager::{ErrorManager, ParseErrorType, DebugConfig};
-use crate::Compiler::Core::Tokenizer::{Token, TokenType};
-use crate::Compiler::Core::Tokenizer::token::SectionId;
+use crate::Compiler::Core::Tokenizer::{Cursor, Kind, Token, TokenSource};
 use crate::Utilities::Keywords;
 
 const MAX_ITERATIONS_PER_TOKEN: usize = 3;
@@ -26,12 +25,11 @@ static BUILTIN_OBJECT_NAMES: &[&str] = &[
     "Math", "DateTime", "Array", "Random", "Enum", "Guid", "IpAddress",
 ];
 
-pub struct ImportsSectionParser<'a> {
-    tokens: &'a [Token],
+pub struct ImportsSectionParser<'a, S = &'a [Token]> {
+    cursor: Cursor<S>,
     operational_settings: &'a OperationalSettings,
     error_manager: ErrorManager,
     debug_config: DebugConfig,
-    position: usize,
     last_position: usize,
     stuck_count: usize,
     iteration_count: usize,
@@ -46,6 +44,17 @@ impl<'a> ImportsSectionParser<'a> {
 
     pub fn new_with_error_manager(
         tokens: &'a [Token],
+        operational_settings: &'a OperationalSettings,
+        error_manager: ErrorManager,
+    ) -> Self {
+        Self::from_source(tokens, operational_settings, error_manager)
+    }
+}
+
+impl<'a, S: TokenSource<'a>> ImportsSectionParser<'a, S> {
+    /// A parser over any [`TokenSource`], full tokens or a compact section.
+    pub(crate) fn from_source(
+        tokens: S,
         operational_settings: &'a OperationalSettings,
         error_manager: ErrorManager,
     ) -> Self {
@@ -65,11 +74,10 @@ impl<'a> ImportsSectionParser<'a> {
         }
 
         ImportsSectionParser {
-            tokens,
+            cursor: Cursor::new(tokens),
             operational_settings,
             error_manager,
             debug_config,
-            position: 0,
             last_position: usize::MAX,
             stuck_count: 0,
             iteration_count: 0,
@@ -79,14 +87,14 @@ impl<'a> ImportsSectionParser<'a> {
     }
 
     pub fn parse_section(&mut self) -> Option<ImportsSection> {
-        let section_start_pos = Position::from_token(self.current());
+        let section_start_pos = self.cursor.here();
         self.reset_parse_state();
 
         let mut imports: Vec<ImportDeclaration> = Vec::with_capacity(4);
         let mut seen_count = 0usize;
 
         if !self.match_and_consume_symbol('(') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(
                 ParseErrorType::MissingToken,
                 "Expected '(' to start IMPORTS section",
@@ -101,11 +109,11 @@ impl<'a> ImportsSectionParser<'a> {
         }
 
         if self.is_current_symbol(')') {
-            self.advance();
+            self.cursor.advance();
             return Some(ImportsSection::new(imports, section_start_pos));
         }
 
-        while !self.is_at_end() && !self.is_current_symbol(')') && !self.should_terminate_loop() {
+        while !self.cursor.is_at_end() && !self.is_current_symbol(')') && !self.should_terminate_loop() {
             self.track_progress();
 
             if self.is_stuck() {
@@ -119,7 +127,7 @@ impl<'a> ImportsSectionParser<'a> {
                 Some(import) => {
                     let is_dup = imports.iter().any(|i| i.alias == import.alias);
                     if is_dup {
-                        let current = self.current().clone();
+                        let current = self.cursor.token();
                         self.report_error(
                             ParseErrorType::DuplicateDefinition,
                             &format!(
@@ -151,15 +159,15 @@ impl<'a> ImportsSectionParser<'a> {
 
             // Commas between declarations are optional.
             if self.is_current_symbol(',') {
-                self.advance();
+                self.cursor.advance();
             } else if self.is_current_symbol(')') {
                 break;
-            } else if !self.is_at_end() {
+            } else if !self.cursor.is_at_end() {
                 // If the next token looks like the start of another declaration, continue.
-                if matches!(self.current().token_type, TokenType::Identifier(_)) {
+                if self.cursor.kind() == Kind::Identifier {
                     continue;
                 }
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 self.report_error(
                     ParseErrorType::UnexpectedToken,
                     &format!(
@@ -184,7 +192,7 @@ impl<'a> ImportsSectionParser<'a> {
         }
 
         if !self.match_and_consume_symbol(')') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(
                 ParseErrorType::MissingToken,
                 "Expected ')' to close IMPORTS section",
@@ -206,7 +214,7 @@ impl<'a> ImportsSectionParser<'a> {
     }
 
     fn parse_import_declaration(&mut self) -> Option<ImportDeclaration> {
-        let import_start_pos = Position::from_token(self.current());
+        let import_start_pos = self.cursor.here();
 
         let alias = self.parse_identifier("Expected import alias identifier")?;
 
@@ -216,13 +224,13 @@ impl<'a> ImportsSectionParser<'a> {
             }
 
         let is_cloud = if self.check_keyword("from_cloud") {
-            self.advance();
+            self.cursor.advance();
             true
         } else if self.check_keyword("from") {
-            self.advance();
+            self.cursor.advance();
             false
         } else {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(
                 ParseErrorType::MissingToken,
                 &format!(
@@ -239,7 +247,7 @@ impl<'a> ImportsSectionParser<'a> {
                 && self.advance_to_from_keyword()
             {
                 let cloud = self.check_keyword("from_cloud");
-                self.advance();
+                self.cursor.advance();
                 cloud
             } else {
                 return None;
@@ -249,7 +257,7 @@ impl<'a> ImportsSectionParser<'a> {
         let path = match self.parse_string_literal() {
             Some(p) => p,
             None => {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 self.report_error(
                     ParseErrorType::UnexpectedToken,
                     &format!(
@@ -275,11 +283,11 @@ impl<'a> ImportsSectionParser<'a> {
         }
 
         let verify_hash = if self.check_keyword("verify") {
-            self.advance();
+            self.cursor.advance();
             match self.parse_string_literal() {
                 Some(h) => Some(h),
                 None => {
-                    let current = self.current().clone();
+                    let current = self.cursor.token();
                     self.report_error(
                         ParseErrorType::UnexpectedToken,
                         &format!(
@@ -302,14 +310,14 @@ impl<'a> ImportsSectionParser<'a> {
     }
 
     fn parse_identifier(&mut self, missing_msg: &str) -> Option<String> {
-        match &self.current().token_type {
-            TokenType::Identifier(id) => {
-                let name = id.to_string();
-                self.advance();
+        match self.cursor.kind() {
+            Kind::Identifier => {
+                let name = self.cursor.word().to_string();
+                self.cursor.advance();
                 Some(name)
             }
             _ => {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 self.report_error(ParseErrorType::UnexpectedToken, missing_msg, &current);
                 None
             }
@@ -317,16 +325,11 @@ impl<'a> ImportsSectionParser<'a> {
     }
 
     fn parse_string_literal(&mut self) -> Option<String> {
-        match &self.current().token_type {
-            TokenType::String(s) => {
-                let v = s.to_string();
-                self.advance();
-                Some(v)
-            }
-            TokenType::StringSingle(s) => {
-                let v = s.to_string();
-                self.advance();
-                Some(v)
+        match self.cursor.kind() {
+            Kind::String | Kind::StringSingle => {
+                let value = self.cursor.text().into_owned();
+                self.cursor.advance();
+                Some(value)
             }
             _ => None,
         }
@@ -334,7 +337,7 @@ impl<'a> ImportsSectionParser<'a> {
 
     fn validate_alias(&mut self, alias: &str) -> bool {
         if Keywords::is_reserved_in_context(alias, "QUICKFUNCS") {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(
                 ParseErrorType::InvalidIdentifier,
                 &format!("'{}' is a reserved keyword and cannot be used as an import alias", alias),
@@ -344,7 +347,7 @@ impl<'a> ImportsSectionParser<'a> {
         }
 
         if Keywords::is_contextual_identifier(alias) {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(
                 ParseErrorType::InvalidIdentifier,
                 &format!(
@@ -357,7 +360,7 @@ impl<'a> ImportsSectionParser<'a> {
         }
 
         if BUILTIN_OBJECT_NAMES.iter().any(|&n| n.eq_ignore_ascii_case(alias)) {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(
                 ParseErrorType::InvalidIdentifier,
                 &format!(
@@ -370,7 +373,7 @@ impl<'a> ImportsSectionParser<'a> {
         }
 
         if !is_valid_identifier(alias) {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(
                 ParseErrorType::InvalidIdentifier,
                 &format!("'{}' is not a valid identifier", alias),
@@ -384,7 +387,7 @@ impl<'a> ImportsSectionParser<'a> {
 
     fn validate_path(&mut self, path: &str, is_cloud: bool) -> bool {
         if path.trim().is_empty() {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(
                 ParseErrorType::InvalidLiteral,
                 "Import path cannot be empty",
@@ -407,7 +410,7 @@ impl<'a> ImportsSectionParser<'a> {
                     ));
                 }
                 if !path_without_query.ends_with(".mdix") {
-                    let current = self.current().clone();
+                    let current = self.cursor.token();
                     self.report_error(
                         ParseErrorType::InvalidLiteral,
                         &format!(
@@ -425,7 +428,7 @@ impl<'a> ImportsSectionParser<'a> {
                 || path.starts_with("azure://")
                 || path.starts_with("gs://")
             {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 self.report_error(
                     ParseErrorType::InvalidLiteral,
                     &format!(
@@ -438,7 +441,7 @@ impl<'a> ImportsSectionParser<'a> {
                 return false;
             }
 
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(
                 ParseErrorType::InvalidLiteral,
                 &format!(
@@ -452,7 +455,7 @@ impl<'a> ImportsSectionParser<'a> {
 
         // Local path — must end with .mdix
         if !path_without_query.ends_with(".mdix") {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(
                 ParseErrorType::InvalidLiteral,
                 &format!("Import path must end with '.mdix', got: {}", path_without_query),
@@ -462,7 +465,7 @@ impl<'a> ImportsSectionParser<'a> {
         }
 
         if path_without_query.contains('\\') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(
                 ParseErrorType::InvalidLiteral,
                 &format!(
@@ -519,14 +522,14 @@ impl<'a> ImportsSectionParser<'a> {
             return false;
         }
         for _ in 0..max_steps {
-            if self.is_at_end() {
+            if self.cursor.is_at_end() {
                 return false;
             }
             if self.is_current_symbol(symbol) {
-                self.advance();
+                self.cursor.advance();
                 return true;
             }
-            self.advance();
+            self.cursor.advance();
         }
         false
     }
@@ -536,29 +539,29 @@ impl<'a> ImportsSectionParser<'a> {
             return false;
         }
         for _ in 0..50 {
-            if self.is_at_end() || self.is_current_symbol(')') {
+            if self.cursor.is_at_end() || self.is_current_symbol(')') {
                 return true;
             }
             if self.is_current_symbol(',') {
                 return true;
             }
-            if matches!(self.current().token_type, TokenType::Identifier(_)) {
+            if self.cursor.kind() == Kind::Identifier {
                 return true;
             }
-            self.advance();
+            self.cursor.advance();
         }
         false
     }
 
     fn advance_to_from_keyword(&mut self) -> bool {
         for _ in 0..20 {
-            if self.is_at_end() {
+            if self.cursor.is_at_end() {
                 return false;
             }
             if self.check_keyword("from") || self.check_keyword("from_cloud") {
                 return true;
             }
-            self.advance();
+            self.cursor.advance();
         }
         false
     }
@@ -566,7 +569,7 @@ impl<'a> ImportsSectionParser<'a> {
     fn reconstruct_source_line(&self, token: &Token) -> Option<String> {
         let mut source = String::new();
         let mut col = 0usize;
-        for t in self.tokens.iter().filter(|t| t.line == token.line) {
+        for t in self.cursor.tokens_on_line(token.line) {
             while col < t.column {
                 source.push(' ');
                 col += 1;
@@ -579,43 +582,19 @@ impl<'a> ImportsSectionParser<'a> {
     }
 
     #[inline]
-    fn current(&self) -> &Token {
-        static EOF: Token = Token {
-            token_type: TokenType::EndOfFile,
-            line: 1,
-            column: 1,
-            section: SectionId::None,
-        };
-        self.tokens.get(self.position).unwrap_or(&EOF)
-    }
-
-    #[inline]
-    fn is_at_end(&self) -> bool {
-        self.position >= self.tokens.len()
-            || matches!(self.current().token_type, TokenType::EndOfFile)
-    }
-
-    #[inline]
-    fn advance(&mut self) {
-        if self.position < self.tokens.len() {
-            self.position += 1;
-        }
-    }
-
-    #[inline]
     fn is_current_symbol(&self, symbol: char) -> bool {
-        matches!(&self.current().token_type, TokenType::Symbol(s) if *s == symbol)
+        self.cursor.kind() == Kind::Symbol(symbol)
     }
 
     #[inline]
     fn check_keyword(&self, keyword: &str) -> bool {
-        matches!(&self.current().token_type, TokenType::Keyword(k) if k.eq_ignore_ascii_case(keyword))
+        self.cursor.kind() == Kind::Keyword && self.cursor.word().eq_ignore_ascii_case(keyword)
     }
 
     #[inline]
     fn match_and_consume_symbol(&mut self, symbol: char) -> bool {
         if self.is_current_symbol(symbol) {
-            self.advance();
+            self.cursor.advance();
             true
         } else {
             false
@@ -631,10 +610,10 @@ impl<'a> ImportsSectionParser<'a> {
 
     fn track_progress(&mut self) {
         self.iteration_count += 1;
-        if self.position == self.last_position {
+        if self.cursor.position() == self.last_position {
             self.stuck_count += 1;
         } else {
-            self.last_position = self.position;
+            self.last_position = self.cursor.position();
             self.stuck_count = 0;
         }
     }
@@ -656,18 +635,18 @@ impl<'a> ImportsSectionParser<'a> {
     }
 
     fn force_advance(&mut self) -> bool {
-        if self.is_at_end() {
+        if self.cursor.is_at_end() {
             return false;
         }
-        self.advance();
+        self.cursor.advance();
         self.stuck_count = 0;
         true
     }
 
     #[inline]
     fn ensure_progress(&mut self) {
-        if !self.is_at_end() {
-            self.advance();
+        if !self.cursor.is_at_end() {
+            self.cursor.advance();
         }
     }
 }

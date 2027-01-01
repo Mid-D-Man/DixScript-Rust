@@ -174,7 +174,7 @@ impl<'src> CompactTokens<'src> {
     /// The text of `start..end`, or `""` when it is not valid UTF-8 (the same rule the full
     /// scanner uses, see `Tokenizer::slice_at`).
     #[inline]
-    fn slice(&self, start: usize, end: usize) -> &'src str {
+    pub(super) fn slice(&self, start: usize, end: usize) -> &'src str {
         let end = end.min(self.input.len());
         match self.text {
             Some(text) => text.get(start..end).unwrap_or(""),
@@ -218,9 +218,15 @@ impl<'src> CompactTokens<'src> {
         }
     }
 
+    /// The value of a plain decimal literal in `start..end`.
+    fn double_value(&self, start: usize, end: usize) -> f64 {
+        let text = self.slice(start, end);
+        parse_plain_decimal(text).unwrap_or_else(|| text.parse().unwrap_or(0.0))
+    }
+
     /// The token for the radix literal whose digits are `start..end`: a `Long` with the suffix or
     /// when the value does not fit an `i32`, an `Integer` otherwise.
-    fn radix_token(&self, start: usize, end: usize, radix: u32, long: bool) -> TokenType {
+    pub(super) fn radix_token(&self, start: usize, end: usize, radix: u32, long: bool) -> TokenType {
         let value = parse_radix(&self.input[start..end], radix).unwrap_or(0);
         if long || value > i32::MAX as i64 { TokenType::Long(value) } else { TokenType::Integer(value as i32) }
     }
@@ -291,8 +297,7 @@ impl<'src> CompactTokens<'src> {
                 RawKind::BoolFalse    => emit!(TokenType::Bool(false)),
                 RawKind::Integer      => emit!(TokenType::Integer(parse_small_integer(&self.input[start..end]))),
                 RawKind::Double       => {
-                    let text = self.slice(start, end);
-                    emit!(TokenType::Double(parse_plain_decimal(text).unwrap_or_else(|| text.parse().unwrap_or(0.0))))
+                    emit!(TokenType::Double(self.double_value(start, end)))
                 }
                 RawKind::InterpolatedString => {
                     emit!(TokenType::InterpolatedString(TokenText::from(self.interpolated_text(start, end))))
@@ -354,25 +359,86 @@ impl<'src> CompactTokens<'src> {
             .collect()
     }
 
-    /// The indices of the [`RawKind::Rich`] entries, usually none.
-    pub(crate) fn rich_entries(&self) -> Vec<u32> {
-        if self.rich.is_empty() {
-            return Vec::new();
-        }
-        (0..self.tokens.len()).filter(|&i| self.tokens[i].kind == RawKind::Rich).map(|i| i as u32).collect()
-    }
-
     /// Appends the token of entry `index` to `out`, exactly as [`Self::to_tokens`] builds it.
-    pub(crate) fn push_entry(&self, index: usize, rich_entries: &[u32], out: &mut Vec<Token>) {
+    pub(crate) fn push_entry(&self, index: usize, out: &mut Vec<Token>) {
         let t = &self.tokens[index];
+        // The `start` of a `Rich` entry is the index of its stored token.
         let mut rich = match t.kind {
-            RawKind::Rich => {
-                let at = rich_entries.binary_search(&(index as u32)).expect("every Rich entry is listed");
-                self.rich[at..].iter()
-            }
+            RawKind::Rich => self.rich[t.start as usize..].iter(),
             _ => self.rich[..0].iter(),
         };
         self.push_token(t, &mut rich, out);
+    }
+
+    /// The value of the entry at `index` when it is a `Long`, else 0.
+    pub(super) fn long_at(&self, index: usize) -> i64 {
+        let t = &self.tokens[index];
+        let (start, end) = (t.start as usize, t.end as usize);
+        let token_type = match t.kind {
+            RawKind::Long => return self.number(start, end),
+            RawKind::HexInteger => self.radix_token(start, end, 16, false),
+            RawKind::HexLong => self.radix_token(start, end, 16, true),
+            RawKind::BinaryInteger => self.radix_token(start, end, 2, false),
+            RawKind::BinaryLong => self.radix_token(start, end, 2, true),
+            RawKind::Rich => return match self.rich[start].token_type {
+                TokenType::Long(value) => value,
+                _ => 0,
+            },
+            _ => return 0,
+        };
+        match token_type {
+            TokenType::Long(value) => value,
+            _ => 0,
+        }
+    }
+
+    /// The value of the entry at `index` when it is a `Float`, else 0.
+    pub(super) fn float_at(&self, index: usize) -> f32 {
+        let t = &self.tokens[index];
+        match t.kind {
+            RawKind::Float => self.number(t.start as usize, t.end as usize),
+            RawKind::Rich => match self.rich[t.start as usize].token_type {
+                TokenType::Float(value) => value,
+                _ => 0.0,
+            },
+            _ => 0.0,
+        }
+    }
+
+    /// The value of the entry at `index` when it is a `Double` or in scientific notation.
+    pub(super) fn double_at(&self, index: usize) -> f64 {
+        let t = &self.tokens[index];
+        let (start, end) = (t.start as usize, t.end as usize);
+        match t.kind {
+            RawKind::Double => self.double_value(start, end),
+            RawKind::DoubleSeparated | RawKind::ScientificNotation => self.number(start, end),
+            RawKind::Rich => match self.rich[start].token_type {
+                TokenType::Double(value) | TokenType::ScientificNotation(value) => value,
+                _ => 0.0,
+            },
+            _ => 0.0,
+        }
+    }
+
+    /// The value of the entry at `index` when it is an `Integer`, else 0.
+    pub(super) fn integer_at(&self, index: usize) -> i32 {
+        let t = &self.tokens[index];
+        let (start, end) = (t.start as usize, t.end as usize);
+        let token_type = match t.kind {
+            RawKind::Integer => return parse_small_integer(&self.input[start..end]),
+            RawKind::IntegerWide => return self.number(start, end),
+            RawKind::HexInteger => self.radix_token(start, end, 16, false),
+            RawKind::BinaryInteger => self.radix_token(start, end, 2, false),
+            RawKind::Rich => return match self.rich[start].token_type {
+                TokenType::Integer(value) => value,
+                _ => 0,
+            },
+            _ => return 0,
+        };
+        match token_type {
+            TokenType::Integer(value) => value,
+            _ => 0,
+        }
     }
 
     /// Builds the ordinary token stream: what `Tokenizer::tokenize` returns for the same input.

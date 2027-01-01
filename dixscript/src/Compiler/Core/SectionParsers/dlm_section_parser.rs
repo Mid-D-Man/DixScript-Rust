@@ -19,20 +19,18 @@
 use crate::Compiler::AST::{DLMSection, DLMModule, Position, DLMModuleType, DLMModuleSubtype};
 use crate::Compiler::Core::{OperationalSettings, ErrorHandlingStrategy};
 use crate::ErrorManager::{ErrorManager, ParseErrorType, DebugConfig};
-use crate::Compiler::Core::Tokenizer::{Token, TokenType};
-use crate::Compiler::Core::Tokenizer::token::SectionId;
+use crate::Compiler::Core::Tokenizer::{Cursor, Kind, Token, TokenSource};
 use crate::Utilities::section_estimate;
 
 const MAX_ITERATIONS_PER_TOKEN: usize = 3;
 const ABSOLUTE_MAX_ITERATIONS: usize = 500_000;
 const MAX_STUCK_COUNT: usize = 3;
 
-pub struct DlmSectionParser<'a> {
-    tokens: &'a [Token],
+pub struct DlmSectionParser<'a, S = &'a [Token]> {
+    cursor: Cursor<S>,
     operational_settings: &'a OperationalSettings,
     error_manager: ErrorManager,
     debug_config: DebugConfig,
-    position: usize,
     last_position: usize,
     stuck_count: usize,
     iteration_count: usize,
@@ -47,6 +45,17 @@ impl<'a> DlmSectionParser<'a> {
 
     pub fn new_with_error_manager(
         tokens: &'a [Token],
+        operational_settings: &'a OperationalSettings,
+        error_manager: ErrorManager,
+    ) -> Self {
+        Self::from_source(tokens, operational_settings, error_manager)
+    }
+}
+
+impl<'a, S: TokenSource<'a>> DlmSectionParser<'a, S> {
+    /// A parser over any [`TokenSource`], full tokens or a compact section.
+    pub(crate) fn from_source(
+        tokens: S,
         operational_settings: &'a OperationalSettings,
         error_manager: ErrorManager,
     ) -> Self {
@@ -65,11 +74,10 @@ impl<'a> DlmSectionParser<'a> {
         }
 
         DlmSectionParser {
-            tokens,
+            cursor: Cursor::new(tokens),
             operational_settings,
             error_manager,
             debug_config,
-            position: 0,
             last_position: usize::MAX,
             stuck_count: 0,
             iteration_count: 0,
@@ -79,13 +87,13 @@ impl<'a> DlmSectionParser<'a> {
     }
 
     pub fn parse_section(&mut self) -> Option<DLMSection> {
-        let section_start_pos = Position::from_token(self.current());
+        let section_start_pos = self.cursor.here();
         self.reset_parse_state();
 
-        let mut modules = Vec::with_capacity(section_estimate(2, self.tokens.len(), 10));
+        let mut modules = Vec::with_capacity(section_estimate(2, self.cursor.len(), 10));
 
         if !self.match_and_consume_symbol('(') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(ParseErrorType::MissingToken, "Expected '(' to start DLM section", &current);
             if self.should_halt_section() {
                 return self.partial_or_none(section_start_pos);
@@ -96,11 +104,11 @@ impl<'a> DlmSectionParser<'a> {
         }
 
         if self.is_current_symbol(')') {
-            self.advance();
+            self.cursor.advance();
             return Some(DLMSection::new(modules, section_start_pos));
         }
 
-        while !self.is_at_end() && !self.is_current_symbol(')') && !self.should_terminate_loop() {
+        while !self.cursor.is_at_end() && !self.is_current_symbol(')') && !self.should_terminate_loop() {
             self.track_progress();
 
             if self.is_stuck() {
@@ -133,11 +141,11 @@ impl<'a> DlmSectionParser<'a> {
 
             // Commas between modules are optional.
             if self.is_current_symbol(',') {
-                self.advance();
+                self.cursor.advance();
             } else if self.is_current_symbol(')') {
                 break;
-            } else if !self.is_at_end() && !self.could_be_module_type() {
-                let current = self.current().clone();
+            } else if !self.cursor.is_at_end() && !self.could_be_module_type() {
+                let current = self.cursor.token();
                 let msg = format!(
                     "Expected ',' or ')' after DLM module, found {}",
                     current.get_token_value()
@@ -157,7 +165,7 @@ impl<'a> DlmSectionParser<'a> {
         }
 
         if !self.match_and_consume_symbol(')') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(ParseErrorType::MissingToken, "Expected ')' to close DLM section", &current);
             if self.should_halt_section() {
                 return self.partial_or_none(section_start_pos);
@@ -176,7 +184,7 @@ impl<'a> DlmSectionParser<'a> {
     }
 
     fn parse_dlm_module(&mut self) -> Option<DLMModule> {
-        let module_start_pos = Position::from_token(self.current());
+        let module_start_pos = self.cursor.here();
 
         let type_name = self.parse_identifier_or_keyword("Expected DLM module type (DCompressor, DAuditor, DEncryptor)")?;
 
@@ -190,7 +198,7 @@ impl<'a> DlmSectionParser<'a> {
         let mut subtype = None;
 
         if self.is_current_symbol('.') {
-            self.advance();
+            self.cursor.advance();
 
             match self.parse_identifier_or_keyword("Expected DLM module subtype after '.'") {
                 Some(name) => {
@@ -220,19 +228,14 @@ impl<'a> DlmSectionParser<'a> {
     }
 
     fn parse_identifier_or_keyword(&mut self, context: &str) -> Option<String> {
-        match &self.current().token_type {
-            TokenType::Identifier(id) => {
-                let name = id.to_string();
-                self.advance();
-                Some(name)
-            }
-            TokenType::Keyword(k) => {
-                let name = k.to_string();
-                self.advance();
+        match self.cursor.kind() {
+            Kind::Identifier | Kind::Keyword => {
+                let name = self.cursor.word().to_string();
+                self.cursor.advance();
                 Some(name)
             }
             _ => {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 self.report_error(ParseErrorType::UnexpectedToken, context, &current);
                 None
             }
@@ -241,10 +244,7 @@ impl<'a> DlmSectionParser<'a> {
 
     #[inline]
     fn could_be_module_type(&self) -> bool {
-        matches!(
-            &self.current().token_type,
-            TokenType::Identifier(_) | TokenType::Keyword(_)
-        )
+        matches!(self.cursor.kind(), Kind::Identifier | Kind::Keyword)
     }
 
     fn report_error(&mut self, error_type: ParseErrorType, message: &str, token: &Token) {
@@ -279,14 +279,14 @@ impl<'a> DlmSectionParser<'a> {
             return false;
         }
         for _ in 0..max_steps {
-            if self.is_at_end() {
+            if self.cursor.is_at_end() {
                 return false;
             }
             if self.is_current_symbol(symbol) {
-                self.advance();
+                self.cursor.advance();
                 return true;
             }
-            self.advance();
+            self.cursor.advance();
         }
         false
     }
@@ -296,50 +296,26 @@ impl<'a> DlmSectionParser<'a> {
             return false;
         }
         for _ in 0..50 {
-            if self.is_at_end() || self.is_current_symbol(',') || self.is_current_symbol(')') {
+            if self.cursor.is_at_end() || self.is_current_symbol(',') || self.is_current_symbol(')') {
                 return true;
             }
             if self.could_be_module_type() {
                 return true;
             }
-            self.advance();
+            self.cursor.advance();
         }
         false
     }
 
     #[inline]
-    fn current(&self) -> &Token {
-        static EOF: Token = Token {
-            token_type: TokenType::EndOfFile,
-            line: 1,
-            column: 1,
-            section: SectionId::None,
-        };
-        self.tokens.get(self.position).unwrap_or(&EOF)
-    }
-
-    #[inline]
-    fn is_at_end(&self) -> bool {
-        self.position >= self.tokens.len()
-            || matches!(self.current().token_type, TokenType::EndOfFile)
-    }
-
-    #[inline]
-    fn advance(&mut self) {
-        if self.position < self.tokens.len() {
-            self.position += 1;
-        }
-    }
-
-    #[inline]
     fn is_current_symbol(&self, symbol: char) -> bool {
-        matches!(&self.current().token_type, TokenType::Symbol(s) if *s == symbol)
+        self.cursor.kind() == Kind::Symbol(symbol)
     }
 
     #[inline]
     fn match_and_consume_symbol(&mut self, symbol: char) -> bool {
         if self.is_current_symbol(symbol) {
-            self.advance();
+            self.cursor.advance();
             true
         } else {
             false
@@ -349,7 +325,7 @@ impl<'a> DlmSectionParser<'a> {
     fn reconstruct_source_line(&self, token: &Token) -> Option<String> {
         let mut source = String::new();
         let mut col = 0usize;
-        for t in self.tokens.iter().filter(|t| t.line == token.line) {
+        for t in self.cursor.tokens_on_line(token.line) {
             while col < t.column {
                 source.push(' ');
                 col += 1;
@@ -370,10 +346,10 @@ impl<'a> DlmSectionParser<'a> {
 
     fn track_progress(&mut self) {
         self.iteration_count += 1;
-        if self.position == self.last_position {
+        if self.cursor.position() == self.last_position {
             self.stuck_count += 1;
         } else {
-            self.last_position = self.position;
+            self.last_position = self.cursor.position();
             self.stuck_count = 0;
         }
     }
@@ -395,18 +371,18 @@ impl<'a> DlmSectionParser<'a> {
     }
 
     fn force_advance(&mut self) -> bool {
-        if self.is_at_end() {
+        if self.cursor.is_at_end() {
             return false;
         }
-        self.advance();
+        self.cursor.advance();
         self.stuck_count = 0;
         true
     }
 
     #[inline]
     fn ensure_progress(&mut self) {
-        if !self.is_at_end() {
-            self.advance();
+        if !self.cursor.is_at_end() {
+            self.cursor.advance();
         }
     }
 }

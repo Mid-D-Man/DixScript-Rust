@@ -242,6 +242,9 @@ Breaking release.
 
 ### Performance
 
+- **Six of the eight section parsers read compact tokens directly** (`@DLM`, `@ENUMS`, `@IMPORTS`,
+  `@SCHEMA`, `@RAW`, `@SECURITY`), so no `Token` is built for them. An enums-heavy file parses about
+  20 percent faster; data-heavy files are unchanged until `@QUICKFUNCS` and `@DATA` follow.
 - Compiling is faster: the parser reads the compact tokens and builds each section's tokens once (about 8 percent faster on the chemistry database with its imports, 11 percent with cold memory, 20 percent fewer bytes allocated). Output is unchanged.
 
 - Line breaks and indentation are skipped faster: on CI, lexing is 2 to 10 percent faster on x64 Linux and 3 to 6 percent on x64 Windows, and about the same or slightly faster on ARM.
@@ -437,6 +440,11 @@ Breaking release.
   in. The tokens are identical (the oracles, the lexer tests and three new unit tests). On CI (run 15,
   against run 12 on the CPU models in both, with the radix and whitespace changes) the compact scan is
   22 percent faster on arm64 Neoverse-N2 and 20 percent on x64 EPYC 9V45 (median), `logos` flat.
+### Fixed
+
+- A function call missing its `)` at the end of `@DATA` no longer panics a debug build under
+  `error_handling -> "continue"` or `"recover"`.
+
 ### Changed
 
 - **The parser does less formatting and copying.** Sections parsed in order build straight into the

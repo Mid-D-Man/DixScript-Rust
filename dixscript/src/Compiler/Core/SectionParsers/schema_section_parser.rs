@@ -51,16 +51,7 @@ use crate::Compiler::AST::{Position, SchemaBlock, TablePath};
 use crate::Compiler::AST::arena::{Arena, DocSchema, DocSchemaField, ValueId, ValueList, ValueNode};
 use crate::Compiler::Core::{OperationalSettings, ErrorHandlingStrategy};
 use crate::ErrorManager::{ErrorManager, ParseErrorType, DebugConfig};
-use crate::Compiler::Core::Tokenizer::{Token, TokenType};
-use crate::Compiler::Core::Tokenizer::token::SectionId;
-
-/// Returned in place of a token when the position is past the end of the slice.
-static EOF: Token = Token {
-    token_type: TokenType::EndOfFile,
-    line: 1,
-    column: 1,
-    section: SectionId::None,
-};
+use crate::Compiler::Core::Tokenizer::{Cursor, Kind, Token, TokenSource};
 
 const MAX_ITERATIONS_PER_TOKEN: usize = 3;
 const ABSOLUTE_MAX_ITERATIONS: usize = 500_000;
@@ -69,12 +60,11 @@ const MAX_STUCK_COUNT: usize = 3;
 /// Parser for the `@SCHEMA(...)` section.
 ///
 /// Create it over the section's tokens and call [`parse_section`](Self::parse_section).
-pub struct SchemaSectionParser<'a> {
-    tokens: &'a [Token],
+pub struct SchemaSectionParser<'a, S = &'a [Token]> {
+    cursor: Cursor<S>,
     operational_settings: &'a OperationalSettings,
     error_manager: ErrorManager,
     debug_config: DebugConfig,
-    position: usize,
     last_position: usize,
     stuck_count: usize,
     iteration_count: usize,
@@ -104,6 +94,17 @@ impl<'a> SchemaSectionParser<'a> {
         operational_settings: &'a OperationalSettings,
         error_manager: ErrorManager,
     ) -> Self {
+        Self::from_source(tokens, operational_settings, error_manager)
+    }
+}
+
+impl<'a, S: TokenSource<'a>> SchemaSectionParser<'a, S> {
+    /// A parser over any [`TokenSource`], full tokens or a compact section.
+    pub(crate) fn from_source(
+        tokens: S,
+        operational_settings: &'a OperationalSettings,
+        error_manager: ErrorManager,
+    ) -> Self {
         let debug_config = DebugConfig::from_debug_mode(operational_settings.debug_mode);
 
         let dynamic_limit  = tokens.len() * MAX_ITERATIONS_PER_TOKEN;
@@ -118,11 +119,10 @@ impl<'a> SchemaSectionParser<'a> {
         }
 
         SchemaSectionParser {
-            tokens,
+            cursor: Cursor::new(tokens),
             operational_settings,
             error_manager,
             debug_config,
-            position: 0,
             last_position: usize::MAX,
             stuck_count: 0,
             iteration_count: 0,
@@ -173,13 +173,13 @@ impl<'a> SchemaSectionParser<'a> {
     /// appends their arenas to one with [`Arena::append`] and moves each section with its
     /// `shifted` method. The error handling is the same as in `parse_section`.
     pub fn parse_section_doc(&mut self) -> Option<DocSchema> {
-        let section_start_pos = Position::from_token(self.current());
+        let section_start_pos = self.cursor.here();
         self.reset_parse_state();
 
         let mut fields: Vec<DocSchemaField> = Vec::with_capacity(8);
 
         if !self.match_and_consume_symbol('(') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(ParseErrorType::MissingToken, "Expected '(' to start SCHEMA section", &current);
             if self.should_halt_section() {
                 return self.partial_or_none(section_start_pos, fields);
@@ -190,11 +190,11 @@ impl<'a> SchemaSectionParser<'a> {
         }
 
         if self.is_current_symbol(')') {
-            self.advance();
+            self.cursor.advance();
             return Some(self.finish_section(fields, section_start_pos));
         }
 
-        while !self.is_at_end() && !self.is_current_symbol(')') && !self.should_terminate_loop() {
+        while !self.cursor.is_at_end() && !self.is_current_symbol(')') && !self.should_terminate_loop() {
             self.track_progress();
 
             if self.is_stuck() {
@@ -204,7 +204,7 @@ impl<'a> SchemaSectionParser<'a> {
 
             // Commas between fields are optional, exactly as between @DATA entries.
             if self.is_current_symbol(',') {
-                self.advance();
+                self.cursor.advance();
                 continue;
             }
 
@@ -224,7 +224,7 @@ impl<'a> SchemaSectionParser<'a> {
         }
 
         if !self.match_and_consume_symbol(')') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(ParseErrorType::MissingToken, "Expected ')' to close SCHEMA section", &current);
             if self.should_halt_section() {
                 return self.partial_or_none(section_start_pos, fields);
@@ -249,13 +249,13 @@ impl<'a> SchemaSectionParser<'a> {
     // One field: `path = Schema.Method(args)`.
 
     fn parse_schema_field(&mut self) -> Option<DocSchemaField> {
-        let field_start_pos = Position::from_token(self.current());
+        let field_start_pos = self.cursor.here();
 
         let segments = self.parse_field_path()?;
         let path_text = segments.join(".");
 
         if !self.match_and_consume_symbol('=') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             let msg = format!("Expected '=' after schema path '{}'", path_text);
             self.report_error(ParseErrorType::MissingToken, &msg, &current);
             if self.should_halt_section() { return None; }
@@ -281,7 +281,7 @@ impl<'a> SchemaSectionParser<'a> {
         segments.push(first);
 
         while self.is_current_symbol('.') {
-            self.advance();
+            self.cursor.advance();
             let seg = self.parse_path_segment("Expected an identifier after '.' in a SCHEMA path")?;
             segments.push(seg);
         }
@@ -293,11 +293,14 @@ impl<'a> SchemaSectionParser<'a> {
     /// property may legitimately be called `string` or `date`, and this
     /// position is unambiguous.
     fn parse_path_segment(&mut self, context: &str) -> Option<String> {
-        match &self.current().token_type {
-            TokenType::Identifier(id) => { let s = id.to_string(); self.advance(); Some(s) }
-            TokenType::Keyword(k)     => { let s = k.to_string(); self.advance(); Some(s) }
+        match self.cursor.kind() {
+            Kind::Identifier | Kind::Keyword => {
+                let word = self.cursor.word().to_string();
+                self.cursor.advance();
+                Some(word)
+            }
             _ => {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 self.report_error(ParseErrorType::UnexpectedToken, context, &current);
                 None
             }
@@ -306,9 +309,9 @@ impl<'a> SchemaSectionParser<'a> {
 
     /// `Schema "." Method "(" ArgList? ")"`
     fn parse_descriptor_call(&mut self, path_text: &str) -> Option<(String, ValueList)> {
-        let is_schema = matches!(&self.current().token_type, TokenType::Identifier(id) if id == "Schema");
+        let is_schema = self.cursor.kind() == Kind::Identifier && self.cursor.word() == "Schema";
         if !is_schema {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             let msg = format!(
                 "Expected 'Schema.<Type>(required, ...)' for '{}', found {}",
                 path_text, current.get_token_value()
@@ -316,22 +319,22 @@ impl<'a> SchemaSectionParser<'a> {
             self.report_error(ParseErrorType::UnexpectedToken, &msg, &current);
             return None;
         }
-        self.advance();
+        self.cursor.advance();
 
         if !self.match_and_consume_symbol('.') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             let msg = format!("Expected '.' after 'Schema' in the descriptor for '{}'", path_text);
             self.report_error(ParseErrorType::MissingToken, &msg, &current);
             return None;
         }
 
-        let method = match &self.current().token_type {
-            TokenType::Identifier(id) => { let m = id.to_string(); self.advance(); m }
-            TokenType::Keyword(k) => {
+        let method = match self.cursor.kind() {
+            Kind::Identifier => { let m = self.cursor.word().to_string(); self.cursor.advance(); m }
+            Kind::Keyword => {
                 // The lowercase spelling is a lexer keyword. Say so, and say what to write
                 // instead, since this is the mistake people are most likely to make.
-                let lower = k.to_string();
-                let current = self.current().clone();
+                let lower = self.cursor.word().to_string();
+                let current = self.cursor.token();
                 let msg = format!(
                     "Schema type names are capitalised: write 'Schema.{}(...)', not 'Schema.{}(...)'",
                     capitalise(&lower), lower
@@ -340,7 +343,7 @@ impl<'a> SchemaSectionParser<'a> {
                 return None;
             }
             _ => {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 let msg = format!(
                     "Expected a schema type name after 'Schema.' for '{}', found {}",
                     path_text, current.get_token_value()
@@ -351,7 +354,7 @@ impl<'a> SchemaSectionParser<'a> {
         };
 
         if !self.match_and_consume_symbol('(') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             let msg = format!("Expected '(' after 'Schema.{}'", method);
             self.report_error(ParseErrorType::MissingToken, &msg, &current);
             return None;
@@ -359,11 +362,11 @@ impl<'a> SchemaSectionParser<'a> {
 
         let mut arguments: Vec<ValueId> = Vec::with_capacity(3);
 
-        while !self.is_at_end() && !self.is_current_symbol(')') {
+        while !self.cursor.is_at_end() && !self.is_current_symbol(')') {
             match self.parse_argument() {
                 Some(v) => arguments.push(v),
                 None => {
-                    let current = self.current().clone();
+                    let current = self.cursor.token();
                     let msg = format!(
                         "Expected a literal argument (bool, number or string) in 'Schema.{}(...)', found {}",
                         method, current.get_token_value()
@@ -374,9 +377,9 @@ impl<'a> SchemaSectionParser<'a> {
             }
 
             if self.is_current_symbol(',') {
-                self.advance();
+                self.cursor.advance();
             } else if !self.is_current_symbol(')') {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 let msg = format!(
                     "Expected ',' or ')' in 'Schema.{}(...)' arguments, found {}",
                     method, current.get_token_value()
@@ -387,7 +390,7 @@ impl<'a> SchemaSectionParser<'a> {
         }
 
         if !self.match_and_consume_symbol(')') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             let msg = format!("Expected ')' to close 'Schema.{}(...)'", method);
             self.report_error(ParseErrorType::MissingToken, &msg, &current);
             return None;
@@ -400,29 +403,27 @@ impl<'a> SchemaSectionParser<'a> {
     /// One literal argument. Negative numbers arrive as a single signed
     /// numeric token from the lexer, so no unary-minus handling is needed.
     fn parse_argument(&mut self) -> Option<ValueId> {
-        // `tokens` is a copy of the shared slice reference, so `token` does not borrow `self`
-        // and the arena can be borrowed mutably while the token is still read.
-        let tokens: &'a [Token] = self.tokens;
-        let token: &'a Token = tokens.get(self.position).unwrap_or(&EOF);
-        let pos = Position::from_token(token);
+                // A copy of the cursor, so the arena can be borrowed while the token is read.
+        let at = self.cursor;
+        let pos = at.here();
         let arena = &mut self.arena;
 
-        let node = match &token.token_type {
-            TokenType::String(s)             => Some(ValueNode::String  { value: arena.alloc_str(s), position: pos }),
-            TokenType::StringSingle(s)       => Some(ValueNode::String  { value: arena.alloc_str(s), position: pos }),
-            TokenType::Integer(i)            => Some(ValueNode::Integer { value: *i, position: pos }),
-            TokenType::Long(i)               => Some(ValueNode::Long    { value: *i, position: pos }),
-            TokenType::Float(fl)             => Some(ValueNode::Float   { value: *fl, position: pos }),
-            TokenType::Double(d)             => Some(ValueNode::Double  { value: *d, position: pos }),
-            TokenType::ScientificNotation(d) => Some(ValueNode::ScientificNotation { value: *d, position: pos }),
-            TokenType::Bool(b)               => Some(ValueNode::Boolean { value: *b, position: pos }),
-            TokenType::Keyword(k) if *k == "true"  => Some(ValueNode::Boolean { value: true,  position: pos }),
-            TokenType::Keyword(k) if *k == "false" => Some(ValueNode::Boolean { value: false, position: pos }),
+        let node = match at.kind() {
+            Kind::String             => Some(ValueNode::String  { value: arena.alloc_str(&at.text()), position: pos }),
+            Kind::StringSingle       => Some(ValueNode::String  { value: arena.alloc_str(&at.text()), position: pos }),
+            Kind::Integer            => Some(ValueNode::Integer { value: at.integer(), position: pos }),
+            Kind::Long               => Some(ValueNode::Long    { value: at.long(), position: pos }),
+            Kind::Float             => Some(ValueNode::Float   { value: at.float(), position: pos }),
+            Kind::Double             => Some(ValueNode::Double  { value: at.double(), position: pos }),
+            Kind::ScientificNotation => Some(ValueNode::ScientificNotation { value: at.double(), position: pos }),
+            Kind::Bool(b)               => Some(ValueNode::Boolean { value: b, position: pos }),
+            Kind::Keyword if at.word() == "true"  => Some(ValueNode::Boolean { value: true,  position: pos }),
+            Kind::Keyword if at.word() == "false" => Some(ValueNode::Boolean { value: false, position: pos }),
             _ => None,
         };
 
         let id = node.map(|n| self.arena.alloc_value(n));
-        if id.is_some() { self.advance(); }
+        if id.is_some() { self.cursor.advance(); }
         id
     }
 
@@ -456,9 +457,9 @@ impl<'a> SchemaSectionParser<'a> {
     fn recover_to_symbol(&mut self, symbol: char, max_steps: usize) -> bool {
         if self.operational_settings.error_handling_strategy != ErrorHandlingStrategy::Recover { return false; }
         for _ in 0..max_steps {
-            if self.is_at_end() { return false; }
-            if self.is_current_symbol(symbol) { self.advance(); return true; }
-            self.advance();
+            if self.cursor.is_at_end() { return false; }
+            if self.is_current_symbol(symbol) { self.cursor.advance(); return true; }
+            self.cursor.advance();
         }
         false
     }
@@ -470,20 +471,20 @@ impl<'a> SchemaSectionParser<'a> {
         if self.operational_settings.error_handling_strategy != ErrorHandlingStrategy::Recover { return false; }
         let mut depth: usize = 0;
         for _ in 0..100 {
-            if self.is_at_end() { return true; }
+            if self.cursor.is_at_end() { return true; }
             if self.is_current_symbol('(') {
                 depth += 1;
-                self.advance();
+                self.cursor.advance();
             } else if self.is_current_symbol(')') {
                 if depth == 0 { return true; }
                 depth -= 1;
-                self.advance();
+                self.cursor.advance();
                 if depth == 0 { return true; }
             } else if depth == 0 && self.is_current_symbol(',') {
-                self.advance();
+                self.cursor.advance();
                 return true;
             } else {
-                self.advance();
+                self.cursor.advance();
             }
         }
         false
@@ -492,7 +493,7 @@ impl<'a> SchemaSectionParser<'a> {
     fn reconstruct_source_line(&self, token: &Token) -> Option<String> {
         let mut source = String::new();
         let mut col = 0usize;
-        for t in self.tokens.iter().filter(|t| t.line == token.line) {
+        for t in self.cursor.tokens_on_line(token.line) {
             while col < t.column { source.push(' '); col += 1; }
             let v = t.get_token_value();
             col += v.len();
@@ -502,28 +503,13 @@ impl<'a> SchemaSectionParser<'a> {
     }
 
     #[inline]
-    fn current(&self) -> &Token {
-        self.tokens.get(self.position).unwrap_or(&EOF)
-    }
-
-    #[inline]
-    fn is_at_end(&self) -> bool {
-        self.position >= self.tokens.len() || matches!(self.current().token_type, TokenType::EndOfFile)
-    }
-
-    #[inline]
-    fn advance(&mut self) {
-        if self.position < self.tokens.len() { self.position += 1; }
-    }
-
-    #[inline]
     fn is_current_symbol(&self, symbol: char) -> bool {
-        matches!(&self.current().token_type, TokenType::Symbol(s) if *s == symbol)
+        self.cursor.kind() == Kind::Symbol(symbol)
     }
 
     #[inline]
     fn match_and_consume_symbol(&mut self, symbol: char) -> bool {
-        if self.is_current_symbol(symbol) { self.advance(); true } else { false }
+        if self.is_current_symbol(symbol) { self.cursor.advance(); true } else { false }
     }
 
     fn reset_parse_state(&mut self) {
@@ -535,10 +521,10 @@ impl<'a> SchemaSectionParser<'a> {
 
     fn track_progress(&mut self) {
         self.iteration_count += 1;
-        if self.position == self.last_position {
+        if self.cursor.position() == self.last_position {
             self.stuck_count += 1;
         } else {
-            self.last_position = self.position;
+            self.last_position = self.cursor.position();
             self.stuck_count = 0;
         }
     }
@@ -557,15 +543,15 @@ impl<'a> SchemaSectionParser<'a> {
     }
 
     fn force_advance(&mut self) -> bool {
-        if self.is_at_end() { return false; }
-        self.advance();
+        if self.cursor.is_at_end() { return false; }
+        self.cursor.advance();
         self.stuck_count = 0;
         true
     }
 
     #[inline]
     fn ensure_progress(&mut self) {
-        if !self.is_at_end() { self.advance(); }
+        if !self.cursor.is_at_end() { self.cursor.advance(); }
     }
 }
 

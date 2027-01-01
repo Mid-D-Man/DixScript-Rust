@@ -25,7 +25,7 @@ use crate::Compiler::AST::*;
 use crate::Compiler::AST::arena::{
     Arena, ArenaOffsets, DocData, DocQuickFuncs, DocRawBlock, DocSchema, DocSecurity, Document,
 };
-use crate::Compiler::Core::Tokenizer::{Token, TokenType};
+use crate::Compiler::Core::Tokenizer::{CompactSection, Kind, Token, TokenType};
 use crate::Compiler::Core::Tokenizer::token::SectionId;
 use crate::Compiler::Core::Tokenizer::compact::{CompactTokens, Shape};
 use crate::Compiler::Core::Tokenizer::config_token_splitter::CompactConfigSplit;
@@ -34,6 +34,7 @@ use crate::Compiler::Core::{OperationalSettings, ErrorHandlingStrategy};
 use crate::Compiler::VersionControl::VersionConstraints;
 use crate::Compiler::Utilities::{SecurityUtilities, CommentFilter};
 use crate::ErrorManager::{ErrorManager, ParseException, DebugConfig};
+use std::borrow::Cow;
 use web_time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -42,10 +43,32 @@ const CONCURRENT_PARSING_ENABLED: bool = true;
 const CONCURRENT_PARSING_ENABLED: bool = false;
 
 #[derive(Debug)]
-struct SectionData {
+struct SectionData<'c> {
     name:     String,
-    tokens:   Vec<Token>,
+    tokens:   SectionTokens<'c>,
     position: usize,
+}
+
+/// A section's tokens: built ones from the full path, or a view of the compact stream.
+enum SectionTokens<'c> {
+    Full(Vec<Token>),
+    Compact(CompactSection<'c>),
+}
+
+impl SectionTokens<'_> {
+    /// Full tokens, for a parser that does not read compact ones yet.
+    fn full(&self) -> Cow<'_, [Token]> {
+        match self {
+            SectionTokens::Full(tokens) => Cow::Borrowed(tokens),
+            SectionTokens::Compact(view) => Cow::Owned(view.to_tokens()),
+        }
+    }
+}
+
+impl std::fmt::Debug for SectionTokens<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.full().fmt(f)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -112,9 +135,6 @@ pub struct GeneralParser<'a> {
     is_advanced_mode:       bool,
     /// See module-level doc comment.
     propagate_error_manager: bool,
-    /// Sections taken from compact tokens, with the token count the full path would
-    /// see.  Set by [`Self::with_compact_tokens`].
-    prepared: Option<(usize, Result<Vec<SectionData>, ParseException>)>,
 }
 
 impl<'a> GeneralParser<'a> {
@@ -208,7 +228,6 @@ impl<'a> GeneralParser<'a> {
 
         Ok(GeneralParser {
             tokens: filtered,
-            prepared: None,
             config_section,
             operational_settings,
             debug_config,
@@ -236,13 +255,6 @@ impl<'a> GeneralParser<'a> {
         Ok(self.parse_document()?.export())
     }
 
-    /// Takes the sections straight from compact tokens, building each token once, into its
-    /// section.  Build the parser with no tokens first.
-    pub(crate) fn with_compact_tokens(mut self, compact: &CompactTokens<'_>, split: &CompactConfigSplit) -> Self {
-        self.prepared = Some(sections_from_compact(compact, split));
-        self
-    }
-
     /// Parses the file and returns it as a [`Document`]: one arena that holds every value,
     /// expression and statement, and the sections that point into it.
     ///
@@ -250,9 +262,29 @@ impl<'a> GeneralParser<'a> {
     /// parsed in parallel each build into an arena of their own; those arenas are appended to
     /// the document's arena in source order, whichever thread finished first, and each section is
     /// moved with its arena. Either way the result is the same on every run.
-    pub fn parse_document(mut self) -> Result<Document, ParseException> {
+    pub fn parse_document(self) -> Result<Document, ParseException> {
+        let token_count = self.tokens.len();
+        self.parse_with(token_count, Self::extract_all_sections)
+    }
+
+    /// [`parse_document`](Self::parse_document) over compact tokens. The sections are views of
+    /// `compact`, so a parser that reads compact tokens builds no `Token`. Build the parser with
+    /// no tokens first.
+    pub(crate) fn parse_compact_document(
+        self,
+        compact: &CompactTokens<'_>,
+        split: &CompactConfigSplit,
+    ) -> Result<Document, ParseException> {
+        let (rest, token_count, added_eof) = compact_rest(split);
+        self.parse_with(token_count, |_| extract_compact(compact, split, &rest, added_eof))
+    }
+
+    fn parse_with<'c>(
+        mut self,
+        token_count: usize,
+        extract: impl FnOnce(&mut Self) -> Result<Vec<SectionData<'c>>, ParseException>,
+    ) -> Result<Document, ParseException> {
         let t_total = Instant::now();
-        let token_count = self.prepared.as_ref().map_or(self.tokens.len(), |prepared| prepared.0);
 
         if self.debug_config.is_enabled {
             self.error_manager.log_info_with(|| format!(
@@ -274,10 +306,7 @@ impl<'a> GeneralParser<'a> {
         }
 
         let t_extract  = Instant::now();
-        let sections   = match self.prepared.take() {
-            Some((_, sections)) => sections?,
-            None => self.extract_all_sections()?,
-        };
+        let sections   = extract(&mut self)?;
         let extract_ms = t_extract.elapsed().as_secs_f64() * 1000.0;
 
         if self.debug_config.is_enabled {
@@ -312,7 +341,7 @@ impl<'a> GeneralParser<'a> {
 
     // ── Section parsing internals ─────────────────────────────────────────────
 
-    fn should_use_concurrent_parsing(&self, sections: &[SectionData]) -> bool {
+    fn should_use_concurrent_parsing(&self, sections: &[SectionData<'_>]) -> bool {
         if cfg!(target_arch = "wasm32") || !cfg!(feature = "rayon-support") { return false; }
         CONCURRENT_PARSING_ENABLED
             && self.allow_concurrent
@@ -324,7 +353,7 @@ impl<'a> GeneralParser<'a> {
             )
     }
 
-    fn extract_all_sections(&mut self) -> Result<Vec<SectionData>, ParseException> {
+    fn extract_all_sections(&mut self) -> Result<Vec<SectionData<'static>>, ParseException> {
         let mut sections = Vec::new();
         while !self.is_at_end() {
             self.skip_non_meaningful_tokens();
@@ -336,7 +365,7 @@ impl<'a> GeneralParser<'a> {
 
             let start_pos      = self.position;
             let (name, tokens) = self.extract_section()?;
-            sections.push(SectionData { name, tokens, position: start_pos });
+            sections.push(SectionData { name, tokens: SectionTokens::Full(tokens), position: start_pos });
         }
         Ok(sections)
     }
@@ -405,7 +434,7 @@ impl<'a> GeneralParser<'a> {
 
     fn parse_sections_sequential(
         &self,
-        sections: Vec<SectionData>,
+        sections: Vec<SectionData<'_>>,
         script:   &mut Document,
     ) -> Result<(), ParseException> {
         for section in sections {
@@ -416,7 +445,7 @@ impl<'a> GeneralParser<'a> {
 
     fn parse_sections_concurrent(
         &self,
-        sections: Vec<SectionData>,
+        sections: Vec<SectionData<'_>>,
         script:   &mut Document,
     ) -> Result<(), ParseException> {
         #[cfg(all(not(target_arch = "wasm32"), feature = "rayon-support"))]
@@ -451,7 +480,7 @@ impl<'a> GeneralParser<'a> {
     /// final ids of that arena. A section that yields nothing leaves no nodes behind.
     fn parse_section_inner(
         &self,
-        section: &SectionData,
+        section: &SectionData<'_>,
         arena: &mut Arena,
     ) -> Result<ParsedSection, ParseException> {
         if !self.is_section_allowed(&section.name) {
@@ -470,15 +499,37 @@ impl<'a> GeneralParser<'a> {
         // Helper: either propagate our isolated EM or let each sub-parser
         // acquire the shared singleton via its own new().
         macro_rules! make_section_parser {
-            ($Parser:ty) => {
+            ($Parser:ident, $tokens:expr) => {
                 if self.propagate_error_manager {
-                    <$Parser>::new_with_error_manager(
-                        &section.tokens,
+                    $Parser::new_with_error_manager(
+                        $tokens,
                         self.operational_settings,
                         self.error_manager.clone(),
                     )
                 } else {
-                    <$Parser>::new(&section.tokens, self.operational_settings)
+                    $Parser::new($tokens, self.operational_settings)
+                }
+            };
+        }
+
+        // For a parser that reads either kind of token: the compact view is handed over as it is.
+        macro_rules! run_on_source {
+            ($Parser:ident, |$parser:ident| $body:expr) => {
+                match &section.tokens {
+                    SectionTokens::Full(tokens) => {
+                        let mut $parser = make_section_parser!($Parser, tokens);
+                        $body
+                    }
+                    SectionTokens::Compact(view) => {
+                        let error_manager = if self.propagate_error_manager {
+                            self.error_manager.clone()
+                        } else {
+                            ErrorManager::get_shared_instance()
+                        };
+                        let mut $parser =
+                            $Parser::from_source(*view, self.operational_settings, error_manager);
+                        $body
+                    }
                 }
             };
         }
@@ -497,27 +548,22 @@ impl<'a> GeneralParser<'a> {
         }
 
         let result = match section.name.as_str() {
-            "DLM"        => Ok(ParsedSection::DLM(make_section_parser!(DlmSectionParser).parse_section())),
-            "ENUMS"      => Ok(ParsedSection::Enums(make_section_parser!(EnumsSectionParser).parse_section())),
-            "IMPORTS"    => Ok(ParsedSection::Imports(make_section_parser!(ImportsSectionParser).parse_section())),
+            "DLM"        => Ok(ParsedSection::DLM(run_on_source!(DlmSectionParser, |parser| parser.parse_section()))),
+            "ENUMS"      => Ok(ParsedSection::Enums(run_on_source!(EnumsSectionParser, |parser| parser.parse_section()))),
+            "IMPORTS"    => Ok(ParsedSection::Imports(run_on_source!(ImportsSectionParser, |parser| parser.parse_section()))),
             "QUICKFUNCS" => {
-                let mut parser = make_section_parser!(QuickFuncsSectionParser);
+                let tokens = section.tokens.full();
+                let mut parser = make_section_parser!(QuickFuncsSectionParser, &tokens);
                 Ok(ParsedSection::QuickFuncs(parse_into_arena!(parser)))
             }
             "DATA"       => {
-                let mut parser = make_section_parser!(DataSectionParser);
+                let tokens = section.tokens.full();
+                let mut parser = make_section_parser!(DataSectionParser, &tokens);
                 Ok(ParsedSection::Data(parse_into_arena!(parser)))
             }
-            "SECURITY"   => {
-                let mut parser = make_section_parser!(SecuritySectionParser);
-                Ok(ParsedSection::Security(parse_into_arena!(parser)))
-            }
-            "RAW"        => {
-                let mut parser = make_section_parser!(RawSectionParser);
-                Ok(ParsedSection::Raw(parse_into_arena!(parser)))
-            }
-            "SCHEMA"     => {
-                let mut schema_parser = make_section_parser!(SchemaSectionParser);
+            "SECURITY" => Ok(ParsedSection::Security(run_on_source!(SecuritySectionParser, |parser| parse_into_arena!(parser)))),
+            "RAW"      => Ok(ParsedSection::Raw(run_on_source!(RawSectionParser, |parser| parse_into_arena!(parser)))),
+            "SCHEMA"     => run_on_source!(SchemaSectionParser, |schema_parser| {
                 let block = parse_into_arena!(schema_parser);
                 // A malformed @SCHEMA must not silently vanish: an absent
                 // schema means NO validation, so a typo would quietly switch
@@ -530,7 +576,7 @@ impl<'a> GeneralParser<'a> {
                     }
                     _ => Ok(ParsedSection::Schema(block)),
                 }
-            }
+            }),
             _ => Err(ParseException::new(format!("Unknown section: @{}", section.name))),
         };
 
@@ -546,7 +592,7 @@ impl<'a> GeneralParser<'a> {
 
     fn parse_and_assign_section(
         &self,
-        section: &SectionData,
+        section: &SectionData<'_>,
         script:  &mut Document,
     ) -> Result<(), ParseException> {
         match self.parse_section_inner(section, &mut script.arena) {
@@ -670,13 +716,9 @@ impl<'a> GeneralParser<'a> {
     #[inline] fn skip_non_meaningful_tokens(&mut self) {}
             }
 
-/// The sections `extract_all_sections` finds in the tokens left after `@CONFIG` and the
-/// comment filter, built straight from compact tokens.  The first value is that token
-/// count.  Every rule here mirrors `extract_section` and `pack_section_tokens`.
-fn sections_from_compact(
-    compact: &CompactTokens<'_>,
-    split: &CompactConfigSplit,
-) -> (usize, Result<Vec<SectionData>, ParseException>) {
+/// The compact entries left for the sections after `@CONFIG` and the comments are taken out, the
+/// token count the full path would see, and whether that count includes an added end marker.
+fn compact_rest(split: &CompactConfigSplit) -> (Vec<u32>, usize, bool) {
     let shapes = &split.shapes;
     let rest: Vec<u32> = (0..split.config.start)
         .chain(split.config.end..shapes.len())
@@ -686,51 +728,49 @@ fn sections_from_compact(
     // The comment filter ends the stream with an EOF if it has none.
     let added_eof = rest.last().map_or(true, |&i| shapes[i as usize] != Shape::End);
     let count = rest.len() + usize::from(added_eof);
-    (count, extract_compact(compact, split, &rest, added_eof))
+    (rest, count, added_eof)
 }
 
-fn extract_compact(
-    compact: &CompactTokens<'_>,
+/// The sections `extract_all_sections` finds, as views of the compact stream. Every rule here
+/// mirrors `extract_section` and `pack_section_tokens`.
+fn extract_compact<'c>(
+    compact: &'c CompactTokens<'c>,
     split: &CompactConfigSplit,
-    rest: &[u32],
+    rest: &'c [u32],
     added_eof: bool,
-) -> Result<Vec<SectionData>, ParseException> {
+) -> Result<Vec<SectionData<'c>>, ParseException> {
     let shape = |k: usize| split.shapes[rest[k] as usize];
     let at_end = |k: usize| k >= rest.len() || shape(k) == Shape::End;
-    let build = |k: usize, out: &mut Vec<Token>| compact.push_entry(rest[k] as usize, &split.rich, out);
     // Where the parser's current token is, for synthesized parentheses.
-    let place = |k: usize| {
-        let mut one = Vec::with_capacity(1);
-        if k < rest.len() {
-            build(k, &mut one);
-        } else if let Some(last) = rest.len().checked_sub(1) {
-            build(last, &mut one);
+    let place = |k: usize| match rest.get(k).or_else(|| rest.last()) {
+        Some(&entry) => {
+            let t = &compact.tokens[entry as usize];
+            let past_end = usize::from(k >= rest.len() && added_eof);
+            (t.line as usize, t.column as usize + past_end)
         }
-        match one.first() {
-            Some(t) if k >= rest.len() && added_eof => (t.line, t.column + 1),
-            Some(t) => (t.line, t.column),
-            None => (1, 1),
-        }
+        None => (1, 1),
     };
 
     let mut sections = Vec::new();
     let mut k = 0;
     while !at_end(k) {
         let start_pos = k;
-        let mut head = Vec::with_capacity(1);
-        build(k, &mut head);
-        let section_name = match &head[0].token_type {
-            TokenType::SectionDLM        => "DLM",
-            TokenType::SectionEnums      => "ENUMS",
-            TokenType::SectionImports    => "IMPORTS",
-            TokenType::SectionQuickFuncs => "QUICKFUNCS",
-            TokenType::SectionData       => "DATA",
-            TokenType::SectionSecurity   => "SECURITY",
-            TokenType::SectionRaw        => "RAW",
-            TokenType::SectionSchema     => "SCHEMA",
-            other => return Err(ParseException::new(format!(
-                "Expected section keyword, found: {}", other
-            ))),
+        let section_name = match compact.kind_at(rest[k] as usize) {
+            Kind::Section(SectionId::Dlm)        => "DLM",
+            Kind::Section(SectionId::Enums)      => "ENUMS",
+            Kind::Section(SectionId::Imports)    => "IMPORTS",
+            Kind::Section(SectionId::QuickFuncs) => "QUICKFUNCS",
+            Kind::Section(SectionId::Data)       => "DATA",
+            Kind::Section(SectionId::Security)   => "SECURITY",
+            Kind::Section(SectionId::Raw)        => "RAW",
+            Kind::Section(SectionId::Schema)     => "SCHEMA",
+            _ => {
+                let mut found = Vec::with_capacity(1);
+                compact.push_entry(rest[k] as usize, &mut found);
+                return Err(ParseException::new(format!(
+                    "Expected section keyword, found: {}", found[0].token_type
+                )));
+            }
         };
         k += 1;
         let section_id = SectionId::from_context_str(section_name);
@@ -755,24 +795,14 @@ fn extract_compact(
             end += 1;
         }
 
-        let mut tokens = Vec::with_capacity(end - k + 3);
-        if has_open {
-            build(k, &mut tokens);
-        } else {
-            let (line, column) = place(k);
-            tokens.push(Token::new(TokenType::Symbol('('), line, column, section_id));
-        }
-        for j in first..end {
-            build(j, &mut tokens);
-        }
-        if cut_by_keyword {
-            let (line, column) = place(end);
-            tokens.push(Token::new(TokenType::Symbol(')'), line, column, section_id));
-        }
-        let last_line = tokens.last().map(|t| t.line).unwrap_or(1);
-        let last_column = tokens.last().map(|t| t.column + 1).unwrap_or(1);
-        tokens.push(Token::eof(last_line, last_column));
-        sections.push(SectionData { name: section_name.to_string(), tokens, position: start_pos });
+        let open = (!has_open).then(|| place(k));
+        let close = cut_by_keyword.then(|| place(end));
+        let view = CompactSection::new(compact, &rest[k..end], open, close, section_id);
+        sections.push(SectionData {
+            name: section_name.to_string(),
+            tokens: SectionTokens::Compact(view),
+            position: start_pos,
+        });
         k = end;
     }
     Ok(sections)
@@ -786,8 +816,7 @@ mod compact_sections_tests {
     use crate::Compiler::Core::Tokenizer::{split_config_tokens, Tokenizer};
 
     /// The compact path splits off `@CONFIG` and extracts sections exactly as the full
-    /// one does.  Unit tests get stored full tokens from the compact scanner; the raw
-    /// compact entries are exercised by every integration test that loads a file.
+    /// one does, over raw compact entries as a normal build scans them.
     #[test]
     fn compact_sections_match_full_sections() {
         const INPUTS: &[&str] = &[
@@ -814,7 +843,7 @@ mod compact_sections_tests {
             let settings = OperationalSettings::default();
             let errors = ErrorManager::get_shared_instance();
             let full = split_config_tokens(Tokenizer::new(input, &settings).tokenize().tokens);
-            let compact = Tokenizer::new(input, &settings).tokenize_compact();
+            let compact = Tokenizer::new(input, &settings).without_testing_mode().tokenize_compact();
             let split = split_config_compact(&compact);
             assert_eq!(format!("{:?}", full.config_tokens), format!("{:?}", split.config_tokens), "config of {input:?}");
 
@@ -829,7 +858,8 @@ mod compact_sections_tests {
             .expect("parser");
             let count = parser.tokens.len();
             let expected = parser.extract_all_sections();
-            let (compact_count, got) = sections_from_compact(&compact, &split);
+            let (rest, compact_count, added_eof) = compact_rest(&split);
+            let got = extract_compact(&compact, &split, &rest, added_eof);
             assert_eq!(count, compact_count, "token count of {input:?}");
             assert_eq!(format!("{expected:?}"), format!("{got:?}"), "sections of {input:?}");
         }

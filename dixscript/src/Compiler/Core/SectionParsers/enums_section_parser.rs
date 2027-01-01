@@ -16,20 +16,18 @@
 use crate::Compiler::AST::{EnumsSection, EnumDeclaration, EnumField, Position};
 use crate::Compiler::Core::{OperationalSettings, ErrorHandlingStrategy};
 use crate::ErrorManager::{ErrorManager, ParseErrorType,DebugConfig};
-use crate::Compiler::Core::Tokenizer::{Token, TokenType};
-use crate::Compiler::Core::Tokenizer::token::SectionId;
+use crate::Compiler::Core::Tokenizer::{Cursor, Kind, Token, TokenSource};
 use crate::Utilities::{Keywords, section_estimate, estimate_enum_fields_count};
 
 const MAX_ITERATIONS_PER_TOKEN: usize = 3;
 const ABSOLUTE_MAX_ITERATIONS: usize = 500_000;
 const MAX_STUCK_COUNT: usize = 3;
 
-pub struct EnumsSectionParser<'a> {
-    tokens: &'a [Token],
+pub struct EnumsSectionParser<'a, S = &'a [Token]> {
+    cursor: Cursor<S>,
     operational_settings: &'a OperationalSettings,
     error_manager: ErrorManager,
     debug_config: DebugConfig,
-    position: usize,
     last_position: usize,
     stuck_count: usize,
     iteration_count: usize,
@@ -43,10 +41,21 @@ impl<'a> EnumsSectionParser<'a> {
 
 }
     pub fn new_with_error_manager(
-    tokens: &'a [Token],
-    operational_settings: &'a OperationalSettings,
-    error_manager: ErrorManager,
-) -> Self {
+        tokens: &'a [Token],
+        operational_settings: &'a OperationalSettings,
+        error_manager: ErrorManager,
+    ) -> Self {
+        Self::from_source(tokens, operational_settings, error_manager)
+    }
+}
+
+impl<'a, S: TokenSource<'a>> EnumsSectionParser<'a, S> {
+    /// A parser over any [`TokenSource`], full tokens or a compact section.
+    pub(crate) fn from_source(
+        tokens: S,
+        operational_settings: &'a OperationalSettings,
+        error_manager: ErrorManager,
+    ) -> Self {
 
         let debug_config = DebugConfig::from_debug_mode(operational_settings.debug_mode);
 
@@ -62,11 +71,10 @@ impl<'a> EnumsSectionParser<'a> {
         }
 
         EnumsSectionParser {
-            tokens,
+            cursor: Cursor::new(tokens),
             operational_settings,
             error_manager,
             debug_config,
-            position: 0,
             last_position: usize::MAX,
             stuck_count: 0,
             iteration_count: 0,
@@ -76,13 +84,13 @@ impl<'a> EnumsSectionParser<'a> {
     }
 
     pub fn parse_section(&mut self) -> Option<EnumsSection> {
-        let section_start_pos = Position::from_token(self.current());
+        let section_start_pos = self.cursor.here();
         self.reset_parse_state();
 
-        let mut enum_declarations = Vec::with_capacity(section_estimate(2, self.tokens.len(), 20));
+        let mut enum_declarations = Vec::with_capacity(section_estimate(2, self.cursor.len(), 20));
 
         if !self.match_and_consume_symbol('(') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(ParseErrorType::MissingToken, "Expected '(' to start ENUMS section", &current);
             if self.should_halt_section() {
                 return self.partial_or_none(section_start_pos);
@@ -92,7 +100,7 @@ impl<'a> EnumsSectionParser<'a> {
             }
         }
 
-        while !self.is_at_end() && !self.is_current_symbol(')') && !self.should_terminate_loop() {
+        while !self.cursor.is_at_end() && !self.is_current_symbol(')') && !self.should_terminate_loop() {
             self.track_progress();
 
             if self.is_stuck() {
@@ -103,13 +111,13 @@ impl<'a> EnumsSectionParser<'a> {
             }
 
             if self.is_current_symbol(',') {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 self.report_error(
                     ParseErrorType::SectionSyntaxError,
                     "Commas are not allowed between enum declarations",
                     &current,
                 );
-                self.advance();
+                self.cursor.advance();
                 continue;
             }
 
@@ -139,7 +147,7 @@ impl<'a> EnumsSectionParser<'a> {
         }
 
         if !self.match_and_consume_symbol(')') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(ParseErrorType::MissingToken, "Expected ')' to close ENUMS section", &current);
             if self.should_halt_section() {
                 return self.partial_or_none(section_start_pos);
@@ -158,11 +166,11 @@ impl<'a> EnumsSectionParser<'a> {
     }
 
     fn parse_enum_declaration(&mut self) -> Option<EnumDeclaration> {
-        let enum_start_pos = Position::from_token(self.current());
+        let enum_start_pos = self.cursor.here();
         let enum_name = self.parse_enum_identifier("Expected enum name identifier", "Cannot use reserved keyword '{}' as enum name")?;
 
         if !self.match_and_consume_symbol('{') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             let msg = format!("Expected '{{' after enum name '{}'", enum_name);
             self.report_error(ParseErrorType::MissingToken, &msg, &current);
             if self.should_halt_section() {
@@ -178,11 +186,11 @@ impl<'a> EnumsSectionParser<'a> {
         }
 
         let mut fields = Vec::with_capacity(estimate_enum_fields_count(
-            self.tokens.len().saturating_sub(self.position),
+            self.cursor.len().saturating_sub(self.cursor.position()),
         ));
         let mut expecting_field = true;
 
-        while !self.is_at_end() && !self.is_current_symbol('}') && !self.should_terminate_loop() {
+        while !self.cursor.is_at_end() && !self.is_current_symbol('}') && !self.should_terminate_loop() {
             self.track_progress();
 
             if self.is_stuck() {
@@ -212,24 +220,22 @@ impl<'a> EnumsSectionParser<'a> {
             }
 
             if self.is_current_symbol(',') {
-                self.advance();
+                self.cursor.advance();
                 expecting_field = true;
             } else if self.is_current_symbol('}') {
                 break;
-            } else if !self.is_at_end() && !expecting_field {
+            } else if !self.cursor.is_at_end() && !expecting_field {
                 // Detect missing `}` when the next token looks like a new enum declaration.
-                if matches!(self.current().token_type, TokenType::Identifier(_)) {
-                    if let Some(next) = self.peek() {
-                        if matches!(next.token_type, TokenType::Symbol('{')) {
-                            let current = self.current().clone();
+                if self.cursor.kind() == Kind::Identifier {
+                    if self.cursor.kind_at(self.cursor.position() + 1) == Kind::Symbol('{') {
+                            let current = self.cursor.token();
                             let msg = format!("Missing '}}' to close enum '{}' — found start of next enum", enum_name);
                             self.report_error(ParseErrorType::MissingToken, &msg, &current);
                             break;
-                        }
                     }
                 }
 
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 let msg = format!(
                     "Expected ',' or '}}' after field in '{}', found {}",
                     enum_name,
@@ -244,7 +250,7 @@ impl<'a> EnumsSectionParser<'a> {
         }
 
         if !self.match_and_consume_symbol('}') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             let msg = format!("Expected '}}' to close enum '{}'", enum_name);
             self.report_error(ParseErrorType::MissingToken, &msg, &current);
             if self.should_halt_section() {
@@ -256,7 +262,7 @@ impl<'a> EnumsSectionParser<'a> {
     }
 
     fn parse_enum_field(&mut self) -> Option<EnumField> {
-        let field_start_pos = Position::from_token(self.current());
+        let field_start_pos = self.cursor.here();
         let field_name = self.parse_enum_identifier(
             "Expected enum field name identifier",
             "Cannot use reserved keyword '{}' as field name",
@@ -265,12 +271,12 @@ impl<'a> EnumsSectionParser<'a> {
         if !self.is_current_symbol('=') {
             return Some(EnumField::new(field_name, None, field_start_pos));
         }
-        self.advance();
+        self.cursor.advance();
 
         match self.parse_field_value() {
             Some(value) => Some(EnumField::new(field_name, Some(value), field_start_pos)),
             None => {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 let msg = format!("Expected integer value after '=' in field '{}'", field_name);
                 self.report_error(ParseErrorType::UnexpectedToken, &msg, &current);
                 if self.should_halt_section() {
@@ -286,26 +292,27 @@ impl<'a> EnumsSectionParser<'a> {
     /// `missing_msg` is shown when no identifier is present at all.
     /// `keyword_msg` is a format template with `{}` for the keyword when a reserved word is used.
     fn parse_enum_identifier(&mut self, missing_msg: &str, keyword_msg: &str) -> Option<String> {
-        match &self.current().token_type {
-            TokenType::Identifier(id) => {
-                let name = id.to_string();
-                self.advance();
+        match self.cursor.kind() {
+            Kind::Identifier => {
+                let name = self.cursor.word().to_string();
+                self.cursor.advance();
                 Some(name)
             }
-            TokenType::Keyword(k) => {
+            Kind::Keyword => {
+                let k = self.cursor.word();
                 if Keywords::can_be_identifier_in_context(k, "ENUMS") {
                     let name = k.to_string();
-                    self.advance();
+                    self.cursor.advance();
                     Some(name)
                 } else {
-                    let current = self.current().clone();
+                    let current = self.cursor.token();
                     let msg = keyword_msg.replacen("{}", k, 1);
                     self.report_error(ParseErrorType::UnexpectedToken, &msg, &current);
                     None
                 }
             }
             _ => {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 self.report_error(ParseErrorType::UnexpectedToken, missing_msg, &current);
                 None
             }
@@ -313,15 +320,15 @@ impl<'a> EnumsSectionParser<'a> {
     }
 
     fn parse_field_value(&mut self) -> Option<i32> {
-        match &self.current().token_type {
-            TokenType::Integer(v) => {
-                let val = *v;
-                self.advance();
+        match self.cursor.kind() {
+            Kind::Integer => {
+                let val = self.cursor.integer();
+                self.cursor.advance();
                 Some(val)
             }
-            TokenType::Identifier(id) => {
-                if let Ok(val) = id.parse::<i32>() {
-                    self.advance();
+            Kind::Identifier => {
+                if let Ok(val) = self.cursor.word().parse::<i32>() {
+                    self.cursor.advance();
                     Some(val)
                 } else {
                     None
@@ -363,14 +370,14 @@ impl<'a> EnumsSectionParser<'a> {
             return false;
         }
         for _ in 0..max_steps {
-            if self.is_at_end() {
+            if self.cursor.is_at_end() {
                 return false;
             }
             if self.is_current_symbol(symbol) {
-                self.advance();
+                self.cursor.advance();
                 return true;
             }
-            self.advance();
+            self.cursor.advance();
         }
         false
     }
@@ -380,59 +387,28 @@ impl<'a> EnumsSectionParser<'a> {
             return false;
         }
         for _ in 0..50 {
-            if self.is_at_end() || self.is_current_symbol('}') || self.is_current_symbol(')') {
+            if self.cursor.is_at_end() || self.is_current_symbol('}') || self.is_current_symbol(')') {
                 return true;
             }
-            if matches!(self.current().token_type, TokenType::Identifier(_)) {
-                if let Some(next) = self.peek() {
-                    if matches!(next.token_type, TokenType::Symbol('{')) {
+            if self.cursor.kind() == Kind::Identifier {
+                if self.cursor.kind_at(self.cursor.position() + 1) == Kind::Symbol('{') {
                         return true;
-                    }
                 }
             }
-            self.advance();
+            self.cursor.advance();
         }
         false
     }
 
     #[inline]
-    fn current(&self) -> &Token {
-        static EOF: Token = Token {
-            token_type: TokenType::EndOfFile,
-            line: 1,
-            column: 1,
-            section: SectionId::None,
-        };
-        self.tokens.get(self.position).unwrap_or(&EOF)
-    }
-
-    #[inline]
-    fn peek(&self) -> Option<&Token> {
-        self.tokens.get(self.position + 1)
-    }
-
-    #[inline]
-    fn is_at_end(&self) -> bool {
-        self.position >= self.tokens.len()
-            || matches!(self.current().token_type, TokenType::EndOfFile)
-    }
-
-    #[inline]
-    fn advance(&mut self) {
-        if self.position < self.tokens.len() {
-            self.position += 1;
-        }
-    }
-
-    #[inline]
     fn is_current_symbol(&self, symbol: char) -> bool {
-        matches!(&self.current().token_type, TokenType::Symbol(s) if *s == symbol)
+        self.cursor.kind() == Kind::Symbol(symbol)
     }
 
     #[inline]
     fn match_and_consume_symbol(&mut self, symbol: char) -> bool {
         if self.is_current_symbol(symbol) {
-            self.advance();
+            self.cursor.advance();
             true
         } else {
             false
@@ -442,7 +418,7 @@ impl<'a> EnumsSectionParser<'a> {
     fn reconstruct_source_line(&self, token: &Token) -> Option<String> {
         let mut source = String::new();
         let mut col = 0usize;
-        for t in self.tokens.iter().filter(|t| t.line == token.line) {
+        for t in self.cursor.tokens_on_line(token.line) {
             while col < t.column {
                 source.push(' ');
                 col += 1;
@@ -463,10 +439,10 @@ impl<'a> EnumsSectionParser<'a> {
 
     fn track_progress(&mut self) {
         self.iteration_count += 1;
-        if self.position == self.last_position {
+        if self.cursor.position() == self.last_position {
             self.stuck_count += 1;
         } else {
-            self.last_position = self.position;
+            self.last_position = self.cursor.position();
             self.stuck_count = 0;
         }
     }
@@ -488,18 +464,18 @@ impl<'a> EnumsSectionParser<'a> {
 }
 
     fn force_advance(&mut self) -> bool {
-        if self.is_at_end() {
+        if self.cursor.is_at_end() {
             return false;
         }
-        self.advance();
+        self.cursor.advance();
         self.stuck_count = 0;
         true
     }
 
     #[inline]
     fn ensure_progress(&mut self) {
-        if !self.is_at_end() {
-            self.advance();
+        if !self.cursor.is_at_end() {
+            self.cursor.advance();
         }
     }
 }

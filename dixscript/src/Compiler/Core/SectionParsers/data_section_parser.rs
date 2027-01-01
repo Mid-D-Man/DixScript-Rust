@@ -1299,8 +1299,8 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
                 &format!("Expected ')' to close function call '{}'", function_name),
                 &current,
             );
-            self.current_function_call_depth -= 1;
             if self.should_halt_section() {
+                self.current_function_call_depth -= 1;
                 return None;
             }
         }
@@ -1466,8 +1466,8 @@ fn parse_table_property(&mut self) -> Option<DocDataEntry> {
                 ),
                 &current,
             );
-            self.current_function_call_depth -= 1;
             if self.should_halt_section() {
+                self.current_function_call_depth -= 1;
                 return None;
             }
         }
@@ -3343,3 +3343,38 @@ enum DataEntryType {
     GroupArray,
     ObjectProperty,
                 }
+
+#[cfg(test)]
+mod call_depth_tests {
+    use crate::Compiler::Core::Config::{ConfigSectionHandler, OperationalSettings};
+    use crate::Compiler::Core::Tokenizer::{split_config_tokens, Tokenizer};
+    use crate::Compiler::Core::GeneralParser;
+    use crate::ErrorManager::ErrorManager;
+
+    /// A call left open at the end of the input used to take the depth counter below zero,
+    /// which panics in a debug build.
+    #[test]
+    fn unclosed_call_at_end_of_input_does_not_underflow() {
+        for input in [
+            "@CONFIG(\n  error_handling -> \"continue\"\n)\n@DATA(\n  a = foo(1",
+            "@CONFIG(\n  error_handling -> \"continue\"\n)\n@DATA(\n  a = lib.foo(1",
+        ] {
+            let settings = OperationalSettings::default();
+            let errors = ErrorManager::new_isolated_silent();
+            let split = split_config_tokens(Tokenizer::new(input, &settings).tokenize().tokens);
+            let config = ConfigSectionHandler::new_with_error_manager(None, errors.clone())
+                .process_config_tokens(&split.config_tokens);
+            let parser = GeneralParser::new_for_lsp(
+                split.rest_tokens,
+                &config.config_section,
+                &config.operational_settings,
+                errors.clone(),
+            )
+            .expect("parser");
+            parser.parse_document().expect("continue mode returns a document");
+            let messages: Vec<String> =
+                errors.get_parse_errors().into_iter().map(|e| e.message).collect();
+            assert!(messages.iter().any(|m| m.contains("Expected ')'")), "{input:?}: {messages:?}");
+        }
+    }
+}

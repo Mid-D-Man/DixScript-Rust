@@ -36,16 +36,7 @@ use crate::Compiler::AST::{RawBlock, RawContent, Position};
 use crate::Compiler::AST::arena::{Arena, DocRawBlock, DocRawField, ValueId, ValueNode};
 use crate::Compiler::Core::{OperationalSettings, ErrorHandlingStrategy};
 use crate::ErrorManager::{ErrorManager, ParseErrorType, DebugConfig};
-use crate::Compiler::Core::Tokenizer::{Token, TokenType};
-use crate::Compiler::Core::Tokenizer::token::SectionId;
-
-/// Returned in place of a token when the position is past the end of the slice.
-static EOF: Token = Token {
-    token_type: TokenType::EndOfFile,
-    line: 1,
-    column: 1,
-    section: SectionId::None,
-};
+use crate::Compiler::Core::Tokenizer::{Cursor, Kind, Token, TokenSource};
 
 const MAX_ITERATIONS_PER_TOKEN: usize = 3;
 const ABSOLUTE_MAX_ITERATIONS: usize = 500_000;
@@ -54,12 +45,11 @@ const MAX_STUCK_COUNT: usize = 3;
 /// Parser for the `@RAW(...)` section.
 ///
 /// Create it over the section's tokens and call [`parse_section`](Self::parse_section).
-pub struct RawSectionParser<'a> {
-    tokens: &'a [Token],
+pub struct RawSectionParser<'a, S = &'a [Token]> {
+    cursor: Cursor<S>,
     operational_settings: &'a OperationalSettings,
     error_manager: ErrorManager,
     debug_config: DebugConfig,
-    position: usize,
     last_position: usize,
     stuck_count: usize,
     iteration_count: usize,
@@ -86,6 +76,17 @@ impl<'a> RawSectionParser<'a> {
         operational_settings: &'a OperationalSettings,
         error_manager: ErrorManager,
     ) -> Self {
+        Self::from_source(tokens, operational_settings, error_manager)
+    }
+}
+
+impl<'a, S: TokenSource<'a>> RawSectionParser<'a, S> {
+    /// A parser over any [`TokenSource`], full tokens or a compact section.
+    pub(crate) fn from_source(
+        tokens: S,
+        operational_settings: &'a OperationalSettings,
+        error_manager: ErrorManager,
+    ) -> Self {
         let debug_config = DebugConfig::from_debug_mode(operational_settings.debug_mode);
 
         let dynamic_limit  = tokens.len() * MAX_ITERATIONS_PER_TOKEN;
@@ -100,11 +101,10 @@ impl<'a> RawSectionParser<'a> {
         }
 
         RawSectionParser {
-            tokens,
+            cursor: Cursor::new(tokens),
             operational_settings,
             error_manager,
             debug_config,
-            position: 0,
             last_position: usize::MAX,
             stuck_count: 0,
             iteration_count: 0,
@@ -144,7 +144,7 @@ impl<'a> RawSectionParser<'a> {
     /// appends their arenas to one with [`Arena::append`] and moves each section with its
     /// `shifted` method. The error handling is the same as in `parse_section`.
     pub fn parse_section_doc(&mut self) -> Option<DocRawBlock> {
-        let section_start_pos = Position::from_token(self.current());
+        let section_start_pos = self.cursor.here();
         self.reset_parse_state();
 
         let mut meta_data: Vec<DocRawField> = Vec::with_capacity(4);
@@ -152,7 +152,7 @@ impl<'a> RawSectionParser<'a> {
         let mut content:   Option<RawContent> = None;
 
         if !self.match_and_consume_symbol('(') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(ParseErrorType::MissingToken, "Expected '(' to start RAW section", &current);
             if self.should_halt_section() {
                 return self.partial_or_none(section_start_pos, meta_data, using, content);
@@ -163,11 +163,11 @@ impl<'a> RawSectionParser<'a> {
         }
 
         if self.is_current_symbol(')') {
-            self.advance();
+            self.cursor.advance();
             return Some(self.finish_block(meta_data, using, content, section_start_pos));
         }
 
-        while !self.is_at_end() && !self.is_current_symbol(')') && !self.should_terminate_loop() {
+        while !self.cursor.is_at_end() && !self.is_current_symbol(')') && !self.should_terminate_loop() {
             self.track_progress();
 
             if self.is_stuck() {
@@ -177,11 +177,11 @@ impl<'a> RawSectionParser<'a> {
 
             // Optional commas between entries at the outer level.
             if self.is_current_symbol(',') {
-                self.advance();
+                self.cursor.advance();
                 continue;
             }
 
-            let entry_start_pos = Position::from_token(self.current());
+            let entry_start_pos = self.cursor.here();
             let block_key = match self.parse_identifier_or_keyword(
                 "Expected 'meta_data', 'using', or 'content' in RAW section",
             ) {
@@ -200,7 +200,7 @@ impl<'a> RawSectionParser<'a> {
             };
 
             if !self.match_arrow() {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 let msg = format!(
                     "Expected '->' after '{}', found {}", block_key, current.get_token_value()
                 );
@@ -219,7 +219,7 @@ impl<'a> RawSectionParser<'a> {
             match block_key.as_str() {
                 "meta_data" => {
                     if !meta_data.is_empty() {
-                        let current = self.current().clone();
+                        let current = self.cursor.token();
                         self.report_error(
                             ParseErrorType::UnexpectedToken,
                             "Duplicate 'meta_data' block in the same @RAW section",
@@ -234,7 +234,7 @@ impl<'a> RawSectionParser<'a> {
                 }
                 "using" => {
                     if !using.is_empty() {
-                        let current = self.current().clone();
+                        let current = self.cursor.token();
                         self.report_error(
                             ParseErrorType::UnexpectedToken,
                             "Duplicate 'using' block in the same @RAW section",
@@ -249,7 +249,7 @@ impl<'a> RawSectionParser<'a> {
                 }
                 "content" => {
                     if content.is_some() {
-                        let current = self.current().clone();
+                        let current = self.cursor.token();
                         self.report_error(
                             ParseErrorType::UnexpectedToken,
                             "Duplicate 'content' block in the same @RAW section",
@@ -266,7 +266,7 @@ impl<'a> RawSectionParser<'a> {
                     }
                 }
                 _ => {
-                    let current = self.current().clone();
+                    let current = self.cursor.token();
                     let msg = format!(
                         "Unrecognized RAW block key '{}' — expected 'meta_data', 'using', or 'content'",
                         block_key
@@ -285,7 +285,7 @@ impl<'a> RawSectionParser<'a> {
         }
 
         if !self.match_and_consume_symbol(')') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(ParseErrorType::MissingToken, "Expected ')' to close RAW section", &current);
             if self.should_halt_section() {
                 return self.partial_or_none(section_start_pos, meta_data, using, content);
@@ -317,7 +317,7 @@ impl<'a> RawSectionParser<'a> {
     /// handling is the same as in `security_section_parser.rs`.
     fn parse_raw_field_block(&mut self, block_name: &str) -> Option<Vec<DocRawField>> {
         if !self.match_and_consume_symbol('{') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             let msg = format!("Expected '{{' after '{} ->'", block_name);
             self.report_error(ParseErrorType::MissingToken, &msg, &current);
             if self.should_halt_section() { return None; }
@@ -331,7 +331,7 @@ impl<'a> RawSectionParser<'a> {
         let mut fields = Vec::with_capacity(4);
         let mut need_comma = false;
 
-        while !self.is_at_end() && !self.is_current_symbol('}') && !self.should_terminate_loop() {
+        while !self.cursor.is_at_end() && !self.is_current_symbol('}') && !self.should_terminate_loop() {
             self.track_progress();
 
             if self.is_stuck() {
@@ -341,17 +341,17 @@ impl<'a> RawSectionParser<'a> {
 
             if need_comma {
                 if self.is_current_symbol(',') {
-                    self.advance();
+                    self.cursor.advance();
                     if self.is_current_symbol('}') { break; }
                 } else if !self.is_current_symbol('}') {
-                    let current = self.current().clone();
+                    let current = self.cursor.token();
                     let msg = format!(
                         "Expected ',' between fields in '{}' block, found {}",
                         block_name, current.get_token_value()
                     );
                     self.report_error(ParseErrorType::MissingToken, &msg, &current);
                     if self.should_halt_section() { return Some(fields); }
-                    if !matches!(self.current().token_type, TokenType::Identifier(_) | TokenType::Keyword(_)) {
+                    if !matches!(self.cursor.kind(), Kind::Identifier | Kind::Keyword) {
                         if self.operational_settings.error_handling_strategy == ErrorHandlingStrategy::Recover {
                             if !self.recover_in_fields() { self.ensure_progress(); }
                         } else {
@@ -376,7 +376,7 @@ impl<'a> RawSectionParser<'a> {
         }
 
         if !self.match_and_consume_symbol('}') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             let msg = format!("Expected '}}' to close '{}' block", block_name);
             self.report_error(ParseErrorType::MissingToken, &msg, &current);
         }
@@ -385,11 +385,11 @@ impl<'a> RawSectionParser<'a> {
     }
 
     fn parse_raw_field(&mut self) -> Option<DocRawField> {
-        let field_start_pos = Position::from_token(self.current());
+        let field_start_pos = self.cursor.here();
         let key = self.parse_identifier_or_keyword("Expected field key identifier in RAW block")?;
 
         if !self.match_and_consume_symbol('=') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             let msg = format!("Expected '=' after field key '{}'", key);
             self.report_error(ParseErrorType::MissingToken, &msg, &current);
             if self.should_halt_section() { return None; }
@@ -403,7 +403,7 @@ impl<'a> RawSectionParser<'a> {
         let value = match self.parse_raw_value() {
             Some(v) => v,
             None => {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 let msg = format!(
                     "Expected value for field '{}', found {}", key, current.get_token_value()
                 );
@@ -418,11 +418,14 @@ impl<'a> RawSectionParser<'a> {
     }
 
     fn parse_identifier_or_keyword(&mut self, context: &str) -> Option<String> {
-        match &self.current().token_type {
-            TokenType::Identifier(id) => { let k = id.to_string(); self.advance(); Some(k) }
-            TokenType::Keyword(k)     => { let k = k.to_string(); self.advance(); Some(k) }
+        match self.cursor.kind() {
+            Kind::Identifier | Kind::Keyword => {
+                let word = self.cursor.word().to_string();
+                self.cursor.advance();
+                Some(word)
+            }
             _ => {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 self.report_error(ParseErrorType::UnexpectedToken, context, &current);
                 None
             }
@@ -430,44 +433,42 @@ impl<'a> RawSectionParser<'a> {
     }
 
     fn parse_raw_value(&mut self) -> Option<ValueId> {
-        // `tokens` is a copy of the shared slice reference, so `token` does not borrow `self`
-        // and the arena can be borrowed mutably while the token is still read.
-        let tokens: &'a [Token] = self.tokens;
-        let token: &'a Token = tokens.get(self.position).unwrap_or(&EOF);
-        let pos = Position::from_token(token);
+                // A copy of the cursor, so the arena can be borrowed while the token is read.
+        let at = self.cursor;
+        let pos = at.here();
         let arena = &mut self.arena;
 
-        let node = match &token.token_type {
-            TokenType::String(s)       => Some(ValueNode::String  { value: arena.alloc_str(s), position: pos }),
-            TokenType::StringSingle(s) => Some(ValueNode::String  { value: arena.alloc_str(s), position: pos }),
-            TokenType::Integer(i)      => Some(ValueNode::Integer { value: *i, position: pos }),
-            TokenType::Long(i)         => Some(ValueNode::Long    { value: *i, position: pos }),
-            TokenType::Float(fl)       => Some(ValueNode::Float   { value: *fl, position: pos }),
-            TokenType::Double(d)       => Some(ValueNode::Double  { value: *d, position: pos }),
-            TokenType::Bool(b)         => Some(ValueNode::Boolean { value: *b, position: pos }),
-            TokenType::HexColor(h)     => Some(ValueNode::HexColor { value: arena.alloc_str(h), position: pos }),
-            TokenType::Keyword(k) if *k == "true"  => Some(ValueNode::Boolean { value: true,  position: pos }),
-            TokenType::Keyword(k) if *k == "false" => Some(ValueNode::Boolean { value: false, position: pos }),
-            TokenType::Keyword(k) if *k == "null"  => Some(ValueNode::Null { position: pos }),
+        let node = match at.kind() {
+            Kind::String       => Some(ValueNode::String  { value: arena.alloc_str(&at.text()), position: pos }),
+            Kind::StringSingle => Some(ValueNode::String  { value: arena.alloc_str(&at.text()), position: pos }),
+            Kind::Integer      => Some(ValueNode::Integer { value: at.integer(), position: pos }),
+            Kind::Long         => Some(ValueNode::Long    { value: at.long(), position: pos }),
+            Kind::Float       => Some(ValueNode::Float   { value: at.float(), position: pos }),
+            Kind::Double       => Some(ValueNode::Double  { value: at.double(), position: pos }),
+            Kind::Bool(b)         => Some(ValueNode::Boolean { value: b, position: pos }),
+            Kind::HexColor     => Some(ValueNode::HexColor { value: arena.alloc_str(&at.text()), position: pos }),
+            Kind::Keyword if at.word() == "true"  => Some(ValueNode::Boolean { value: true,  position: pos }),
+            Kind::Keyword if at.word() == "false" => Some(ValueNode::Boolean { value: false, position: pos }),
+            Kind::Keyword if at.word() == "null"  => Some(ValueNode::Null { position: pos }),
             _ => None,
         };
 
         let id = node.map(|n| self.arena.alloc_value(n));
-        if id.is_some() { self.advance(); }
+        if id.is_some() { self.cursor.advance(); }
         id
     }
 
     /// Parses the right-hand side of `content ->`, which is always one `RawContent` token (see
     /// the module docs).
     fn parse_raw_content(&mut self, entry_start_pos: Position) -> Option<RawContent> {
-        match &self.current().token_type {
-            TokenType::RawContent { tag, start, end } => {
-                let content = RawContent::new(tag.clone(), *start, *end, entry_start_pos);
-                self.advance();
+        match self.cursor.raw_content() {
+            Some((tag, start, end)) => {
+                let content = RawContent::new(tag.to_string(), start, end, entry_start_pos);
+                self.cursor.advance();
                 Some(content)
             }
             _ => {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 let msg = format!(
                     "Expected a raw content block after 'content ->', found {}",
                     current.get_token_value()
@@ -481,16 +482,16 @@ impl<'a> RawSectionParser<'a> {
     /// Consume a `->` token (`TokenType::SwitchCase`), with a two-symbol fallback.
     #[inline]
     fn match_arrow(&mut self) -> bool {
-        if matches!(self.current().token_type, TokenType::SwitchCase) {
-            self.advance();
+        if self.cursor.kind() == Kind::SwitchCase {
+            self.cursor.advance();
             return true;
         }
-        if matches!(self.current().token_type, TokenType::Symbol('-'))
-            && self.position + 1 < self.tokens.len()
-            && matches!(self.tokens[self.position + 1].token_type, TokenType::Symbol('>'))
+        if self.cursor.kind() == Kind::Symbol('-')
+            && self.cursor.position() + 1 < self.cursor.len()
+            && self.cursor.kind_at(self.cursor.position() + 1) == Kind::Symbol('>')
         {
-            self.advance();
-            self.advance();
+            self.cursor.advance();
+            self.cursor.advance();
             return true;
         }
         false
@@ -527,9 +528,9 @@ impl<'a> RawSectionParser<'a> {
     fn recover_to_symbol(&mut self, symbol: char, max_steps: usize) -> bool {
         if self.operational_settings.error_handling_strategy != ErrorHandlingStrategy::Recover { return false; }
         for _ in 0..max_steps {
-            if self.is_at_end() { return false; }
-            if self.is_current_symbol(symbol) { self.advance(); return true; }
-            self.advance();
+            if self.cursor.is_at_end() { return false; }
+            if self.is_current_symbol(symbol) { self.cursor.advance(); return true; }
+            self.cursor.advance();
         }
         false
     }
@@ -537,9 +538,9 @@ impl<'a> RawSectionParser<'a> {
     fn recover_to_arrow(&mut self) -> bool {
         if self.operational_settings.error_handling_strategy != ErrorHandlingStrategy::Recover { return false; }
         for _ in 0..10 {
-            if self.is_at_end() { return false; }
+            if self.cursor.is_at_end() { return false; }
             if self.match_arrow() { return true; }
-            self.advance();
+            self.cursor.advance();
         }
         false
     }
@@ -547,11 +548,11 @@ impl<'a> RawSectionParser<'a> {
     fn recover_to_entry_boundary(&mut self) -> bool {
         if self.operational_settings.error_handling_strategy != ErrorHandlingStrategy::Recover { return false; }
         for _ in 0..50 {
-            if self.is_at_end() || self.is_current_symbol(')') { return true; }
-            if matches!(self.current().token_type, TokenType::Identifier(ref id) if id == "meta_data" || id == "using" || id == "content") {
+            if self.cursor.is_at_end() || self.is_current_symbol(')') { return true; }
+            if self.cursor.kind() == Kind::Identifier && {let id = self.cursor.word(); id == "meta_data" || id == "using" || id == "content"} {
                 return true;
             }
-            self.advance();
+            self.cursor.advance();
         }
         false
     }
@@ -559,8 +560,8 @@ impl<'a> RawSectionParser<'a> {
     fn recover_in_fields(&mut self) -> bool {
         if self.operational_settings.error_handling_strategy != ErrorHandlingStrategy::Recover { return false; }
         for _ in 0..50 {
-            if self.is_at_end() || self.is_current_symbol(',') || self.is_current_symbol('}') { return true; }
-            self.advance();
+            if self.cursor.is_at_end() || self.is_current_symbol(',') || self.is_current_symbol('}') { return true; }
+            self.cursor.advance();
         }
         false
     }
@@ -568,7 +569,7 @@ impl<'a> RawSectionParser<'a> {
     fn reconstruct_source_line(&self, token: &Token) -> Option<String> {
         let mut source = String::new();
         let mut col = 0usize;
-        for t in self.tokens.iter().filter(|t| t.line == token.line) {
+        for t in self.cursor.tokens_on_line(token.line) {
             while col < t.column { source.push(' '); col += 1; }
             let v = t.get_token_value();
             col += v.len();
@@ -578,28 +579,13 @@ impl<'a> RawSectionParser<'a> {
     }
 
     #[inline]
-    fn current(&self) -> &Token {
-        self.tokens.get(self.position).unwrap_or(&EOF)
-    }
-
-    #[inline]
-    fn is_at_end(&self) -> bool {
-        self.position >= self.tokens.len() || matches!(self.current().token_type, TokenType::EndOfFile)
-    }
-
-    #[inline]
-    fn advance(&mut self) {
-        if self.position < self.tokens.len() { self.position += 1; }
-    }
-
-    #[inline]
     fn is_current_symbol(&self, symbol: char) -> bool {
-        matches!(&self.current().token_type, TokenType::Symbol(s) if *s == symbol)
+        self.cursor.kind() == Kind::Symbol(symbol)
     }
 
     #[inline]
     fn match_and_consume_symbol(&mut self, symbol: char) -> bool {
-        if self.is_current_symbol(symbol) { self.advance(); true } else { false }
+        if self.is_current_symbol(symbol) { self.cursor.advance(); true } else { false }
     }
 
     fn reset_parse_state(&mut self) {
@@ -611,10 +597,10 @@ impl<'a> RawSectionParser<'a> {
 
     fn track_progress(&mut self) {
         self.iteration_count += 1;
-        if self.position == self.last_position {
+        if self.cursor.position() == self.last_position {
             self.stuck_count += 1;
         } else {
-            self.last_position = self.position;
+            self.last_position = self.cursor.position();
             self.stuck_count = 0;
         }
     }
@@ -633,14 +619,14 @@ impl<'a> RawSectionParser<'a> {
     }
 
     fn force_advance(&mut self) -> bool {
-        if self.is_at_end() { return false; }
-        self.advance();
+        if self.cursor.is_at_end() { return false; }
+        self.cursor.advance();
         self.stuck_count = 0;
         true
     }
 
     #[inline]
     fn ensure_progress(&mut self) {
-        if !self.is_at_end() { self.advance(); }
+        if !self.cursor.is_at_end() { self.cursor.advance(); }
     }
 }

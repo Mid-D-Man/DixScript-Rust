@@ -8,6 +8,8 @@ pub mod lexer;
 pub mod token;
 pub mod token_text;
 pub mod compact;
+mod token_source;
+pub(crate) use token_source::{CompactSection, Cursor, Kind, TokenSource};
 
 /// Compile-time character classification tables.
 /// Shared by the lexer's hot paths for branch-free byte classification.

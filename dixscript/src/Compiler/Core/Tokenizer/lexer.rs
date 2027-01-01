@@ -2264,6 +2264,14 @@ static NUMBER_CONTINUES: [bool; 256] = {
 };
 
 impl<'src> Tokenizer<'src> {
+    /// Unit tests only: scan compact entries as other builds do. With the testing mode on,
+    /// which every unit test has, `tokenize_compact` stores full tokens instead.
+    #[cfg(test)]
+    pub(crate) fn without_testing_mode(mut self) -> Self {
+        self.debug_config.is_testing = false;
+        self
+    }
+
     /// Scans the whole input into compact tokens: a kind and a byte span each, no text copied and
     /// no number parsed. See [`CompactTokens`].
     ///

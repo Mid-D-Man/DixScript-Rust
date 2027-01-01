@@ -631,10 +631,7 @@ impl<'a> ImportsResolver<'a> {
             format!("Failed to create parser: {}", e)
         })?;
 
-        let general_parser = general_parser.with_compact_tokens(&compact, &split);
-        // The sections hold their own tokens now.
-        drop((compact, split));
-        let document = general_parser.parse_document().map_err(|e| {
+        let document = general_parser.parse_compact_document(&compact, &split).map_err(|e| {
             let parse_errors = self.error_manager.get_parse_errors();
             if let Some(first) = parse_errors.first() {
                 self.error_manager.add_imports_resolution_error(
@@ -651,6 +648,8 @@ impl<'a> ImportsResolver<'a> {
             }
             format!("Parse errors in imported file: {}", e)
         })?;
+        // The document owns everything it holds.
+        drop((compact, split));
 
         // The parser was given the already-parsed ConfigSection (it does not parse @CONFIG
         // itself) and puts it in the document, so the document is complete as it is.

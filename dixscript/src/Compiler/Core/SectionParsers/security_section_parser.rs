@@ -30,16 +30,7 @@ use crate::Compiler::AST::arena::{
 };
 use crate::Compiler::Core::{OperationalSettings, ErrorHandlingStrategy};
 use crate::ErrorManager::{ErrorManager, ParseErrorType, DebugConfig};
-use crate::Compiler::Core::Tokenizer::{Token, TokenType};
-use crate::Compiler::Core::Tokenizer::token::SectionId;
-
-/// Returned in place of a token when the position is past the end of the slice.
-static EOF: Token = Token {
-    token_type: TokenType::EndOfFile,
-    line: 1,
-    column: 1,
-    section: SectionId::None,
-};
+use crate::Compiler::Core::Tokenizer::{Cursor, Kind, Token, TokenSource};
 
 const MAX_ITERATIONS_PER_TOKEN: usize = 3;
 const ABSOLUTE_MAX_ITERATIONS: usize = 500_000;
@@ -48,12 +39,11 @@ const MAX_STUCK_COUNT: usize = 3;
 /// Parser for the `@SECURITY(...)` section.
 ///
 /// Create it over the section's tokens and call [`parse_section`](Self::parse_section).
-pub struct SecuritySectionParser<'a> {
-    tokens: &'a [Token],
+pub struct SecuritySectionParser<'a, S = &'a [Token]> {
+    cursor: Cursor<S>,
     operational_settings: &'a OperationalSettings,
     error_manager: ErrorManager,
     debug_config: DebugConfig,
-    position: usize,
     last_position: usize,
     stuck_count: usize,
     iteration_count: usize,
@@ -81,6 +71,17 @@ impl<'a> SecuritySectionParser<'a> {
         operational_settings: &'a OperationalSettings,
         error_manager: ErrorManager,
     ) -> Self {
+        Self::from_source(tokens, operational_settings, error_manager)
+    }
+}
+
+impl<'a, S: TokenSource<'a>> SecuritySectionParser<'a, S> {
+    /// A parser over any [`TokenSource`], full tokens or a compact section.
+    pub(crate) fn from_source(
+        tokens: S,
+        operational_settings: &'a OperationalSettings,
+        error_manager: ErrorManager,
+    ) -> Self {
 
         let debug_config = DebugConfig::from_debug_mode(operational_settings.debug_mode);
 
@@ -96,11 +97,10 @@ impl<'a> SecuritySectionParser<'a> {
         }
 
         SecuritySectionParser {
-            tokens,
+            cursor: Cursor::new(tokens),
             operational_settings,
             error_manager,
             debug_config,
-            position: 0,
             last_position: usize::MAX,
             stuck_count: 0,
             iteration_count: 0,
@@ -140,13 +140,13 @@ impl<'a> SecuritySectionParser<'a> {
     /// appends their arenas to one with [`Arena::append`] and moves each section with its
     /// `shifted` method. The error handling is the same as in `parse_section`.
     pub fn parse_section_doc(&mut self) -> Option<DocSecurity> {
-        let section_start_pos = Position::from_token(self.current());
+        let section_start_pos = self.cursor.here();
         self.reset_parse_state();
 
         let mut security_entries: Vec<DocSecurityEntry> = Vec::with_capacity(4);
 
         if !self.match_and_consume_symbol('(') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(
                 ParseErrorType::MissingToken,
                 "Expected '(' to start SECURITY section",
@@ -161,11 +161,11 @@ impl<'a> SecuritySectionParser<'a> {
         }
 
         if self.is_current_symbol(')') {
-            self.advance();
+            self.cursor.advance();
             return Some(self.finish_section(security_entries, section_start_pos));
         }
 
-        while !self.is_at_end() && !self.is_current_symbol(')') && !self.should_terminate_loop() {
+        while !self.cursor.is_at_end() && !self.is_current_symbol(')') && !self.should_terminate_loop() {
             self.track_progress();
 
             if self.is_stuck() {
@@ -177,7 +177,7 @@ impl<'a> SecuritySectionParser<'a> {
 
             // Skip optional commas between entries at the outer level.
             if self.is_current_symbol(',') {
-                self.advance();
+                self.cursor.advance();
                 continue;
             }
 
@@ -209,7 +209,7 @@ impl<'a> SecuritySectionParser<'a> {
         }
 
         if !self.match_and_consume_symbol(')') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             self.report_error(
                 ParseErrorType::MissingToken,
                 "Expected ')' to close SECURITY section",
@@ -237,14 +237,14 @@ impl<'a> SecuritySectionParser<'a> {
     }
 
     fn parse_security_entry(&mut self) -> Option<DocSecurityEntry> {
-        let entry_start_pos = Position::from_token(self.current());
+        let entry_start_pos = self.cursor.here();
 
         let block_key = self.parse_identifier_or_keyword(
             "Expected security block key (encryption, validation, keystore, override, metadata)",
         )?;
 
         if !self.match_arrow() {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             let msg = format!(
                 "Expected '->' after security block key '{}', found {}",
                 block_key,
@@ -264,7 +264,7 @@ impl<'a> SecuritySectionParser<'a> {
         }
 
         if !self.match_and_consume_symbol('{') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             let msg = format!("Expected '{{' in security entry '{}'", block_key);
             self.report_error(ParseErrorType::MissingToken, &msg, &current);
             if self.should_halt_section() {
@@ -282,7 +282,7 @@ impl<'a> SecuritySectionParser<'a> {
         let mut fields = Vec::with_capacity(4);
         let mut need_comma = false;
 
-        while !self.is_at_end() && !self.is_current_symbol('}') && !self.should_terminate_loop() {
+        while !self.cursor.is_at_end() && !self.is_current_symbol('}') && !self.should_terminate_loop() {
             self.track_progress();
 
             if self.is_stuck() {
@@ -295,14 +295,14 @@ impl<'a> SecuritySectionParser<'a> {
             // After the first field, a comma is required before the next field.
             if need_comma {
                 if self.is_current_symbol(',') {
-                    self.advance();
+                    self.cursor.advance();
                     // Allow trailing comma before '}'.
                     if self.is_current_symbol('}') {
                         break;
                     }
                 } else if !self.is_current_symbol('}') {
                     // Missing comma between fields — report but recover if possible.
-                    let current = self.current().clone();
+                    let current = self.cursor.token();
                     let msg = format!(
                         "Expected ',' between fields in security block '{}', found {}",
                         block_key,
@@ -313,10 +313,7 @@ impl<'a> SecuritySectionParser<'a> {
                         return None;
                     }
                     // Recover: if the current token looks like a field key, continue anyway.
-                    if !matches!(
-                        self.current().token_type,
-                        TokenType::Identifier(_) | TokenType::Keyword(_)
-                    ) {
+                    if !matches!(self.cursor.kind(), Kind::Identifier | Kind::Keyword) {
                         if self.operational_settings.error_handling_strategy
                             == ErrorHandlingStrategy::Recover
                         {
@@ -358,7 +355,7 @@ impl<'a> SecuritySectionParser<'a> {
         }
 
         if !self.match_and_consume_symbol('}') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             let msg = format!("Expected '}}' to close security block '{}'", block_key);
             self.report_error(ParseErrorType::MissingToken, &msg, &current);
             if self.should_halt_section() {
@@ -370,13 +367,13 @@ impl<'a> SecuritySectionParser<'a> {
     }
 
     fn parse_security_field(&mut self) -> Option<DocSecurityField> {
-        let field_start_pos = Position::from_token(self.current());
+        let field_start_pos = self.cursor.here();
 
         let key =
             self.parse_identifier_or_keyword("Expected field key identifier in security block")?;
 
         if !self.match_and_consume_symbol('=') {
-            let current = self.current().clone();
+            let current = self.cursor.token();
             let msg = format!("Expected '=' after field key '{}'", key);
             self.report_error(ParseErrorType::MissingToken, &msg, &current);
             if self.should_halt_section() {
@@ -394,7 +391,7 @@ impl<'a> SecuritySectionParser<'a> {
         let value = match self.parse_security_value() {
             Some(v) => v,
             None => {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 let msg = format!(
                     "Expected value for field '{}', found {}",
                     key,
@@ -413,19 +410,14 @@ impl<'a> SecuritySectionParser<'a> {
     }
 
     fn parse_identifier_or_keyword(&mut self, context: &str) -> Option<String> {
-        match &self.current().token_type {
-            TokenType::Identifier(id) => {
-                let key = id.to_string();
-                self.advance();
-                Some(key)
-            }
-            TokenType::Keyword(k) => {
-                let key = k.to_string();
-                self.advance();
-                Some(key)
+        match self.cursor.kind() {
+            Kind::Identifier | Kind::Keyword => {
+                let word = self.cursor.word().to_string();
+                self.cursor.advance();
+                Some(word)
             }
             _ => {
-                let current = self.current().clone();
+                let current = self.cursor.token();
                 self.report_error(ParseErrorType::UnexpectedToken, context, &current);
                 None
             }
@@ -433,34 +425,32 @@ impl<'a> SecuritySectionParser<'a> {
     }
 
     fn parse_security_value(&mut self) -> Option<ValueId> {
-        // `tokens` is a copy of the shared slice reference, so `token` does not borrow `self`
-        // and the arena can be borrowed mutably while the token is still read.
-        let tokens: &'a [Token] = self.tokens;
-        let token: &'a Token = tokens.get(self.position).unwrap_or(&EOF);
-        let pos = Position::from_token(token);
+                // A copy of the cursor, so the arena can be borrowed while the token is read.
+        let at = self.cursor;
+        let pos = at.here();
         let arena = &mut self.arena;
 
-        let node = match &token.token_type {
-            TokenType::String(s) => Some(ValueNode::String { value: arena.alloc_str(s), position: pos }),
-            TokenType::StringSingle(s) => Some(ValueNode::String { value: arena.alloc_str(s), position: pos }),
-            TokenType::Integer(i) => Some(ValueNode::Integer { value: *i, position: pos }),
-            TokenType::Long(i) => Some(ValueNode::Long { value: *i, position: pos }),
-            TokenType::Float(fl) => Some(ValueNode::Float { value: *fl, position: pos }),
-            TokenType::Double(d) => Some(ValueNode::Double { value: *d, position: pos }),
-            TokenType::Bool(b) => Some(ValueNode::Boolean { value: *b, position: pos }),
-            TokenType::HexColor(h) => Some(ValueNode::HexColor { value: arena.alloc_str(h), position: pos }),
-            TokenType::Identifier(id) if id.eq_ignore_ascii_case("auto") => {
+        let node = match at.kind() {
+            Kind::String => Some(ValueNode::String { value: arena.alloc_str(&at.text()), position: pos }),
+            Kind::StringSingle => Some(ValueNode::String { value: arena.alloc_str(&at.text()), position: pos }),
+            Kind::Integer => Some(ValueNode::Integer { value: at.integer(), position: pos }),
+            Kind::Long => Some(ValueNode::Long { value: at.long(), position: pos }),
+            Kind::Float => Some(ValueNode::Float { value: at.float(), position: pos }),
+            Kind::Double => Some(ValueNode::Double { value: at.double(), position: pos }),
+            Kind::Bool(b) => Some(ValueNode::Boolean { value: b, position: pos }),
+            Kind::HexColor => Some(ValueNode::HexColor { value: arena.alloc_str(&at.text()), position: pos }),
+            Kind::Identifier if at.word().eq_ignore_ascii_case("auto") => {
                 Some(ValueNode::String { value: arena.alloc_str("auto"), position: pos })
             }
-            TokenType::Keyword(k) if *k == "true" => Some(ValueNode::Boolean { value: true, position: pos }),
-            TokenType::Keyword(k) if *k == "false" => Some(ValueNode::Boolean { value: false, position: pos }),
-            TokenType::Keyword(k) if *k == "null" => Some(ValueNode::Null { position: pos }),
+            Kind::Keyword if at.word() == "true" => Some(ValueNode::Boolean { value: true, position: pos }),
+            Kind::Keyword if at.word() == "false" => Some(ValueNode::Boolean { value: false, position: pos }),
+            Kind::Keyword if at.word() == "null" => Some(ValueNode::Null { position: pos }),
             _ => None,
         };
 
         let id = node.map(|n| self.arena.alloc_value(n));
         if id.is_some() {
-            self.advance();
+            self.cursor.advance();
         }
         id
     }
@@ -468,16 +458,16 @@ impl<'a> SecuritySectionParser<'a> {
     /// Consume a `->` token (`TokenType::SwitchCase`), with a two-symbol fallback.
     #[inline]
     fn match_arrow(&mut self) -> bool {
-        if matches!(self.current().token_type, TokenType::SwitchCase) {
-            self.advance();
+        if self.cursor.kind() == Kind::SwitchCase {
+            self.cursor.advance();
             return true;
         }
-        if matches!(self.current().token_type, TokenType::Symbol('-'))
-            && self.position + 1 < self.tokens.len()
-            && matches!(self.tokens[self.position + 1].token_type, TokenType::Symbol('>'))
+        if self.cursor.kind() == Kind::Symbol('-')
+            && self.cursor.position() + 1 < self.cursor.len()
+            && self.cursor.kind_at(self.cursor.position() + 1) == Kind::Symbol('>')
         {
-            self.advance();
-            self.advance();
+            self.cursor.advance();
+            self.cursor.advance();
             return true;
         }
         false
@@ -515,14 +505,14 @@ impl<'a> SecuritySectionParser<'a> {
             return false;
         }
         for _ in 0..max_steps {
-            if self.is_at_end() {
+            if self.cursor.is_at_end() {
                 return false;
             }
             if self.is_current_symbol(symbol) {
-                self.advance();
+                self.cursor.advance();
                 return true;
             }
-            self.advance();
+            self.cursor.advance();
         }
         false
     }
@@ -532,13 +522,13 @@ impl<'a> SecuritySectionParser<'a> {
             return false;
         }
         for _ in 0..10 {
-            if self.is_at_end() {
+            if self.cursor.is_at_end() {
                 return false;
             }
             if self.match_arrow() {
                 return true;
             }
-            self.advance();
+            self.cursor.advance();
         }
         false
     }
@@ -548,10 +538,10 @@ impl<'a> SecuritySectionParser<'a> {
             return false;
         }
         for _ in 0..50 {
-            if self.is_at_end() || self.is_current_symbol('}') || self.is_current_symbol(')') {
+            if self.cursor.is_at_end() || self.is_current_symbol('}') || self.is_current_symbol(')') {
                 return true;
             }
-            self.advance();
+            self.cursor.advance();
         }
         false
     }
@@ -561,10 +551,10 @@ impl<'a> SecuritySectionParser<'a> {
             return false;
         }
         for _ in 0..50 {
-            if self.is_at_end() || self.is_current_symbol(',') || self.is_current_symbol('}') {
+            if self.cursor.is_at_end() || self.is_current_symbol(',') || self.is_current_symbol('}') {
                 return true;
             }
-            self.advance();
+            self.cursor.advance();
         }
         false
     }
@@ -572,7 +562,7 @@ impl<'a> SecuritySectionParser<'a> {
     fn reconstruct_source_line(&self, token: &Token) -> Option<String> {
         let mut source = String::new();
         let mut col = 0usize;
-        for t in self.tokens.iter().filter(|t| t.line == token.line) {
+        for t in self.cursor.tokens_on_line(token.line) {
             while col < t.column {
                 source.push(' ');
                 col += 1;
@@ -585,32 +575,14 @@ impl<'a> SecuritySectionParser<'a> {
     }
 
     #[inline]
-    fn current(&self) -> &Token {
-        self.tokens.get(self.position).unwrap_or(&EOF)
-    }
-
-    #[inline]
-    fn is_at_end(&self) -> bool {
-        self.position >= self.tokens.len()
-            || matches!(self.current().token_type, TokenType::EndOfFile)
-    }
-
-    #[inline]
-    fn advance(&mut self) {
-        if self.position < self.tokens.len() {
-            self.position += 1;
-        }
-    }
-
-    #[inline]
     fn is_current_symbol(&self, symbol: char) -> bool {
-        matches!(&self.current().token_type, TokenType::Symbol(s) if *s == symbol)
+        self.cursor.kind() == Kind::Symbol(symbol)
     }
 
     #[inline]
     fn match_and_consume_symbol(&mut self, symbol: char) -> bool {
         if self.is_current_symbol(symbol) {
-            self.advance();
+            self.cursor.advance();
             true
         } else {
             false
@@ -626,10 +598,10 @@ impl<'a> SecuritySectionParser<'a> {
 
     fn track_progress(&mut self) {
         self.iteration_count += 1;
-        if self.position == self.last_position {
+        if self.cursor.position() == self.last_position {
             self.stuck_count += 1;
         } else {
-            self.last_position = self.position;
+            self.last_position = self.cursor.position();
             self.stuck_count = 0;
         }
     }
@@ -651,18 +623,18 @@ impl<'a> SecuritySectionParser<'a> {
     }
 
     fn force_advance(&mut self) -> bool {
-        if self.is_at_end() {
+        if self.cursor.is_at_end() {
             return false;
         }
-        self.advance();
+        self.cursor.advance();
         self.stuck_count = 0;
         true
     }
 
     #[inline]
     fn ensure_progress(&mut self) {
-        if !self.is_at_end() {
-            self.advance();
+        if !self.cursor.is_at_end() {
+            self.cursor.advance();
         }
     }
 }
